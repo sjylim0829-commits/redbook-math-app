@@ -34,7 +34,235 @@
   const LMSIntegration = {
     unitId: 'u1',
     currentUser: null,
+    _ssoUser: null,
+    _messageBound: false,
     onStudentLoadedCallback: null,
+
+    bootstrapFromEmbedContext() {
+      try {
+        const params = new URLSearchParams(window.location.search || '');
+        const isEmbed = params.get('lms_embed') === '1' || (window.parent && window.parent !== window);
+        const uid = (params.get('lms_uid') || '').trim();
+        const role = (params.get('lms_role') || 'student').trim();
+
+        if (isEmbed && document.documentElement) {
+          document.documentElement.classList.add('lms-embedded');
+          if (role !== 'teacher') {
+            document.documentElement.classList.add('lms-embedded-student');
+          }
+        }
+
+        this.injectTabletAndEmbedStyles();
+
+        if (uid) {
+          const ssoObj = {
+            id: uid,
+            name: (params.get('lms_name') || uid).trim(),
+            grade: (params.get('lms_grade') || '2').trim(),
+            classNum: (params.get('lms_class') || uid.slice(2, 3) || '1').trim(),
+            role: role === 'teacher' ? 'teacher' : 'student'
+          };
+          this._ssoUser = ssoObj;
+          this.setCurrentUser(ssoObj);
+        }
+      } catch (e) {}
+    },
+
+    injectTabletAndEmbedStyles() {
+      if (typeof document === 'undefined' || document.getElementById('curlymath-tablet-readability')) return;
+      const style = document.createElement('style');
+      style.id = 'curlymath-tablet-readability';
+      style.textContent = `
+        html, body {
+          height: 100vh;
+          height: 100dvh !important;
+        }
+        .main-container {
+          flex: 1 1 auto !important;
+          height: auto !important;
+          min-height: 0 !important;
+        }
+        /* Reclaim duplicate header height when embedded as a student inside curlymath */
+        html.lms-embedded-student header.app-header {
+          display: none !important;
+        }
+        .tab-bar-container,
+        .substep-pills-bar {
+          -webkit-overflow-scrolling: touch;
+          scrollbar-width: none;
+        }
+        .tab-bar-container::-webkit-scrollbar,
+        .substep-pills-bar::-webkit-scrollbar {
+          display: none;
+        }
+
+        /* Tablet Landscape & Compact Desktop Readability (<= 1180px) */
+        @media (max-width: 1180px) {
+          header.app-header {
+            height: 42px !important;
+            min-height: 42px !important;
+            padding: 4px 14px !important;
+          }
+          .tab-bar-container {
+            height: 38px !important;
+            min-height: 38px !important;
+            padding: 4px 12px !important;
+          }
+          .substep-bar,
+          .substep-pills-bar {
+            min-height: 38px !important;
+            padding: 4px 12px !important;
+          }
+          .right-work-panel,
+          .sidebar-section {
+            padding: 14px 16px !important;
+            gap: 12px !important;
+          }
+          .card,
+          .scaffold-card {
+            padding: 14px 16px !important;
+          }
+          .card h4,
+          .scaffold-card h3 {
+            font-size: 0.98rem !important;
+            line-height: 1.48 !important;
+          }
+          .card p,
+          .scaffold-card p {
+            font-size: 0.92rem !important;
+            line-height: 1.56 !important;
+          }
+          /* Prevent iPadOS / Android tablet auto-zoom on input focus */
+          .proof-input-text,
+          .form-control,
+          select.substep-dropdown-select {
+            font-size: 16px !important;
+          }
+        }
+
+        /* Tablet Portrait & Narrow Split: Clean Top-Canvas / Bottom-Worksheet Stack (<= 820px) */
+        @media (max-width: 820px) {
+          #view-activity.view-panel.active,
+          .activity-layout {
+            display: flex !important;
+            flex-direction: column !important;
+            height: 100% !important;
+            overflow-y: auto !important;
+            -webkit-overflow-scrolling: touch;
+          }
+          .canvas-panel {
+            flex: 0 0 auto !important;
+            width: 100% !important;
+            height: 44dvh !important;
+            min-height: 340px !important;
+            max-height: 440px !important;
+            border-right: none !important;
+            border-bottom: 1px solid #cbd5e1 !important;
+          }
+          .plane-section {
+            flex: 0 0 auto !important;
+            width: 100% !important;
+            height: 505px !important;
+            min-height: 495px !important;
+            max-height: 520px !important;
+            border-right: none !important;
+            border-bottom: 1px solid #cbd5e1 !important;
+          }
+          .right-work-panel,
+          .sidebar-section {
+            flex: 1 0 auto !important;
+            width: 100% !important;
+            height: auto !important;
+            overflow-y: visible !important;
+            padding: 16px 18px 36px !important;
+          }
+          .substep-dropdown-select {
+            min-width: 0 !important;
+            flex: 1 1 auto;
+          }
+        }
+      `;
+      (document.head || document.documentElement).appendChild(style);
+    },
+
+    autoEnterActivityIfAuthenticated() {
+      const user = this.getCurrentUserFromCache();
+      if (!user || !user.id) return;
+
+      const loginView = document.getElementById('view-login');
+      if (!loginView) return;
+
+      const isLoginVisible = loginView.classList.contains('active') ||
+        (window.getComputedStyle && window.getComputedStyle(loginView).display !== 'none');
+      if (!isLoginVisible) return;
+
+      let pageState = null;
+      try {
+        pageState = Function('return typeof state !== "undefined" ? state : null')();
+      } catch (e) {}
+
+      const isTeacher = user.role === 'teacher' || user.id === '260523' || user.id === '260831';
+
+      if (pageState && typeof pageState === 'object') {
+        pageState.currentUser = user;
+        pageState.studentId = user.id;
+        pageState.studentName = user.name;
+        pageState.isTeacherLoggedIn = isTeacher;
+      }
+
+      if (typeof window.applyLoginSuccess === 'function') {
+        const label = isTeacher
+          ? '임종윤 선생님 (교사 관리자)'
+          : `${user.name} (${user.id})`;
+        window.applyLoginSuccess(label);
+      } else if (typeof window.switchView === 'function') {
+        const infoEl = document.getElementById('current-user-info');
+        if (infoEl) {
+          infoEl.textContent = isTeacher
+            ? '임종윤 선생님 (교사 관리자)'
+            : `${user.name} (${user.id})`;
+        }
+        window.switchView('activity');
+        if (typeof window.loadSubStep === 'function') {
+          try { window.loadSubStep('0-1'); } catch (e) {}
+        }
+      }
+
+      setTimeout(() => {
+        try { window.dispatchEvent(new Event('resize')); } catch (e) {}
+      }, 60);
+    },
+
+    bindHandshakeListeners() {
+      if (this._messageBound) return;
+      this._messageBound = true;
+
+      window.addEventListener('message', (event) => {
+        if (!event.data || typeof event.data !== 'object') return;
+        if (event.data.type === 'MATH_LMS_INIT_STUDENT' && event.data.student) {
+          const st = event.data.student;
+          const userObj = {
+            id: String(st.id || '').trim(),
+            name: String(st.name || '').trim(),
+            grade: String(st.grade || '1').trim(),
+            classNum: String(st.classNum || st.class_num || '1').trim(),
+            role: st.role || 'student'
+          };
+          this._ssoUser = userObj;
+          this.setCurrentUser(userObj);
+          if (this.onStudentLoadedCallback) {
+            this.onStudentLoadedCallback(this.currentUser);
+          }
+          this.autoEnterActivityIfAuthenticated();
+        }
+      });
+
+      if (window.parent && window.parent !== window) {
+        try {
+          window.parent.postMessage({ type: 'MATH_LMS_REQUEST_STUDENT_INFO' }, '*');
+        } catch (e) {}
+      }
+    },
 
     init(options) {
       options = options || {};
@@ -50,29 +278,7 @@
         this.currentUser = cached;
       }
 
-      // Handle iframe postMessage handshake
-      window.addEventListener('message', (event) => {
-        if (!event.data || typeof event.data !== 'object') return;
-        if (event.data.type === 'MATH_LMS_INIT_STUDENT' && event.data.student) {
-          const st = event.data.student;
-          this.setCurrentUser({
-            id: String(st.id || '').trim(),
-            name: String(st.name || '').trim(),
-            grade: String(st.grade || '1').trim(),
-            classNum: String(st.classNum || st.class_num || '1').trim(),
-            role: st.role || 'student'
-          });
-          if (this.onStudentLoadedCallback) {
-            this.onStudentLoadedCallback(this.currentUser);
-          }
-        }
-      });
-
-      if (window.parent && window.parent !== window) {
-        try {
-          window.parent.postMessage({ type: 'MATH_LMS_REQUEST_STUDENT_INFO' }, '*');
-        } catch (e) {}
-      }
+      this.bindHandshakeListeners();
     },
 
     setUnitId(unitId) {
@@ -80,6 +286,9 @@
     },
 
     getCurrentUserFromCache() {
+      if (this._ssoUser && this._ssoUser.id) {
+        return this._ssoUser;
+      }
       try {
         const raw = localStorage.getItem(LOCAL_CACHE_USER_KEY) || localStorage.getItem(LOCAL_CACHE_USER_KEY_LEGACY);
         if (raw) return JSON.parse(raw);
@@ -89,6 +298,9 @@
 
     setCurrentUser(userObj) {
       this.currentUser = userObj;
+      if (!userObj) {
+        this._ssoUser = null;
+      }
       try {
         if (userObj) {
           const jsonStr = JSON.stringify(userObj);
@@ -124,7 +336,7 @@
           role: 'teacher'
         };
         this.setCurrentUser(masterUser);
-        return { success: true, user: masterUser, message: '선생님 마스터 비밀번호로 인증되었습니다.' };
+        return { success: true, user: masterUser, student: masterUser, message: '선생님 마스터 비밀번호로 인증되었습니다.' };
       }
 
       // Supabase Direct Query
@@ -147,7 +359,7 @@
                 role: 'student'
               };
               this.setCurrentUser(userObj);
-              return { success: true, user: userObj, message: `환영합니다, ${userObj.name}님!` };
+              return { success: true, user: userObj, student: userObj, message: `환영합니다, ${userObj.name}님!` };
             } else {
               return { success: false, message: '비밀번호가 일치하지 않습니다.' };
             }
@@ -368,7 +580,7 @@
       const payload = {
         student_id: cleanId,
         student_name: studentName,
-        grade: 1,
+        grade: parseInt(activeUser && activeUser.grade, 10) || 1,
         class_num: classNum,
         activity_title: activityTitle,
         answer_text: answerText,
@@ -377,11 +589,15 @@
       };
 
       // 3. Save to Supabase
+      let savedToSupabase = false;
       const sb = getSupabase();
       if (sb) {
         try {
-          await sb.from('activity_submissions').insert(payload);
-          console.log(`🏛️ [Supabase DB] Saved activity for ${cleanId} (${uId}):`, subStepCode, `score=${score}`);
+          const { error: insErr } = await sb.from('activity_submissions').insert(payload);
+          if (!insErr) {
+            savedToSupabase = true;
+            console.log(`🏛️ [Supabase DB] Saved activity for ${cleanId} (${uId}):`, subStepCode, `score=${score}`);
+          }
         } catch (e) {
           console.warn('[Supabase DB] Save activity error:', e);
         }
@@ -394,7 +610,8 @@
             activityTitle: payload.activity_title,
             answerText: payload.answer_text,
             score: payload.score,
-            submittedAt: payload.submitted_at
+            submittedAt: payload.submitted_at,
+            alreadySavedToCloud: savedToSupabase
           }, '*');
         } catch (e) {}
       }
@@ -564,6 +781,19 @@
       }, intervalMs);
     }
   };
+
+  // Auto-bootstrap SSO params, tablet readability CSS, and iframe handshake for all Redbook pages
+  LMSIntegration.bootstrapFromEmbedContext();
+  LMSIntegration.bindHandshakeListeners();
+
+  if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+    document.addEventListener('DOMContentLoaded', () => {
+      setTimeout(() => LMSIntegration.autoEnterActivityIfAuthenticated(), 20);
+    });
+    window.addEventListener('load', () => {
+      setTimeout(() => LMSIntegration.autoEnterActivityIfAuthenticated(), 40);
+    });
+  }
 
   window.LMSIntegration = LMSIntegration;
   window.LMSIntegrationG1 = LMSIntegration;
