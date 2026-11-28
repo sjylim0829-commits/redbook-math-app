@@ -1487,20 +1487,28 @@
       const targetIdx = ALL_G1_SUBSTEPS.indexOf(targetSubStepCode);
       if (targetIdx < 0) return;
 
-      const presetUnlocked = ALL_G1_SUBSTEPS.slice(0, targetIdx + 1);
-      if (!state.unlockedSubSteps) state.unlockedSubSteps = [];
-      presetUnlocked.forEach(code => {
-        if (!state.unlockedSubSteps.includes(code)) {
-          state.unlockedSubSteps.push(code);
-        }
-      });
+      let maxCompletedIdx = -1;
+      if (Array.isArray(state.completedSubSteps)) {
+        state.completedSubSteps.forEach(c => {
+          const cIdx = ALL_G1_SUBSTEPS.indexOf(c);
+          if (cIdx > maxCompletedIdx) maxCompletedIdx = cIdx;
+        });
+      }
+      const studentEarnedIdx = (maxCompletedIdx >= 0)
+        ? Math.min(ALL_G1_SUBSTEPS.length - 1, maxCompletedIdx + 1)
+        : -1;
 
-      const maxTabIdx = parseInt(targetSubStepCode.split('-')[0]);
-      if (!state.unlockedTabs) state.unlockedTabs = [];
+      const effectiveMaxIdx = state.isTeacherLoggedIn
+        ? (ALL_G1_SUBSTEPS.length - 1)
+        : Math.max(targetIdx, studentEarnedIdx);
+
+      state.unlockedSubSteps = ALL_G1_SUBSTEPS.slice(0, effectiveMaxIdx + 1);
+
+      const effectiveMaxStep = ALL_G1_SUBSTEPS[effectiveMaxIdx] || targetSubStepCode;
+      const maxTabIdx = parseInt(effectiveMaxStep.split('-')[0]) || 0;
+      state.unlockedTabs = [];
       for (let i = 0; i <= maxTabIdx; i++) {
-        if (!state.unlockedTabs.includes(i)) {
-          state.unlockedTabs.push(i);
-        }
+        state.unlockedTabs.push(i);
       }
 
       refreshMainTabButtonsUI();
@@ -1511,8 +1519,12 @@
       const isCurrentValid = state.subStep && state.unlockedSubSteps.includes(state.subStep);
       let needsReload = false;
       if (!state.isRestoringProgress && (!isCurrentValid || showAlert)) {
-        state.currentMainTab = maxTabIdx;
-        state.subStep = targetSubStepCode;
+        const destStep = (studentEarnedIdx > targetIdx && !showAlert)
+          ? ALL_G1_SUBSTEPS[studentEarnedIdx]
+          : targetSubStepCode;
+        const destTabIdx = parseInt(destStep.split('-')[0]) || 0;
+        state.currentMainTab = destTabIdx;
+        state.subStep = destStep;
         needsReload = true;
       }
 
@@ -29298,7 +29310,7 @@
           if (localState.treasureMap) state.treasureMap = localState.treasureMap;
         }
 
-        // 3. Merge completedSubSteps
+        // 3. Merge completedSubSteps (only actually completed steps)
         const completedSet = new Set();
         if (localState && Array.isArray(localState.completedSubSteps)) {
           localState.completedSubSteps.forEach(c => {
@@ -29311,49 +29323,20 @@
           });
         }
 
-        // Recover sequential completion from visitedSteps (for legacy sessions where score=0 was recorded on advancement)
-        let maxVisitedIdx = -1;
-        if (prog && Array.isArray(prog.visitedSteps)) {
-          prog.visitedSteps.forEach(v => {
-            const vIdx = ALL_G1_SUBSTEPS.indexOf(v);
-            if (vIdx > maxVisitedIdx) maxVisitedIdx = vIdx;
-          });
-        }
-        if (localState && Array.isArray(localState.unlockedSubSteps)) {
-          localState.unlockedSubSteps.forEach(u => {
-            const uIdx = ALL_G1_SUBSTEPS.indexOf(u);
-            if (uIdx > maxVisitedIdx) maxVisitedIdx = uIdx;
-          });
-        }
-        if (maxVisitedIdx > globalIdx) {
-          for (let i = 0; i < maxVisitedIdx; i++) {
-            completedSet.add(ALL_G1_SUBSTEPS[i]);
-          }
-        }
-
         state.completedSubSteps = ALL_G1_SUBSTEPS.filter(code => completedSet.has(code));
 
-        // 4. Compute highest unlocked index (union of globalStep, completedSteps + 1, localState.unlockedSubSteps, visitedSteps)
-        let maxUnlockedIdx = globalIdx;
-        if (maxVisitedIdx > maxUnlockedIdx) maxUnlockedIdx = maxVisitedIdx;
-
+        // 4. Compute student's own earned progress index (highest completed step + 1)
+        let maxCompletedIdx = -1;
         state.completedSubSteps.forEach(c => {
           const cIdx = ALL_G1_SUBSTEPS.indexOf(c);
-          if (cIdx >= 0) {
-            const nextIdx = Math.min(ALL_G1_SUBSTEPS.length - 1, cIdx + 1);
-            if (nextIdx > maxUnlockedIdx) maxUnlockedIdx = nextIdx;
-          }
+          if (cIdx > maxCompletedIdx) maxCompletedIdx = cIdx;
         });
+        const studentEarnedIdx = (maxCompletedIdx >= 0)
+          ? Math.min(ALL_G1_SUBSTEPS.length - 1, maxCompletedIdx + 1)
+          : -1;
 
-        if (prog && prog.lastSubStep) {
-          const pIdx = ALL_G1_SUBSTEPS.indexOf(prog.lastSubStep);
-          if (pIdx > maxUnlockedIdx) maxUnlockedIdx = pIdx;
-        }
-        if (localState && localState.subStep) {
-          const lIdx = ALL_G1_SUBSTEPS.indexOf(localState.subStep);
-          if (lIdx > maxUnlockedIdx) maxUnlockedIdx = lIdx;
-        }
-
+        // Unlock all substeps up to max(globalIdx, studentEarnedIdx) even if earlier steps were not completed
+        const maxUnlockedIdx = Math.max(globalIdx, studentEarnedIdx);
         state.unlockedSubSteps = ALL_G1_SUBSTEPS.slice(0, maxUnlockedIdx + 1);
 
         // 5. Unlock all main tabs up to maxUnlockedIdx
@@ -29365,27 +29348,23 @@
         }
         refreshMainTabButtonsUI();
 
-        // 6. Determine targetSubStep to open
-        let targetSubStep = '0-1';
-        const frontierStep = ALL_G1_SUBSTEPS.find(code => state.unlockedSubSteps.includes(code) && !state.completedSubSteps.includes(code))
-                             || ALL_G1_SUBSTEPS[maxUnlockedIdx]
-                             || '0-1';
-
-        if (localState && localState.subStep && state.unlockedSubSteps.includes(localState.subStep)) {
-          // If localState.subStep is '0-1' but '0-1' is already completed, jump to the student's frontier step
-          if (localState.subStep === '0-1' && state.completedSubSteps.includes('0-1') && frontierStep !== '0-1') {
-            targetSubStep = frontierStep;
+        // 6. Determine targetSubStep to open:
+        // - If student has progressed beyond the teacher's global unlock boundary (studentEarnedIdx > globalIdx), maintain student's further progress.
+        // - Otherwise, always show the very end of the teacher's unlocked progress (globalStep = ALL_G1_SUBSTEPS[globalIdx]).
+        let targetSubStep = ALL_G1_SUBSTEPS[globalIdx] || '0-1';
+        if (studentEarnedIdx > globalIdx) {
+          if (localState && localState.subStep) {
+            const localIdx = ALL_G1_SUBSTEPS.indexOf(localState.subStep);
+            if (localIdx > globalIdx && localIdx <= maxUnlockedIdx && !state.completedSubSteps.includes(localState.subStep)) {
+              targetSubStep = localState.subStep;
+            } else {
+              targetSubStep = ALL_G1_SUBSTEPS[studentEarnedIdx];
+            }
           } else {
-            targetSubStep = localState.subStep;
-          }
-        } else if (prog && prog.lastSubStep && state.unlockedSubSteps.includes(prog.lastSubStep)) {
-          if (state.completedSubSteps.includes(prog.lastSubStep) && frontierStep !== prog.lastSubStep) {
-            targetSubStep = frontierStep;
-          } else {
-            targetSubStep = prog.lastSubStep;
+            targetSubStep = ALL_G1_SUBSTEPS[studentEarnedIdx];
           }
         } else {
-          targetSubStep = frontierStep;
+          targetSubStep = ALL_G1_SUBSTEPS[globalIdx] || '0-1';
         }
 
         const targetTabIdx = parseInt(targetSubStep.split('-')[0]) || 0;
