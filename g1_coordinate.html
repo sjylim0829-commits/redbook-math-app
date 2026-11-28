@@ -1063,8 +1063,54 @@
         showAnswerAxes: false
       },
       savedFormInputs: {},
-      verifiedViewData: {}
+      verifiedViewData: {},
+      isRestoringProgress: false
     };
+
+    function getStudentLocalStateKey(studentId) {
+      const sid = String(studentId || state.studentId || '10101').trim();
+      return `redbook_g1_u4_state_${sid}`;
+    }
+
+    function saveStudentStateToLocal(studentId) {
+      if (state.isRestoringProgress || state.isTeacherLoggedIn) return;
+      const sid = String(studentId || state.studentId || '10101').trim();
+      if (!sid || sid === '260523' || sid === '260831') return;
+      try {
+        const snapshot = {
+          studentId: sid,
+          studentName: state.studentName || '학생',
+          subStep: state.subStep || '0-1',
+          currentMainTab: typeof state.currentMainTab === 'number' ? state.currentMainTab : 0,
+          unlockedTabs: Array.isArray(state.unlockedTabs) ? state.unlockedTabs.slice() : [0],
+          unlockedSubSteps: Array.isArray(state.unlockedSubSteps) ? state.unlockedSubSteps.slice() : ['0-1'],
+          completedSubSteps: Array.isArray(state.completedSubSteps) ? state.completedSubSteps.slice() : [],
+          savedFormInputs: state.savedFormInputs || {},
+          verifiedViewData: state.verifiedViewData || {},
+          pointP: state.pointP,
+          pointsSC2: state.pointsSC2,
+          graphPlottedPoints: state.graphPlottedPoints,
+          ex1PlottedPoints: state.ex1PlottedPoints,
+          prob1PlottedPoints: state.prob1PlottedPoints,
+          treasureMap: state.treasureMap,
+          updatedAt: new Date().toISOString()
+        };
+        localStorage.setItem(getStudentLocalStateKey(sid), JSON.stringify(snapshot));
+        localStorage.setItem('redbook_g1_u4_last_student_id', sid);
+      } catch (e) {
+        console.warn('[saveStudentStateToLocal] Error:', e);
+      }
+    }
+
+    function loadStudentStateFromLocal(studentId) {
+      const sid = String(studentId || state.studentId || '10101').trim();
+      if (!sid) return null;
+      try {
+        const raw = localStorage.getItem(getStudentLocalStateKey(sid));
+        if (raw) return JSON.parse(raw);
+      } catch (e) {}
+      return null;
+    }
 
     function saveCurrentFormInputs(subStepCode) {
       const code = subStepCode || state.subStep;
@@ -1076,6 +1122,7 @@
       if (!formArea) return;
 
       const elements = formArea.querySelectorAll('input, textarea, select');
+      if (elements.length === 0) return;
       elements.forEach((el, idx) => {
         const key = el.id || el.name || `field_${idx}`;
         if (el.type === 'checkbox' || el.type === 'radio') {
@@ -1084,6 +1131,7 @@
           state.savedFormInputs[code][key] = el.value;
         }
       });
+      saveStudentStateToLocal();
     }
 
     function restoreFormInputs(subStepCode) {
@@ -1372,12 +1420,12 @@
           select.appendChild(opt);
         });
 
-        const currentSaved = localStorage.getItem('redbook_g1_global_unlock_step') || '0-1';
+        const currentSaved = localStorage.getItem('redbook_g1_u4_global_unlock_step') || localStorage.getItem('redbook_g1_global_unlock_step') || '0-1';
         select.value = currentSaved;
       }
 
       if (currentDisp) {
-        const curStep = localStorage.getItem('redbook_g1_global_unlock_step') || '0-1';
+        const curStep = localStorage.getItem('redbook_g1_u4_global_unlock_step') || localStorage.getItem('redbook_g1_global_unlock_step') || '0-1';
         currentDisp.innerText = `🔓 [${curStep}] ${SUBSTEP_TITLES[curStep] || curStep} 까지 해금됨`;
       }
 
@@ -1394,7 +1442,7 @@
       if (select) select.value = stepCode;
       applyGlobalUnlockStepG1(stepCode, true);
       if (typeof LMSIntegration !== 'undefined' && LMSIntegration.saveGlobalUnlockStep) {
-        LMSIntegration.saveGlobalUnlockStep(stepCode);
+        LMSIntegration.saveGlobalUnlockStep(stepCode, 'u4');
       }
     }
 
@@ -1403,9 +1451,36 @@
       const stepCode = select ? select.value : '0-1';
       applyGlobalUnlockStepG1(stepCode, true);
       if (typeof LMSIntegration !== 'undefined' && LMSIntegration.saveGlobalUnlockStep) {
-        LMSIntegration.saveGlobalUnlockStep(stepCode);
+        LMSIntegration.saveGlobalUnlockStep(stepCode, 'u4');
       }
       closeUnlockBoundaryModal();
+    }
+
+    function refreshMainTabButtonsUI() {
+      const titles = ['0. 되짚어 보기', '4.1 순서쌍과 좌표', '4.2 사분면', '4.3 그래프', '4.4 정비례 그래프', '4.5 반비례 그래프', '4.6 스스로 마무리하기'];
+      if (!state.unlockedTabs) state.unlockedTabs = [0];
+      if (state.unlockedSubSteps) {
+        state.unlockedSubSteps.forEach(code => {
+          const tIdx = parseInt(String(code).split('-')[0]);
+          if (!isNaN(tIdx) && tIdx >= 0 && tIdx <= 6 && !state.unlockedTabs.includes(tIdx)) {
+            state.unlockedTabs.push(tIdx);
+          }
+        });
+      }
+      for (let i = 0; i <= 6; i++) {
+        const tabBtn = document.getElementById(`tab-${i}`);
+        if (state.unlockedTabs.includes(i) || state.isTeacherLoggedIn) {
+          if (tabBtn) {
+            tabBtn.classList.remove('locked');
+            tabBtn.innerText = `${titles[i]} 🔓`;
+          }
+        } else {
+          if (tabBtn) {
+            tabBtn.classList.add('locked');
+            tabBtn.innerText = `${titles[i]} 🔒`;
+          }
+        }
+      }
     }
 
     function applyGlobalUnlockStepG1(targetSubStepCode, showAlert = true) {
@@ -1428,27 +1503,14 @@
         }
       }
 
-      const titles = ['0. 되짚어 보기', '4.1 순서쌍과 좌표', '4.2 사분면', '4.3 그래프', '4.4 정비례 그래프', '4.5 반비례 그래프', '4.6 스스로 마무리하기'];
-      for (let i = 0; i <= 6; i++) {
-        const tabBtn = document.getElementById(`tab-${i}`);
-        if (state.unlockedTabs.includes(i)) {
-          if (tabBtn) {
-            tabBtn.classList.remove('locked');
-            tabBtn.innerText = `${titles[i]} 🔓`;
-          }
-        } else {
-          if (tabBtn) {
-            tabBtn.classList.add('locked');
-            tabBtn.innerText = `${titles[i]} 🔒`;
-          }
-        }
-      }
+      refreshMainTabButtonsUI();
 
       localStorage.setItem('redbook_g1_global_unlock_step', targetSubStepCode);
+      localStorage.setItem('redbook_g1_u4_global_unlock_step', targetSubStepCode);
 
       const isCurrentValid = state.subStep && state.unlockedSubSteps.includes(state.subStep);
       let needsReload = false;
-      if (!isCurrentValid || !state.hasUserNavigatedManually) {
+      if (!state.isRestoringProgress && (!isCurrentValid || showAlert)) {
         state.currentMainTab = maxTabIdx;
         state.subStep = targetSubStepCode;
         needsReload = true;
@@ -1482,11 +1544,13 @@
     async function checkAndApplyGlobalUnlockG1() {
       let savedStep = '0-1';
       if (typeof LMSIntegration !== 'undefined' && LMSIntegration.loadGlobalUnlockStep) {
-        savedStep = await LMSIntegration.loadGlobalUnlockStep();
+        savedStep = await LMSIntegration.loadGlobalUnlockStep('u4');
+        LMSIntegration.lastKnownUnlockStep = savedStep;
       } else {
-        savedStep = localStorage.getItem('redbook_g1_global_unlock_step') || '0-1';
+        savedStep = localStorage.getItem('redbook_g1_u4_global_unlock_step') || localStorage.getItem('redbook_g1_global_unlock_step') || '0-1';
       }
       applyGlobalUnlockStepG1(savedStep, false);
+      return savedStep;
     }
 
     async function handleSecurePasswordSubmit(e) {
@@ -2200,10 +2264,12 @@
 
       if (typeof LMSIntegration !== 'undefined') {
         LMSIntegration.saveStudentProgress(cur, {
-          activityTitle: `[교사 패스] ${cur}`,
-          answerText: '교사 인증을 통해 해당 단계를 통과하였습니다.',
-          score: 100
-        });
+          activityTitle: `[중1-4 좌표평면] [교사 패스: ${cur}]`,
+          answerText: `교사 인증을 통해 해당 단계를 통과하였습니다. [진도:${state.completedSubSteps.join(',')}]`,
+          score: 100,
+          completed: true,
+          completedSteps: state.completedSubSteps
+        }, 'u4');
       }
 
       if (!state.verifiedViewData) state.verifiedViewData = {};
@@ -2212,6 +2278,9 @@
         contentHtml: `교사 권한으로 <b>[${cur}]</b> 페이지가 통과 처리되었습니다.<br>다음 단계인 <b>[${nextCode || cur}]</b> 로 이동합니다.`,
         nextStepCode: nextCode
       };
+
+      saveStudentStateToLocal();
+      updateSubStepPills(state.currentMainTab);
 
       if (typeof launchConfetti === 'function') {
         launchConfetti();
@@ -2323,52 +2392,17 @@
           let globalStep = '0-1';
           if (typeof LMSIntegration !== 'undefined' && LMSIntegration.loadGlobalUnlockStep) {
             globalStep = await LMSIntegration.loadGlobalUnlockStep('u4');
+            LMSIntegration.lastKnownUnlockStep = globalStep;
           } else {
             globalStep = localStorage.getItem('redbook_g1_u4_global_unlock_step') || '0-1';
           }
-          applyGlobalUnlockStepG1(globalStep, false);
 
-          const prog = await LMSIntegration.loadStudentProgress(res.user.id, 'u4');
-          let targetSubStep = '0-1';
+          const targetSubStep = await restoreStudentProgressG1(res.user.id, globalStep);
 
-          if (prog && prog.lastSubStep && prog.lastSubStep !== '0-1') {
-            const globalIdx = ALL_G1_SUBSTEPS.indexOf(globalStep);
-            const progIdx = ALL_G1_SUBSTEPS.indexOf(prog.lastSubStep);
-            const effectiveIdx = (globalIdx >= 0 && progIdx >= 0) ? Math.min(progIdx, globalIdx) : (progIdx >= 0 ? progIdx : 0);
-            targetSubStep = ALL_G1_SUBSTEPS[effectiveIdx] || '0-1';
-
-            if (Array.isArray(prog.completedSteps)) {
-              prog.completedSteps.forEach(code => {
-                const cIdx = ALL_G1_SUBSTEPS.indexOf(code);
-                if (cIdx >= 0 && (globalIdx < 0 || cIdx <= globalIdx)) {
-                  if (!state.completedSubSteps.includes(code)) state.completedSubSteps.push(code);
-                }
-              });
-            }
-          } else {
-            targetSubStep = '0-1';
-          }
-
-          const targetTabIdx = parseInt(targetSubStep.split('-')[0]) || 0;
-          state.currentMainTab = targetTabIdx;
-          document.querySelectorAll('.tab-btn').forEach((btn, i) => {
-            if (i === targetTabIdx) btn.classList.add('active'); else btn.classList.remove('active');
-          });
-          updateSubStepPills(targetTabIdx);
           switchView('activity');
           setTimeout(() => { loadSubStep(targetSubStep); }, 50);
 
-          if (typeof LMSIntegration !== 'undefined' && LMSIntegration.startPeriodicAutoSave) {
-            LMSIntegration.startPeriodicAutoSave(() => {
-              const formArea = document.getElementById('form-work-area');
-              let txts = '';
-              if (formArea) {
-                const inputs = formArea.querySelectorAll('input, textarea');
-                txts = Array.from(inputs).map(el => el.value.trim()).filter(Boolean).join(' | ');
-              }
-              return { subStep: state.subStep, answerText: txts, score: txts ? 30 : 0 };
-            }, 15000);
-          }
+          startStudentAutoSaveG1();
         } else {
           showLoginError(`❌ ${res ? res.message : '학번 또는 비밀번호가 일치하지 않습니다.'}`);
         }
@@ -2768,8 +2802,12 @@
         );
       }
 
-      if (typeof LMSIntegration !== 'undefined') {
-        LMSIntegration.saveStudentProgress(subStepCode);
+      if (typeof LMSIntegration !== 'undefined' && !state.isRestoringProgress && !state.isTeacherLoggedIn) {
+        LMSIntegration.saveStudentProgress(subStepCode, {
+          isNavigationOnly: true,
+          skipRemote: true,
+          completedSteps: state.completedSubSteps
+        }, 'u4');
       }
 
       const mainTabIdx = parseInt(subStepCode.split('-')[0]);
@@ -2779,6 +2817,8 @@
       for (let i = 0; i <= mainTabIdx; i++) {
         unlockNextStep(i - 1);
       }
+      refreshMainTabButtonsUI();
+      saveStudentStateToLocal();
 
       // Synchronize top main tab active buttons
       document.querySelectorAll('.tab-btn').forEach((btn, i) => {
@@ -21559,7 +21599,7 @@
       const width = two.width || 620;
       const height = two.height || 440;
       const nodeIdx = typeof state.mm61Node === 'number' ? state.mm61Node : 0;
-      const isSolved = !!state.mm61Solved;
+      const isSolved = !!(state.mm61Solved || (state.completedSubSteps && state.completedSubSteps.includes('6-1')));
 
       // 배경
       const bg = two.makeRectangle(width / 2, height / 2, width, height);
@@ -24295,6 +24335,9 @@
     window.startSmoothLerp = startSmoothLerp;
 
     function renderVerifiedAnswerView(titleHtml, contentHtml, nextStepCode, isRestore = false) {
+      if (!isRestore) {
+        saveCurrentFormInputs(state.subStep);
+      }
       if (!isRestore && typeof launchConfetti === 'function') {
         launchConfetti();
       }
@@ -24307,13 +24350,35 @@
       if (!state.completedSubSteps.includes(state.subStep)) {
         state.completedSubSteps.push(state.subStep);
       }
-      if (nextStepCode && !state.unlockedSubSteps.includes(nextStepCode)) {
+      const curIdx = ALL_G1_SUBSTEPS.indexOf(state.subStep);
+      for (let i = 0; i <= curIdx; i++) {
+        const c = ALL_G1_SUBSTEPS[i];
+        if (c && !state.unlockedSubSteps.includes(c)) state.unlockedSubSteps.push(c);
+      }
+      if (nextStepCode && nextStepCode !== 'null' && !state.unlockedSubSteps.includes(nextStepCode)) {
         state.unlockedSubSteps.push(nextStepCode);
       }
-      if (nextStepCode) {
+      if (nextStepCode && nextStepCode !== 'null') {
         const nextMainTab = parseInt(nextStepCode.split('-')[0]);
         for (let i = 0; i <= nextMainTab; i++) {
           unlockNextStep(i - 1);
+        }
+      }
+
+      refreshMainTabButtonsUI();
+      updateSubStepPills(state.currentMainTab);
+
+      if (!isRestore) {
+        saveStudentStateToLocal();
+        if (typeof LMSIntegration !== 'undefined' && LMSIntegration.saveStudentProgress && !state.isTeacherLoggedIn) {
+          const plainSummary = String(titleHtml || '').replace(/<[^>]*>/g, '').trim();
+          LMSIntegration.saveStudentProgress(state.subStep, {
+            activityTitle: `[중1-4 좌표평면] [단계: ${state.subStep}]`,
+            answerText: `${plainSummary || '100점 완료'} [진도:${state.completedSubSteps.join(',')}]`,
+            score: 100,
+            completed: true,
+            completedSteps: state.completedSubSteps
+          }, 'u4');
         }
       }
 
@@ -29177,22 +29242,190 @@
       if (twoInstance) drawCoordinatePlane(twoInstance, state.pointP);
     }
 
+    function startStudentAutoSaveG1() {
+      if (typeof LMSIntegration !== 'undefined' && LMSIntegration.startPeriodicAutoSave) {
+        LMSIntegration.startPeriodicAutoSave(() => {
+          const formArea = document.getElementById('form-work-area');
+          let txts = '';
+          if (formArea) {
+            const inputs = formArea.querySelectorAll('input, textarea');
+            txts = Array.from(inputs).map(el => el.value.trim()).filter(Boolean).join(' | ');
+          }
+          const isDone = state.completedSubSteps && state.completedSubSteps.includes(state.subStep);
+          return {
+            subStep: state.subStep,
+            answerText: txts,
+            score: isDone ? 100 : (txts ? 30 : 0),
+            completedSteps: state.completedSubSteps
+          };
+        }, 15000, 'u4');
+      }
+    }
+
+    async function restoreStudentProgressG1(studentId, globalStepInput) {
+      const sid = String(studentId || state.studentId || '10101').trim();
+      const globalStep = globalStepInput || '0-1';
+      const globalIdx = Math.max(0, ALL_G1_SUBSTEPS.indexOf(globalStep));
+
+      state.isRestoringProgress = true;
+      try {
+        // 1. Reset student-specific runtime state before merging
+        state.completedSubSteps = [];
+        state.unlockedSubSteps = ALL_G1_SUBSTEPS.slice(0, globalIdx + 1);
+        state.unlockedTabs = [0];
+        state.savedFormInputs = {};
+        state.verifiedViewData = {};
+
+        // 2. Load local rich state + remote/local LMS progress
+        const localState = loadStudentStateFromLocal(sid);
+        let prog = { lastSubStep: '0-1', completedSteps: [], visitedSteps: [] };
+        if (typeof LMSIntegration !== 'undefined' && LMSIntegration.loadStudentProgress) {
+          prog = await LMSIntegration.loadStudentProgress(sid, 'u4');
+        }
+
+        if (localState) {
+          if (localState.savedFormInputs && typeof localState.savedFormInputs === 'object') {
+            state.savedFormInputs = localState.savedFormInputs;
+          }
+          if (localState.verifiedViewData && typeof localState.verifiedViewData === 'object') {
+            state.verifiedViewData = localState.verifiedViewData;
+          }
+          if (localState.pointP) state.pointP = localState.pointP;
+          if (localState.pointsSC2) state.pointsSC2 = localState.pointsSC2;
+          if (Array.isArray(localState.graphPlottedPoints)) state.graphPlottedPoints = localState.graphPlottedPoints;
+          if (Array.isArray(localState.ex1PlottedPoints)) state.ex1PlottedPoints = localState.ex1PlottedPoints;
+          if (Array.isArray(localState.prob1PlottedPoints)) state.prob1PlottedPoints = localState.prob1PlottedPoints;
+          if (localState.treasureMap) state.treasureMap = localState.treasureMap;
+        }
+
+        // 3. Merge completedSubSteps
+        const completedSet = new Set();
+        if (localState && Array.isArray(localState.completedSubSteps)) {
+          localState.completedSubSteps.forEach(c => {
+            if (ALL_G1_SUBSTEPS.includes(c)) completedSet.add(c);
+          });
+        }
+        if (prog && Array.isArray(prog.completedSteps)) {
+          prog.completedSteps.forEach(c => {
+            if (ALL_G1_SUBSTEPS.includes(c)) completedSet.add(c);
+          });
+        }
+
+        // Recover sequential completion from visitedSteps (for legacy sessions where score=0 was recorded on advancement)
+        let maxVisitedIdx = -1;
+        if (prog && Array.isArray(prog.visitedSteps)) {
+          prog.visitedSteps.forEach(v => {
+            const vIdx = ALL_G1_SUBSTEPS.indexOf(v);
+            if (vIdx > maxVisitedIdx) maxVisitedIdx = vIdx;
+          });
+        }
+        if (localState && Array.isArray(localState.unlockedSubSteps)) {
+          localState.unlockedSubSteps.forEach(u => {
+            const uIdx = ALL_G1_SUBSTEPS.indexOf(u);
+            if (uIdx > maxVisitedIdx) maxVisitedIdx = uIdx;
+          });
+        }
+        if (maxVisitedIdx > globalIdx) {
+          for (let i = 0; i < maxVisitedIdx; i++) {
+            completedSet.add(ALL_G1_SUBSTEPS[i]);
+          }
+        }
+
+        state.completedSubSteps = ALL_G1_SUBSTEPS.filter(code => completedSet.has(code));
+
+        // 4. Compute highest unlocked index (union of globalStep, completedSteps + 1, localState.unlockedSubSteps, visitedSteps)
+        let maxUnlockedIdx = globalIdx;
+        if (maxVisitedIdx > maxUnlockedIdx) maxUnlockedIdx = maxVisitedIdx;
+
+        state.completedSubSteps.forEach(c => {
+          const cIdx = ALL_G1_SUBSTEPS.indexOf(c);
+          if (cIdx >= 0) {
+            const nextIdx = Math.min(ALL_G1_SUBSTEPS.length - 1, cIdx + 1);
+            if (nextIdx > maxUnlockedIdx) maxUnlockedIdx = nextIdx;
+          }
+        });
+
+        if (prog && prog.lastSubStep) {
+          const pIdx = ALL_G1_SUBSTEPS.indexOf(prog.lastSubStep);
+          if (pIdx > maxUnlockedIdx) maxUnlockedIdx = pIdx;
+        }
+        if (localState && localState.subStep) {
+          const lIdx = ALL_G1_SUBSTEPS.indexOf(localState.subStep);
+          if (lIdx > maxUnlockedIdx) maxUnlockedIdx = lIdx;
+        }
+
+        state.unlockedSubSteps = ALL_G1_SUBSTEPS.slice(0, maxUnlockedIdx + 1);
+
+        // 5. Unlock all main tabs up to maxUnlockedIdx
+        const maxUnlockedStep = ALL_G1_SUBSTEPS[maxUnlockedIdx] || '0-1';
+        const maxTabIdx = parseInt(maxUnlockedStep.split('-')[0]) || 0;
+        state.unlockedTabs = [];
+        for (let t = 0; t <= maxTabIdx; t++) {
+          state.unlockedTabs.push(t);
+        }
+        refreshMainTabButtonsUI();
+
+        // 6. Determine targetSubStep to open
+        let targetSubStep = '0-1';
+        const frontierStep = ALL_G1_SUBSTEPS.find(code => state.unlockedSubSteps.includes(code) && !state.completedSubSteps.includes(code))
+                             || ALL_G1_SUBSTEPS[maxUnlockedIdx]
+                             || '0-1';
+
+        if (localState && localState.subStep && state.unlockedSubSteps.includes(localState.subStep)) {
+          // If localState.subStep is '0-1' but '0-1' is already completed, jump to the student's frontier step
+          if (localState.subStep === '0-1' && state.completedSubSteps.includes('0-1') && frontierStep !== '0-1') {
+            targetSubStep = frontierStep;
+          } else {
+            targetSubStep = localState.subStep;
+          }
+        } else if (prog && prog.lastSubStep && state.unlockedSubSteps.includes(prog.lastSubStep)) {
+          if (state.completedSubSteps.includes(prog.lastSubStep) && frontierStep !== prog.lastSubStep) {
+            targetSubStep = frontierStep;
+          } else {
+            targetSubStep = prog.lastSubStep;
+          }
+        } else {
+          targetSubStep = frontierStep;
+        }
+
+        const targetTabIdx = parseInt(targetSubStep.split('-')[0]) || 0;
+        state.currentMainTab = targetTabIdx;
+        state.subStep = targetSubStep;
+
+        document.querySelectorAll('.tab-btn').forEach((btn, i) => {
+          if (i === targetTabIdx) btn.classList.add('active');
+          else btn.classList.remove('active');
+        });
+        updateSubStepPills(targetTabIdx);
+
+        return targetSubStep;
+      } finally {
+        state.isRestoringProgress = false;
+        saveStudentStateToLocal(sid);
+      }
+    }
+
     async function startDirectExplorationG1() {
       let globalStep = '0-1';
       if (typeof LMSIntegration !== 'undefined' && LMSIntegration.loadGlobalUnlockStep) {
-        globalStep = await LMSIntegration.loadGlobalUnlockStep();
+        globalStep = await LMSIntegration.loadGlobalUnlockStep('u4');
+        LMSIntegration.lastKnownUnlockStep = globalStep;
       } else {
-        globalStep = localStorage.getItem('redbook_g1_global_unlock_step') || '0-1';
+        globalStep = localStorage.getItem('redbook_g1_u4_global_unlock_step') || localStorage.getItem('redbook_g1_global_unlock_step') || '0-1';
       }
-      applyGlobalUnlockStepG1(globalStep, false);
-      state.studentId = '10101';
+      state.studentId = localStorage.getItem('redbook_g1_u4_last_student_id') || '10101';
       state.studentName = '학생';
       document.getElementById('current-user-info').innerText = '👤 학생 (자율 탐구)';
+
+      const targetSubStep = await restoreStudentProgressG1(state.studentId, globalStep);
       switchView('activity');
-      setTimeout(() => { loadSubStep(globalStep); }, 80);
+      setTimeout(() => { loadSubStep(targetSubStep); }, 80);
+      startStudentAutoSaveG1();
     }
 
     function handleLogout() {
+      saveCurrentFormInputs();
+      saveStudentStateToLocal();
       if (typeof LMSIntegration !== 'undefined' && LMSIntegration.logout) {
         LMSIntegration.logout();
       }
@@ -29219,17 +29452,26 @@
     }
     window.handleLogout = handleLogout;
 
+    window.addEventListener('beforeunload', () => {
+      try {
+        saveCurrentFormInputs();
+        saveStudentStateToLocal();
+      } catch (e) {}
+    });
+
     window.onload = async function() {
+      state.isRestoringProgress = true;
       if (typeof LMSIntegration !== 'undefined') {
         LMSIntegration.init({ unitId: 'u4' });
       }
-      await checkAndApplyGlobalUnlockG1();
+      const globalStep = await checkAndApplyGlobalUnlockG1();
 
       const urlParams = new URLSearchParams(window.location.search);
       const isAutoTeacher = (urlParams.get('mode') === 'teacher_dashboard' || localStorage.getItem('redbook_open_teacher_on_load') === 'true');
       const isStartDirect = (urlParams.get('start') === 'true' || urlParams.get('mode') === 'student');
 
       if (isAutoTeacher) {
+        state.isRestoringProgress = false;
         localStorage.removeItem('redbook_open_teacher_on_load');
         state.isTeacherLoggedIn = true;
         document.getElementById('current-user-info').innerText = '📊 교사 모니터링 관제 중';
@@ -29239,16 +29481,16 @@
         if (dashBtn) dashBtn.style.display = 'inline-flex';
         enterTeacherDashboard();
       } else if (isStartDirect) {
-        let globalStep = localStorage.getItem('redbook_g1_u4_global_unlock_step') || '0-1';
-        if (typeof LMSIntegration !== 'undefined' && LMSIntegration.loadGlobalUnlockStep) {
-          globalStep = await LMSIntegration.loadGlobalUnlockStep('u4');
-        }
-        applyGlobalUnlockStepG1(globalStep, false);
-        state.studentId = '10101';
-        state.studentName = '학생';
-        document.getElementById('current-user-info').innerText = '👤 학생 (자율 탐구)';
+        const cached = (typeof LMSIntegration !== 'undefined') ? LMSIntegration.getCurrentUserFromCache() : null;
+        state.studentId = (cached && cached.id) ? cached.id : (localStorage.getItem('redbook_g1_u4_last_student_id') || '10101');
+        state.studentName = (cached && cached.name) ? cached.name : '학생';
+        document.getElementById('current-user-info').innerText = (cached && cached.name)
+          ? `👤 ${cached.name} (${cached.id})`
+          : '👤 학생 (자율 탐구)';
         switchView('activity');
-        setTimeout(() => { loadSubStep('0-1'); }, 80);
+        const targetSubStep = await restoreStudentProgressG1(state.studentId, globalStep);
+        loadSubStep(targetSubStep);
+        startStudentAutoSaveG1();
       } else {
         // Check cached user
         const cached = (typeof LMSIntegration !== 'undefined') ? LMSIntegration.getCurrentUserFromCache() : null;
@@ -29274,34 +29516,26 @@
           if (state.isTeacherLoggedIn) {
             if (unlockBtn) unlockBtn.style.display = 'inline-flex';
             if (dashBtn) dashBtn.style.display = 'inline-flex';
+            state.unlockedTabs = [0, 1, 2, 3, 4, 5, 6];
+            state.unlockedSubSteps = ALL_G1_SUBSTEPS.slice();
+            state.isRestoringProgress = false;
+            refreshMainTabButtonsUI();
+            updateSubStepPills(0);
+            switchView('activity');
+            loadSubStep('0-1');
           } else {
             if (unlockBtn) unlockBtn.style.display = 'none';
             if (dashBtn) dashBtn.style.display = 'none';
+            switchView('activity');
+            const targetSubStep = await restoreStudentProgressG1(cached.id, globalStep);
+            loadSubStep(targetSubStep);
+            startStudentAutoSaveG1();
           }
-
-          let globalStep = '0-1';
-          if (typeof LMSIntegration !== 'undefined' && LMSIntegration.loadGlobalUnlockStep) {
-            globalStep = await LMSIntegration.loadGlobalUnlockStep('u4');
-          }
-          applyGlobalUnlockStepG1(globalStep, false);
-
-          let targetSubStep = '0-1';
-          if (typeof LMSIntegration !== 'undefined' && LMSIntegration.loadStudentProgress) {
-            const prog = await LMSIntegration.loadStudentProgress(cached.id, 'u4');
-            if (prog && prog.lastSubStep && prog.lastSubStep !== '0-1') {
-              targetSubStep = prog.lastSubStep;
-            }
-          }
-
-          const targetTabIdx = parseInt(targetSubStep.split('-')[0]) || 0;
-          state.currentMainTab = targetTabIdx;
-          document.querySelectorAll('.tab-btn').forEach((btn, i) => {
-            if (i === targetTabIdx) btn.classList.add('active'); else btn.classList.remove('active');
-          });
-          updateSubStepPills(targetTabIdx);
-          switchView('activity');
-          setTimeout(() => { loadSubStep(targetSubStep); }, 80);
         } else {
+          state.isRestoringProgress = false;
+          const lastId = localStorage.getItem('redbook_g1_u4_last_student_id');
+          const idInput = document.getElementById('student-id');
+          if (lastId && idInput) idInput.value = lastId;
           switchView('login');
         }
       }

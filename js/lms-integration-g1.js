@@ -181,13 +181,22 @@
     },
 
     /**
-     * Load student's saved progress from Supabase DB, isolated by unitId (u1, u2, u4)
+     * Load student's saved progress from Supabase DB + localStorage, isolated by unitId (u1, u2, u3, u4, u5)
      */
     async loadStudentProgress(studentId, targetUnitId) {
-      if (!studentId) return { lastSubStep: '0-1', completedSteps: [] };
+      if (!studentId) return { lastSubStep: '0-1', completedSteps: [], visitedSteps: [] };
       const cleanId = String(studentId).trim();
       const uId = String(targetUnitId || this.unitId || 'u1').toLowerCase();
       const localCacheKey = `${LOCAL_CACHE_PROGRESS_PREFIX}${uId}_${cleanId}`;
+      const localProg = this.getProgressFromLocal(localCacheKey) || { lastSubStep: '0-1', completedSteps: [], visitedSteps: [] };
+
+      const completedSet = new Set(Array.isArray(localProg.completedSteps) ? localProg.completedSteps : []);
+      const visitedSet = new Set(Array.isArray(localProg.visitedSteps) ? localProg.visitedSteps : []);
+      if (localProg.lastSubStep) visitedSet.add(localProg.lastSubStep);
+
+      let dbLatestCompletedStep = null;
+      let dbLatestAnyStep = null;
+      let dbUpdatedAt = localProg.updatedAt || '';
 
       // Query Supabase Activity Submissions
       const sb = getSupabase();
@@ -199,15 +208,14 @@
             .eq('student_id', cleanId)
             .eq('grade', 1)
             .order('submitted_at', { ascending: false })
-            .limit(40);
+            .limit(300);
 
           if (!error && Array.isArray(data) && data.length > 0) {
-            const completedSteps = [];
-            let latestStep = null;
-
             data.forEach((sub) => {
               const title = String(sub.activity_title || '');
-              
+              const ansTxt = String(sub.answer_text || '');
+              const scoreNum = Number(sub.score || 0);
+
               // Unit Matching Check
               let isMatch = false;
               if (uId === 'u1' || uId === 'unit1') {
@@ -224,24 +232,29 @@
               }
 
               if (isMatch) {
-                const match = title.match(/단계:\s*([0-9]-[0-9]+)/);
+                const match = title.match(/(?:단계|교사 패스\]?):\s*([0-9]-[0-9]+)/) || title.match(/([0-9]-[0-9]+)/);
                 if (match && match[1]) {
                   const s = match[1];
-                  if (!latestStep) latestStep = s;
-                  if (!completedSteps.includes(s)) completedSteps.push(s);
+                  visitedSet.add(s);
+                  if (!dbLatestAnyStep) dbLatestAnyStep = s;
+                  if (scoreNum >= 100 || title.includes('교사 패스')) {
+                    completedSet.add(s);
+                    if (!dbLatestCompletedStep) dbLatestCompletedStep = s;
+                  }
+                }
+                // Parse embedded progress tag [진도:0-1,0-2,...] if present in answer_text
+                const progTagMatch = ansTxt.match(/\[진도:([0-9,\-\s]+)\]/);
+                if (progTagMatch && progTagMatch[1]) {
+                  progTagMatch[1].split(',').map(x => x.trim()).filter(Boolean).forEach(code => {
+                    completedSet.add(code);
+                    visitedSet.add(code);
+                  });
                 }
               }
             });
 
-            if (latestStep) {
-              const progressObj = {
-                lastSubStep: latestStep,
-                completedSteps: completedSteps,
-                updatedAt: data[0].submitted_at || new Date().toISOString()
-              };
-              this.saveProgressToLocal(localCacheKey, progressObj);
-              console.log(`🌐 [Supabase DB] Loaded isolated progress for ${cleanId} (${uId}):`, progressObj);
-              return progressObj;
+            if (data[0] && data[0].submitted_at) {
+              dbUpdatedAt = data[0].submitted_at;
             }
           }
         } catch (sbErr) {
@@ -249,17 +262,37 @@
         }
       }
 
-      // Fallback to local storage for this specific unit
-      const localProg = this.getProgressFromLocal(localCacheKey);
-      if (localProg && localProg.lastSubStep) {
-        return localProg;
+      const mergedCompleted = Array.from(completedSet);
+      const mergedVisited = Array.from(visitedSet);
+
+      // Determine best lastSubStep: prefer non-'0-1' local lastSubStep, or dbLatestCompletedStep, or dbLatestAnyStep
+      let resolvedLastStep = '0-1';
+      if (localProg.lastSubStep && localProg.lastSubStep !== '0-1') {
+        resolvedLastStep = localProg.lastSubStep;
+      } else if (dbLatestCompletedStep) {
+        resolvedLastStep = dbLatestCompletedStep;
+      } else if (dbLatestAnyStep && dbLatestAnyStep !== '0-1') {
+        resolvedLastStep = dbLatestAnyStep;
+      } else if (localProg.lastSubStep) {
+        resolvedLastStep = localProg.lastSubStep;
       }
 
-      return { lastSubStep: '0-1', completedSteps: [], updatedAt: '' };
+      const progressObj = {
+        lastSubStep: resolvedLastStep,
+        completedSteps: mergedCompleted,
+        visitedSteps: mergedVisited,
+        updatedAt: dbUpdatedAt || new Date().toISOString()
+      };
+      this.saveProgressToLocal(localCacheKey, progressObj);
+      console.log(`🌐 [LMSIntegration] Loaded progress for ${cleanId} (${uId}):`, progressObj);
+      return progressObj;
     },
 
+    lastSavedRemoteSig: '',
+    lastSavedRemoteTime: 0,
+
     /**
-     * Save student progress to Supabase DB, isolated by unitId (u1, u2, u4)
+     * Save student progress to Supabase DB + localStorage, isolated by unitId (u1, u2, u3, u4, u5)
      */
     async saveStudentProgress(subStepCode, data = {}, targetUnitId) {
       const uId = String(targetUnitId || this.unitId || 'u1').toLowerCase();
@@ -275,19 +308,40 @@
       }
 
       const localCacheKey = `${LOCAL_CACHE_PROGRESS_PREFIX}${uId}_${cleanId}`;
-      const existing = this.getProgressFromLocal(localCacheKey) || { completedSteps: [] };
-      const completedSet = new Set(existing.completedSteps || []);
-      if (subStepCode) completedSet.add(subStepCode);
+      const existing = this.getProgressFromLocal(localCacheKey) || { lastSubStep: '0-1', completedSteps: [], visitedSteps: [] };
+      const completedSet = new Set(Array.isArray(existing.completedSteps) ? existing.completedSteps : []);
+      const visitedSet = new Set(Array.isArray(existing.visitedSteps) ? existing.visitedSteps : []);
+
+      if (Array.isArray(data.completedSteps)) {
+        data.completedSteps.forEach(c => { if (c) { completedSet.add(c); visitedSet.add(c); } });
+      }
+      if (subStepCode) {
+        visitedSet.add(subStepCode);
+      }
+
+      const score = typeof data.score === 'number' ? data.score : 0;
+      const isCompletedSubmission = (score >= 100 || data.completed === true);
+      if (subStepCode && isCompletedSubmission) {
+        completedSet.add(subStepCode);
+      }
+
       const updatedCompleted = Array.from(completedSet);
+      const updatedVisited = Array.from(visitedSet);
 
       const progressObj = {
-        lastSubStep: subStepCode || '0-1',
+        lastSubStep: subStepCode || existing.lastSubStep || '0-1',
         completedSteps: updatedCompleted,
+        visitedSteps: updatedVisited,
         updatedAt: new Date().toISOString()
       };
 
-      // 1. Save to local cache
+      // 1. Always save to local cache immediately
       this.saveProgressToLocal(localCacheKey, progressObj);
+
+      // If navigation-only or skipRemote flag is set, do not insert score=0 rows into Supabase
+      if (data.skipRemote || data.isNavigationOnly) {
+        return progressObj;
+      }
 
       // 2. Unit Title Formatting
       let unitPrefix = '[중1-1 소인수분해]';
@@ -297,8 +351,19 @@
       else if (uId === 'u5' || uId === 'unit5') unitPrefix = '[중1-5 도형의 기초]';
 
       const activityTitle = data.activityTitle || `${unitPrefix} [단계: ${subStepCode || '0-1'}]`;
-      const answerText = data.answerText || '';
-      const score = typeof data.score === 'number' ? data.score : 0;
+      let answerText = data.answerText || '';
+      if (isCompletedSubmission && updatedCompleted.length > 0 && !answerText.includes('[진도:')) {
+        answerText = `${answerText ? answerText + ' ' : '100점 완료 '}[진도:${updatedCompleted.join(',')}]`;
+      }
+
+      // Deduplicate identical remote saves within 3 seconds
+      const remoteSig = `${cleanId}|${uId}|${subStepCode}|${score}|${answerText}`;
+      const nowMs = Date.now();
+      if (remoteSig === this.lastSavedRemoteSig && (nowMs - this.lastSavedRemoteTime) < 3000) {
+        return progressObj;
+      }
+      this.lastSavedRemoteSig = remoteSig;
+      this.lastSavedRemoteTime = nowMs;
 
       const payload = {
         student_id: cleanId,
@@ -316,7 +381,7 @@
       if (sb) {
         try {
           await sb.from('activity_submissions').insert(payload);
-          console.log(`🏛️ [Supabase DB] Saved activity for ${cleanId} (${uId}):`, subStepCode);
+          console.log(`🏛️ [Supabase DB] Saved activity for ${cleanId} (${uId}):`, subStepCode, `score=${score}`);
         } catch (e) {
           console.warn('[Supabase DB] Save activity error:', e);
         }
@@ -333,6 +398,7 @@
           }, '*');
         } catch (e) {}
       }
+      return progressObj;
     },
 
     getProgressFromLocal(cacheKey) {
@@ -469,6 +535,7 @@
     },
 
     autoSaveIntervalId: null,
+    lastAutoSaveSig: '',
 
     startPeriodicAutoSave(getFormStateFn, intervalMs = 15000, targetUnitId) {
       const uId = String(targetUnitId || this.unitId || 'u1').toLowerCase();
@@ -481,9 +548,15 @@
           if (typeof getFormStateFn === 'function') {
             const info = getFormStateFn();
             if (info && info.subStep) {
+              const ans = String(info.answerText || '').trim();
+              const sig = `${info.subStep}|${ans}`;
+              const skipRemote = (!ans || sig === this.lastAutoSaveSig);
+              if (ans) this.lastAutoSaveSig = sig;
               this.saveStudentProgress(info.subStep, {
-                answerText: info.answerText || '',
-                score: info.score || 0
+                answerText: ans,
+                score: info.score || 0,
+                completedSteps: info.completedSteps,
+                skipRemote: skipRemote
               }, uId);
             }
           }
