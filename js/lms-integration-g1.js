@@ -34,235 +34,7 @@
   const LMSIntegration = {
     unitId: 'u1',
     currentUser: null,
-    _ssoUser: null,
-    _messageBound: false,
     onStudentLoadedCallback: null,
-
-    bootstrapFromEmbedContext() {
-      try {
-        const params = new URLSearchParams(window.location.search || '');
-        const isEmbed = params.get('lms_embed') === '1' || (window.parent && window.parent !== window);
-        const uid = (params.get('lms_uid') || '').trim();
-        const role = (params.get('lms_role') || 'student').trim();
-
-        if (isEmbed && document.documentElement) {
-          document.documentElement.classList.add('lms-embedded');
-          if (role !== 'teacher') {
-            document.documentElement.classList.add('lms-embedded-student');
-          }
-        }
-
-        this.injectTabletAndEmbedStyles();
-
-        if (uid) {
-          const ssoObj = {
-            id: uid,
-            name: (params.get('lms_name') || uid).trim(),
-            grade: (params.get('lms_grade') || '2').trim(),
-            classNum: (params.get('lms_class') || uid.slice(2, 3) || '1').trim(),
-            role: role === 'teacher' ? 'teacher' : 'student'
-          };
-          this._ssoUser = ssoObj;
-          this.setCurrentUser(ssoObj);
-        }
-      } catch (e) {}
-    },
-
-    injectTabletAndEmbedStyles() {
-      if (typeof document === 'undefined' || document.getElementById('curlymath-tablet-readability')) return;
-      const style = document.createElement('style');
-      style.id = 'curlymath-tablet-readability';
-      style.textContent = `
-        html, body {
-          height: 100vh;
-          height: 100dvh !important;
-        }
-        .main-container {
-          flex: 1 1 auto !important;
-          height: auto !important;
-          min-height: 0 !important;
-        }
-        /* Reclaim duplicate header height when embedded as a student inside curlymath */
-        html.lms-embedded-student header.app-header {
-          display: none !important;
-        }
-        .tab-bar-container,
-        .substep-pills-bar {
-          -webkit-overflow-scrolling: touch;
-          scrollbar-width: none;
-        }
-        .tab-bar-container::-webkit-scrollbar,
-        .substep-pills-bar::-webkit-scrollbar {
-          display: none;
-        }
-
-        /* Tablet Landscape & Compact Desktop Readability (<= 1180px) */
-        @media (max-width: 1180px) {
-          header.app-header {
-            height: 42px !important;
-            min-height: 42px !important;
-            padding: 4px 14px !important;
-          }
-          .tab-bar-container {
-            height: 38px !important;
-            min-height: 38px !important;
-            padding: 4px 12px !important;
-          }
-          .substep-bar,
-          .substep-pills-bar {
-            min-height: 38px !important;
-            padding: 4px 12px !important;
-          }
-          .right-work-panel,
-          .sidebar-section {
-            padding: 14px 16px !important;
-            gap: 12px !important;
-          }
-          .card,
-          .scaffold-card {
-            padding: 14px 16px !important;
-          }
-          .card h4,
-          .scaffold-card h3 {
-            font-size: 0.98rem !important;
-            line-height: 1.48 !important;
-          }
-          .card p,
-          .scaffold-card p {
-            font-size: 0.92rem !important;
-            line-height: 1.56 !important;
-          }
-          /* Prevent iPadOS / Android tablet auto-zoom on input focus */
-          .proof-input-text,
-          .form-control,
-          select.substep-dropdown-select {
-            font-size: 16px !important;
-          }
-        }
-
-        /* Tablet Portrait & Narrow Split: Clean Top-Canvas / Bottom-Worksheet Stack (<= 820px) */
-        @media (max-width: 820px) {
-          #view-activity.view-panel.active,
-          .activity-layout {
-            display: flex !important;
-            flex-direction: column !important;
-            height: 100% !important;
-            overflow-y: auto !important;
-            -webkit-overflow-scrolling: touch;
-          }
-          .canvas-panel {
-            flex: 0 0 auto !important;
-            width: 100% !important;
-            height: 44dvh !important;
-            min-height: 340px !important;
-            max-height: 440px !important;
-            border-right: none !important;
-            border-bottom: 1px solid #cbd5e1 !important;
-          }
-          .plane-section {
-            flex: 0 0 auto !important;
-            width: 100% !important;
-            height: 505px !important;
-            min-height: 495px !important;
-            max-height: 520px !important;
-            border-right: none !important;
-            border-bottom: 1px solid #cbd5e1 !important;
-          }
-          .right-work-panel,
-          .sidebar-section {
-            flex: 1 0 auto !important;
-            width: 100% !important;
-            height: auto !important;
-            overflow-y: visible !important;
-            padding: 16px 18px 36px !important;
-          }
-          .substep-dropdown-select {
-            min-width: 0 !important;
-            flex: 1 1 auto;
-          }
-        }
-      `;
-      (document.head || document.documentElement).appendChild(style);
-    },
-
-    autoEnterActivityIfAuthenticated() {
-      const user = this.getCurrentUserFromCache();
-      if (!user || !user.id) return;
-
-      const loginView = document.getElementById('view-login');
-      if (!loginView) return;
-
-      const isLoginVisible = loginView.classList.contains('active') ||
-        (window.getComputedStyle && window.getComputedStyle(loginView).display !== 'none');
-      if (!isLoginVisible) return;
-
-      let pageState = null;
-      try {
-        pageState = Function('return typeof state !== "undefined" ? state : null')();
-      } catch (e) {}
-
-      const isTeacher = user.role === 'teacher' || user.id === '260523' || user.id === '260831';
-
-      if (pageState && typeof pageState === 'object') {
-        pageState.currentUser = user;
-        pageState.studentId = user.id;
-        pageState.studentName = user.name;
-        pageState.isTeacherLoggedIn = isTeacher;
-      }
-
-      if (typeof window.applyLoginSuccess === 'function') {
-        const label = isTeacher
-          ? '임종윤 선생님 (교사 관리자)'
-          : `${user.name} (${user.id})`;
-        window.applyLoginSuccess(label);
-      } else if (typeof window.switchView === 'function') {
-        const infoEl = document.getElementById('current-user-info');
-        if (infoEl) {
-          infoEl.textContent = isTeacher
-            ? '임종윤 선생님 (교사 관리자)'
-            : `${user.name} (${user.id})`;
-        }
-        window.switchView('activity');
-        if (typeof window.loadSubStep === 'function') {
-          try { window.loadSubStep('0-1'); } catch (e) {}
-        }
-      }
-
-      setTimeout(() => {
-        try { window.dispatchEvent(new Event('resize')); } catch (e) {}
-      }, 60);
-    },
-
-    bindHandshakeListeners() {
-      if (this._messageBound) return;
-      this._messageBound = true;
-
-      window.addEventListener('message', (event) => {
-        if (!event.data || typeof event.data !== 'object') return;
-        if (event.data.type === 'MATH_LMS_INIT_STUDENT' && event.data.student) {
-          const st = event.data.student;
-          const userObj = {
-            id: String(st.id || '').trim(),
-            name: String(st.name || '').trim(),
-            grade: String(st.grade || '1').trim(),
-            classNum: String(st.classNum || st.class_num || '1').trim(),
-            role: st.role || 'student'
-          };
-          this._ssoUser = userObj;
-          this.setCurrentUser(userObj);
-          if (this.onStudentLoadedCallback) {
-            this.onStudentLoadedCallback(this.currentUser);
-          }
-          this.autoEnterActivityIfAuthenticated();
-        }
-      });
-
-      if (window.parent && window.parent !== window) {
-        try {
-          window.parent.postMessage({ type: 'MATH_LMS_REQUEST_STUDENT_INFO' }, '*');
-        } catch (e) {}
-      }
-    },
 
     init(options) {
       options = options || {};
@@ -278,7 +50,29 @@
         this.currentUser = cached;
       }
 
-      this.bindHandshakeListeners();
+      // Handle iframe postMessage handshake
+      window.addEventListener('message', (event) => {
+        if (!event.data || typeof event.data !== 'object') return;
+        if (event.data.type === 'MATH_LMS_INIT_STUDENT' && event.data.student) {
+          const st = event.data.student;
+          this.setCurrentUser({
+            id: String(st.id || '').trim(),
+            name: String(st.name || '').trim(),
+            grade: String(st.grade || '1').trim(),
+            classNum: String(st.classNum || st.class_num || '1').trim(),
+            role: st.role || 'student'
+          });
+          if (this.onStudentLoadedCallback) {
+            this.onStudentLoadedCallback(this.currentUser);
+          }
+        }
+      });
+
+      if (window.parent && window.parent !== window) {
+        try {
+          window.parent.postMessage({ type: 'MATH_LMS_REQUEST_STUDENT_INFO' }, '*');
+        } catch (e) {}
+      }
     },
 
     setUnitId(unitId) {
@@ -286,9 +80,6 @@
     },
 
     getCurrentUserFromCache() {
-      if (this._ssoUser && this._ssoUser.id) {
-        return this._ssoUser;
-      }
       try {
         const raw = localStorage.getItem(LOCAL_CACHE_USER_KEY) || localStorage.getItem(LOCAL_CACHE_USER_KEY_LEGACY);
         if (raw) return JSON.parse(raw);
@@ -298,9 +89,6 @@
 
     setCurrentUser(userObj) {
       this.currentUser = userObj;
-      if (!userObj) {
-        this._ssoUser = null;
-      }
       try {
         if (userObj) {
           const jsonStr = JSON.stringify(userObj);
@@ -314,6 +102,7 @@
     },
 
     logout() {
+      this.stopTeacherCommandSync();
       this.setCurrentUser(null);
     },
 
@@ -336,7 +125,7 @@
           role: 'teacher'
         };
         this.setCurrentUser(masterUser);
-        return { success: true, user: masterUser, student: masterUser, message: '선생님 마스터 비밀번호로 인증되었습니다.' };
+        return { success: true, user: masterUser, message: '선생님 마스터 비밀번호로 인증되었습니다.' };
       }
 
       // Supabase Direct Query
@@ -359,7 +148,7 @@
                 role: 'student'
               };
               this.setCurrentUser(userObj);
-              return { success: true, user: userObj, student: userObj, message: `환영합니다, ${userObj.name}님!` };
+              return { success: true, user: userObj, message: `환영합니다, ${userObj.name}님!` };
             } else {
               return { success: false, message: '비밀번호가 일치하지 않습니다.' };
             }
@@ -444,12 +233,13 @@
               }
 
               if (isMatch) {
-                const match = title.match(/(?:단계|교사 패스\]?):\s*([0-9]-[0-9]+)/) || title.match(/([0-9]-[0-9]+)/);
-                if (match && match[1]) {
-                  const s = match[1];
+                const isHintOrCmd = title.includes('원격 힌트') || title.includes('원격 패스 명령');
+                if (isHintOrCmd) return;
+                const s = this.extractSubStepFromTitle(title);
+                if (s) {
                   visitedSet.add(s);
                   if (!dbLatestAnyStep) dbLatestAnyStep = s;
-                  if (scoreNum >= 100 || title.includes('교사 패스')) {
+                  if (scoreNum >= 100 || title.includes('교사 패스') || title.includes('원격 패스')) {
                     completedSet.add(s);
                     if (!dbLatestCompletedStep) dbLatestCompletedStep = s;
                   }
@@ -513,10 +303,18 @@
       let classNum = 1;
 
       const activeUser = this.currentUser || this.getCurrentUserFromCache();
-      if (activeUser && activeUser.id) {
+      if (data.studentId) {
+        cleanId = String(data.studentId).trim();
+        studentName = data.studentName || ((activeUser && String(activeUser.id) === cleanId) ? activeUser.name : `학생 ${cleanId}`);
+        classNum = parseInt(data.classNum || cleanId.slice(2, 3)) || 1;
+      } else if (activeUser && activeUser.id) {
         cleanId = String(activeUser.id).trim();
         studentName = activeUser.name || `학생 ${cleanId}`;
         classNum = parseInt(activeUser.classNum || cleanId.slice(2, 3)) || 1;
+      }
+
+      if (cleanId === '260523' || cleanId === '260831' || cleanId === '661227') {
+        return { lastSubStep: subStepCode || '0-1', completedSteps: Array.isArray(data.completedSteps) ? data.completedSteps : [], visitedSteps: [] };
       }
 
       const localCacheKey = `${LOCAL_CACHE_PROGRESS_PREFIX}${uId}_${cleanId}`;
@@ -564,8 +362,8 @@
 
       const activityTitle = data.activityTitle || `${unitPrefix} [단계: ${subStepCode || '0-1'}]`;
       let answerText = data.answerText || '';
-      if (isCompletedSubmission && updatedCompleted.length > 0 && !answerText.includes('[진도:')) {
-        answerText = `${answerText ? answerText + ' ' : '100점 완료 '}[진도:${updatedCompleted.join(',')}]`;
+      if (updatedCompleted.length > 0 && !answerText.includes('[진도:')) {
+        answerText = `${answerText ? answerText + ' ' : (isCompletedSubmission ? '100점 완료 ' : '')}[진도:${updatedCompleted.join(',')}]`;
       }
 
       // Deduplicate identical remote saves within 3 seconds
@@ -580,7 +378,7 @@
       const payload = {
         student_id: cleanId,
         student_name: studentName,
-        grade: parseInt(activeUser && activeUser.grade, 10) || 1,
+        grade: 1,
         class_num: classNum,
         activity_title: activityTitle,
         answer_text: answerText,
@@ -589,15 +387,11 @@
       };
 
       // 3. Save to Supabase
-      let savedToSupabase = false;
       const sb = getSupabase();
       if (sb) {
         try {
-          const { error: insErr } = await sb.from('activity_submissions').insert(payload);
-          if (!insErr) {
-            savedToSupabase = true;
-            console.log(`🏛️ [Supabase DB] Saved activity for ${cleanId} (${uId}):`, subStepCode, `score=${score}`);
-          }
+          await sb.from('activity_submissions').insert(payload);
+          console.log(`🏛️ [Supabase DB] Saved activity for ${cleanId} (${uId}):`, subStepCode, `score=${score}`);
         } catch (e) {
           console.warn('[Supabase DB] Save activity error:', e);
         }
@@ -610,8 +404,7 @@
             activityTitle: payload.activity_title,
             answerText: payload.answer_text,
             score: payload.score,
-            submittedAt: payload.submitted_at,
-            alreadySavedToCloud: savedToSupabase
+            submittedAt: payload.submitted_at
           }, '*');
         } catch (e) {}
       }
@@ -770,6 +563,8 @@
               const skipRemote = (!ans || sig === this.lastAutoSaveSig);
               if (ans) this.lastAutoSaveSig = sig;
               this.saveStudentProgress(info.subStep, {
+                studentId: info.studentId,
+                studentName: info.studentName,
                 answerText: ans,
                 score: info.score || 0,
                 completedSteps: info.completedSteps,
@@ -779,21 +574,410 @@
           }
         } catch (e) {}
       }, intervalMs);
+    },
+
+    /**
+     * Format ISO timestamp into Korean relative time label
+     */
+    formatRelativeTime(isoStr) {
+      if (!isoStr) return '미접속';
+      const ts = new Date(isoStr).getTime();
+      if (isNaN(ts)) return '미접속';
+      const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+      if (diffSec < 60) return '방금 전';
+      const diffMin = Math.floor(diffSec / 60);
+      if (diffMin < 60) return `${diffMin}분 전`;
+      const diffHr = Math.floor(diffMin / 60);
+      if (diffHr < 24) return `${diffHr}시간 전`;
+      const diffDay = Math.floor(diffHr / 24);
+      return `${diffDay}일 전`;
+    },
+
+    /**
+     * Helper: Extract substep code (e.g. '3-12', '5-7') from activity_title across current & legacy formats
+     */
+    extractSubStepFromTitle(title) {
+      const stripped = String(title || '').replace(/\[중\d-\d[^\]]*\]/g, '').trim();
+      const labeled = stripped.match(/(?:단계|작성 중|활동 중|오답 시도|교사 패스|교사 원격 패스)\]?[:\s]+(?:단계\s*)?([0-9]+-[0-9]+)/);
+      if (labeled && labeled[1]) return labeled[1];
+      const hyphen = stripped.match(/\b([0-9]-[0-9]{1,2})\b/);
+      if (hyphen && hyphen[1]) return hyphen[1];
+      // Legacy textbook section format: "4.5 7. [개념 3 ...]" -> "5-7"
+      const legacySec = stripped.match(/^\d\.([1-6])\s+(\d{1,2})\./);
+      if (legacySec && legacySec[1] && legacySec[2]) return `${legacySec[1]}-${legacySec[2]}`;
+      // Legacy Tab 0 format: "0. 되짚어보기 2 ..." -> "0-2"
+      const legacyZero = stripped.match(/^0\.\s*되짚어\s*보기\s*(\d)/);
+      if (legacyZero && legacyZero[1]) return `0-${legacyZero[1]}`;
+      return null;
+    },
+
+    /**
+     * Helper: Does an activity_title belong to targetUnitId?
+     */
+    matchesUnitTitle(title, uId) {
+      const t = String(title || '');
+      if (uId === 'u1' || uId === 'unit1') {
+        return t.includes('소인수분해') || t.includes('[중1-1') || t.includes('u1');
+      } else if (uId === 'u2' || uId === 'unit2') {
+        return t.includes('정수와 유리수') || t.includes('[중1-2') || t.includes('u2');
+      } else if (uId === 'u3' || uId === 'unit3') {
+        return t.includes('문자와 식') || t.includes('[중1-3') || t.includes('u3');
+      } else if (uId === 'u4' || uId === 'unit4') {
+        return t.includes('좌표평면') || t.includes('[중1-4') || t.includes('u4') ||
+          (!t.includes('소인수분해') && !t.includes('정수와 유리수') && !t.includes('문자와 식') && !t.includes('도형의 기초') &&
+           !t.includes('[중1-1') && !t.includes('[중1-2') && !t.includes('[중1-3') && !t.includes('[중1-5'));
+      } else if (uId === 'u5' || uId === 'unit5') {
+        return t.includes('도형의 기초') || t.includes('[중1-5') || t.includes('u5');
+      }
+      return true;
+    },
+
+    /**
+     * Teacher 5x5 Live Monitoring: Fetch real registered students + live activity_submissions from Supabase DB
+     */
+    async loadClassMonitoringData(targetUnitId, totalStepsCount = 81) {
+      const uId = String(targetUnitId || this.unitId || 'u4').toLowerCase();
+      const sb = getSupabase();
+      if (!sb) {
+        return { students: [], fetchedAt: new Date().toISOString(), isCloudConnected: false };
+      }
+
+      try {
+        const [stuRes, subRes] = await Promise.all([
+          sb.from('students')
+            .select('id, name, grade, class_num')
+            .eq('grade', 1)
+            .order('id', { ascending: true })
+            .limit(500),
+          sb.from('activity_submissions')
+            .select('*')
+            .eq('grade', 1)
+            .order('id', { ascending: false })
+            .limit(1200)
+        ]);
+
+        const rosterMap = new Map();
+        const registeredIds = new Set();
+        const isExcludedMonitorId = (sid, isRegistered) => {
+          const s = String(sid || '').trim();
+          const low = s.toLowerCase();
+          if (!s || s.startsWith('SYS_') || s === '260523' || s === '260831' || s === '661227' || low === 'sjylim') return true;
+          // Exclude synthetic QA/verification IDs (95xxx-99xxx) unless explicitly registered in students table
+          if (!isRegistered && /^9[5-9]\d{3}$/.test(s)) return true;
+          return false;
+        };
+
+        // 1. Seed real registered students from Supabase `students` table
+        if (!stuRes.error && Array.isArray(stuRes.data)) {
+          stuRes.data.forEach((st) => {
+            const sid = String(st.id || '').trim();
+            if (isExcludedMonitorId(sid, true)) return;
+            registeredIds.add(sid);
+            const cNum = parseInt(st.class_num || (sid.length >= 3 ? sid.charAt(2) : '1'), 10) || 1;
+            rosterMap.set(sid, {
+              id: sid,
+              name: String(st.name || `학생 ${sid}`).trim(),
+              classNum: cNum,
+              step: '0-1',
+              stepResolved: false,
+              status: 'inactive',
+              hasActivity: false,
+              completedStepsSet: new Set(),
+              wrongCount: 0,
+              latestEventType: null,
+              ans: '',
+              lastSubmittedAt: null,
+              lastActive: '미접속',
+              score: 0,
+              completedCount: 0,
+              point: null
+            });
+          });
+        }
+
+        // 2. Aggregate live activity_submissions (newest-first)
+        if (!subRes.error && Array.isArray(subRes.data)) {
+          subRes.data.forEach((row) => {
+            const sid = String(row.student_id || '').trim();
+            if (isExcludedMonitorId(sid, registeredIds.has(sid))) return;
+            const title = String(row.activity_title || '');
+            if (!this.matchesUnitTitle(title, uId)) return;
+            if (title.includes('원격 힌트') || title.includes('원격 패스 명령')) return;
+
+            let st = rosterMap.get(sid);
+            if (!st) {
+              const cNum = parseInt(row.class_num || (sid.length >= 3 ? sid.charAt(2) : '1'), 10) || 1;
+              st = {
+                id: sid,
+                name: String(row.student_name || `학생 ${sid}`).trim(),
+                classNum: cNum,
+                step: '0-1',
+                stepResolved: false,
+                status: 'active',
+                hasActivity: false,
+                completedStepsSet: new Set(),
+                wrongCount: 0,
+                latestEventType: null,
+                ans: '',
+                lastSubmittedAt: null,
+                lastActive: '미접속',
+                score: 0,
+                completedCount: 0,
+                point: null
+              };
+              rosterMap.set(sid, st);
+            } else if (row.student_name && (!st.name || st.name.startsWith('학생'))) {
+              st.name = String(row.student_name).trim();
+            }
+
+            const rawAns = String(row.answer_text || '');
+            const cleanAns = rawAns.replace(/\s*\[진도:[^\]]*\]/g, '').trim();
+            const scoreNum = Number(row.score || 0);
+            const stepCode = this.extractSubStepFromTitle(title);
+            const isPass = (scoreNum >= 100 || title.includes('교사 패스') || title.includes('원격 패스'));
+            const isWrong = (title.includes('오답 시도') || scoreNum === 5);
+
+            // First matching row (newest) determines latest timestamp; step resolves from newest row with a valid stepCode
+            if (!st.hasActivity) {
+              st.hasActivity = true;
+              st.lastSubmittedAt = row.submitted_at || null;
+              st.lastActive = this.formatRelativeTime(row.submitted_at);
+              st.latestEventType = isPass ? 'pass' : (isWrong ? 'wrong' : 'active');
+            }
+            if (!st.stepResolved && stepCode) {
+              st.step = stepCode;
+              st.stepResolved = true;
+            }
+
+            // Capture latest meaningful non-placeholder answer text for current step
+            if (!st.ans && cleanAns && cleanAns !== '현재 탐구 진행 중') {
+              st.ans = cleanAns;
+            }
+
+            // Track completed steps from score >= 100 or embedded [진도:...] tag
+            if (isPass && stepCode) {
+              st.completedStepsSet.add(stepCode);
+            }
+            const progTagMatch = rawAns.match(/\[진도:([0-9,\-\s]+)\]/);
+            if (progTagMatch && progTagMatch[1]) {
+              progTagMatch[1].split(',').map(x => x.trim()).filter(Boolean).forEach(c => st.completedStepsSet.add(c));
+            }
+
+            // Count wrong attempts on the student's current active step
+            if (isWrong && stepCode && stepCode === st.step) {
+              st.wrongCount += 1;
+            }
+          });
+        }
+
+        // 3. Finalize computed fields (progress %, status)
+        const list = Array.from(rosterMap.values()).map((st) => {
+          const completedSteps = Array.from(st.completedStepsSet);
+          const completedCount = completedSteps.length;
+          const progressPct = Math.min(100, Math.round((completedCount / Math.max(1, totalStepsCount)) * 100));
+
+          let status = 'inactive';
+          if (st.hasActivity) {
+            if (st.completedStepsSet.has(st.step) || st.latestEventType === 'pass') {
+              status = 'submitted';
+            } else if (st.wrongCount >= 2 || st.latestEventType === 'wrong') {
+              status = 'stuck';
+            } else {
+              status = 'active';
+            }
+          }
+
+          return {
+            id: st.id,
+            name: st.name,
+            classNum: st.classNum,
+            step: st.step,
+            status: status,
+            hasActivity: st.hasActivity,
+            completedSteps: completedSteps,
+            completedCount: completedCount,
+            score: progressPct,
+            wrongCount: st.wrongCount,
+            ans: st.ans || (st.hasActivity ? '현재 단계 탐색 중' : '아직 접속 기록 없음'),
+            lastSubmittedAt: st.lastSubmittedAt,
+            lastActive: st.lastActive,
+            point: st.point
+          };
+        });
+
+        // Sort: active/stuck/submitted students first by latest timestamp desc, then inactive by student ID asc
+        list.sort((a, b) => {
+          if (a.hasActivity !== b.hasActivity) return a.hasActivity ? -1 : 1;
+          if (a.hasActivity && b.hasActivity) {
+            const ta = a.lastSubmittedAt ? new Date(a.lastSubmittedAt).getTime() : 0;
+            const tb = b.lastSubmittedAt ? new Date(b.lastSubmittedAt).getTime() : 0;
+            if (tb !== ta) return tb - ta;
+          }
+          return a.id.localeCompare(b.id);
+        });
+
+        return { students: list, fetchedAt: new Date().toISOString(), isCloudConnected: true };
+      } catch (err) {
+        console.warn('[LMSIntegration] loadClassMonitoringData error:', err);
+        return { students: [], fetchedAt: new Date().toISOString(), isCloudConnected: false };
+      }
+    },
+
+    /**
+     * Teacher -> Student: Send a real-time hint message via Supabase DB
+     */
+    async sendRemoteHint(studentId, hintText, targetUnitId) {
+      const cleanId = String(studentId || '').trim();
+      const cleanHint = String(hintText || '').trim();
+      if (!cleanId || !cleanHint) return { success: false };
+      const uId = String(targetUnitId || this.unitId || 'u4').toLowerCase();
+      const cmdKey = `SYS_HINT_${uId.toUpperCase()}_${cleanId}`;
+      const sb = getSupabase();
+      if (!sb) return { success: false };
+
+      try {
+        const { error } = await sb.from('activity_submissions').insert({
+          student_id: cmdKey,
+          student_name: '교사 관리자',
+          grade: 1,
+          class_num: 0,
+          activity_title: `[중1-4 좌표평면] [교사 원격 힌트]`,
+          answer_text: cleanHint,
+          score: 100,
+          submitted_at: new Date().toISOString()
+        });
+        if (error) throw error;
+        console.log(`📨 [Supabase DB] Sent remote hint to ${cleanId}:`, cleanHint);
+        return { success: true };
+      } catch (e) {
+        console.warn('[Supabase DB] sendRemoteHint error:', e);
+        return { success: false, error: e };
+      }
+    },
+
+    /**
+     * Teacher -> Student: Remote pass a student's current step via Supabase DB
+     */
+    async sendRemotePass(studentId, stepCode, studentName, targetUnitId) {
+      const cleanId = String(studentId || '').trim();
+      const cleanStep = String(stepCode || '0-1').trim();
+      if (!cleanId || !cleanStep) return { success: false };
+      const uId = String(targetUnitId || this.unitId || 'u4').toLowerCase();
+      const cmdKey = `SYS_PASS_${uId.toUpperCase()}_${cleanId}`;
+      const classNum = parseInt(cleanId.length >= 3 ? cleanId.charAt(2) : '1', 10) || 1;
+      const sb = getSupabase();
+      if (!sb) return { success: false };
+
+      const nowIso = new Date().toISOString();
+      try {
+        const [r1, r2] = await Promise.all([
+          // 1) Permanent completion row for student progress restoration
+          sb.from('activity_submissions').insert({
+            student_id: cleanId,
+            student_name: studentName || `학생 ${cleanId}`,
+            grade: 1,
+            class_num: classNum,
+            activity_title: `[중1-4 좌표평면] [교사 원격 패스: ${cleanStep}]`,
+            answer_text: '교사 원격 패스 승인 완료',
+            score: 100,
+            submitted_at: nowIso
+          }),
+          // 2) Live command notification row for student's active browser
+          sb.from('activity_submissions').insert({
+            student_id: cmdKey,
+            student_name: '교사 관리자',
+            grade: 1,
+            class_num: 0,
+            activity_title: `[중1-4 좌표평면] [원격 패스 명령]`,
+            answer_text: cleanStep,
+            score: 100,
+            submitted_at: nowIso
+          })
+        ]);
+        if (r1.error) throw r1.error;
+        if (r2.error) throw r2.error;
+        console.log(`✅ [Supabase DB] Sent remote pass to ${cleanId} for step ${cleanStep}`);
+        return { success: true };
+      } catch (e) {
+        console.warn('[Supabase DB] sendRemotePass error:', e);
+        return { success: false, error: e };
+      }
+    },
+
+    teacherCommandIntervalId: null,
+
+    stopTeacherCommandSync() {
+      if (this.teacherCommandIntervalId) {
+        clearInterval(this.teacherCommandIntervalId);
+        this.teacherCommandIntervalId = null;
+      }
+    },
+
+    /**
+     * Student-side Poller: Listen for real-time Teacher Remote Hints & Remote Passes
+     */
+    startTeacherCommandSync(studentId, handlers = {}, intervalMs = 4000, targetUnitId) {
+      const cleanId = String(studentId || '').trim();
+      if (!cleanId || cleanId === '260523' || cleanId === '260831') return;
+      const uId = String(targetUnitId || this.unitId || 'u4').toLowerCase();
+      const hintKey = `SYS_HINT_${uId.toUpperCase()}_${cleanId}`;
+      const passKey = `SYS_PASS_${uId.toUpperCase()}_${cleanId}`;
+      const seenHintStorage = `redbook_seen_hint_${uId}_${cleanId}`;
+      const seenPassStorage = `redbook_seen_pass_${uId}_${cleanId}`;
+
+      this.stopTeacherCommandSync();
+
+      const pollOnce = async () => {
+        const sb = getSupabase();
+        if (!sb) return;
+        try {
+          const [hintRes, passRes] = await Promise.all([
+            sb.from('activity_submissions')
+              .select('id, answer_text, submitted_at')
+              .eq('student_id', hintKey)
+              .order('id', { ascending: false })
+              .limit(1),
+            sb.from('activity_submissions')
+              .select('id, answer_text, submitted_at')
+              .eq('student_id', passKey)
+              .order('id', { ascending: false })
+              .limit(1)
+          ]);
+
+          if (!hintRes.error && Array.isArray(hintRes.data) && hintRes.data.length > 0) {
+            const latest = hintRes.data[0];
+            const lastSeen = parseInt(localStorage.getItem(seenHintStorage) || '0', 10) || 0;
+            const ageMs = latest.submitted_at ? (Date.now() - new Date(latest.submitted_at).getTime()) : 0;
+            if (latest.id > lastSeen && ageMs < 30 * 60 * 1000) {
+              localStorage.setItem(seenHintStorage, String(latest.id));
+              if (typeof handlers.onHint === 'function') {
+                handlers.onHint(String(latest.answer_text || ''), latest);
+              }
+            } else if (latest.id > lastSeen) {
+              localStorage.setItem(seenHintStorage, String(latest.id));
+            }
+          }
+
+          if (!passRes.error && Array.isArray(passRes.data) && passRes.data.length > 0) {
+            const latest = passRes.data[0];
+            const lastSeen = parseInt(localStorage.getItem(seenPassStorage) || '0', 10) || 0;
+            const ageMs = latest.submitted_at ? (Date.now() - new Date(latest.submitted_at).getTime()) : 0;
+            if (latest.id > lastSeen && ageMs < 30 * 60 * 1000) {
+              localStorage.setItem(seenPassStorage, String(latest.id));
+              if (typeof handlers.onPass === 'function') {
+                handlers.onPass(String(latest.answer_text || '').trim(), latest);
+              }
+            } else if (latest.id > lastSeen) {
+              localStorage.setItem(seenPassStorage, String(latest.id));
+            }
+          }
+        } catch (e) {}
+      };
+
+      pollOnce();
+      this.teacherCommandIntervalId = setInterval(pollOnce, intervalMs);
     }
   };
-
-  // Auto-bootstrap SSO params, tablet readability CSS, and iframe handshake for all Redbook pages
-  LMSIntegration.bootstrapFromEmbedContext();
-  LMSIntegration.bindHandshakeListeners();
-
-  if (typeof window !== 'undefined' && typeof document !== 'undefined') {
-    document.addEventListener('DOMContentLoaded', () => {
-      setTimeout(() => LMSIntegration.autoEnterActivityIfAuthenticated(), 20);
-    });
-    window.addEventListener('load', () => {
-      setTimeout(() => LMSIntegration.autoEnterActivityIfAuthenticated(), 40);
-    });
-  }
 
   window.LMSIntegration = LMSIntegration;
   window.LMSIntegrationG1 = LMSIntegration;
