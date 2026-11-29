@@ -601,11 +601,24 @@
       position: relative;
       overflow: hidden;
       background: #ffffff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
     }
 
-    #two-container, #two-container canvas, #two-container svg {
+    #two-container {
+      width: 100%;
+      height: 100%;
+      position: relative;
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    #two-container canvas, #two-container svg {
       width: 100% !important;
       height: 100% !important;
+      display: block;
       touch-action: none;
       user-select: none;
       -webkit-user-select: none;
@@ -1666,35 +1679,442 @@
       });
     }
 
+    // =========================================================================
+    // 📐 CanvasKit — Editorial Math Design System v2 공용 캔버스 프리미티브 엔진
+    // =========================================================================
+    const CanvasKit = {
+      PALETTE: {
+        ink: '#0f172a',
+        subInk: '#334155',
+        muted: '#64748b',
+        grid: '#e2e8f0',
+        gridSub: '#f1f5f9',
+        axis: '#1e293b',
+        primary: '#2563eb',
+        primaryDark: '#1d4ed8',
+        primarySoft: '#eff6ff',
+        primaryBorder: '#bfdbfe',
+        emerald: '#059669',
+        emeraldSoft: '#ecfdf5',
+        emeraldBorder: '#a7f3d0',
+        rose: '#e11d48',
+        roseSoft: '#fff1f2',
+        roseBorder: '#fecdd3',
+        amber: '#d97706',
+        amberSoft: '#fffbeb',
+        amberBorder: '#fde68a',
+        violet: '#7c3aed',
+        violetSoft: '#f5f3ff',
+        surface: '#ffffff',
+        surfaceTint: '#f8fafc',
+        border: '#cbd5e1'
+      },
+      FONT_SANS: "'Pretendard Variable', 'Pretendard', -apple-system, sans-serif",
+      FONT_MATH: "'Times New Roman', Georgia, serif",
+
+      // 숫자의 아스키 하이픈('-')을 교과서 인쇄용 마이너스 기호('−')로 변환
+      formatMinus(val) {
+        if (typeof val === 'number') {
+          return val < 0 ? `\u2212${Math.abs(val)}` : String(val);
+        }
+        return String(val == null ? '' : val).replace(/(^|[\s,(])-(\d)/g, '$1\u2212$2');
+      },
+
+      // 현재 Two.js 인스턴스의 논리 스테이지 크기 안전 조회 (줌 모달/비율 스케일 보존)
+      getStageSize(two) {
+        return {
+          width: (two && two.width) ? two.width : 660,
+          height: (two && two.height) ? two.height : 442
+        };
+      },
+
+      // 일관된 벡터 화살촉 (각도 angleRad 방향)
+      drawArrowHead(two, x, y, angleRad, size = 8, fill = '#1e293b') {
+        const backX = x - Math.cos(angleRad) * size;
+        const backY = y - Math.sin(angleRad) * size;
+        const wing = size * 0.48;
+        const px = -Math.sin(angleRad) * wing;
+        const py = Math.cos(angleRad) * wing;
+        const arrow = two.makePath(x, y, backX + px, backY + py, backX - px, backY - py, false);
+        arrow.fill = fill;
+        arrow.noStroke();
+        return arrow;
+      },
+
+      // Desmos / 교과서 표준 에디토리얼 좌표평면 렌더러
+      drawEditorialAxes(two, opts = {}) {
+        const cx = opts.cx || 0;
+        const cy = opts.cy || 0;
+        const stepX = opts.stepX || opts.step || 32;
+        const stepY = opts.stepY || opts.step || stepX;
+        const minX = opts.minX !== undefined ? opts.minX : -5;
+        const maxX = opts.maxX !== undefined ? opts.maxX : 5;
+        const minY = opts.minY !== undefined ? opts.minY : -5;
+        const maxY = opts.maxY !== undefined ? opts.maxY : 5;
+        const tickStepX = opts.tickStepX || 2;
+        const tickStepY = opts.tickStepY || 2;
+        const axisPad = opts.axisPad !== undefined ? opts.axisPad : 0.42;
+        const fontSize = opts.tickSize || 11.5;
+
+        const leftPx = cx + minX * stepX;
+        const rightPx = cx + maxX * stepX;
+        const topPx = cy - maxY * stepY;
+        const botPx = cy - minY * stepY;
+
+        // 1. Hairline Grid
+        if (opts.showGrid !== false) {
+          for (let gx = minX; gx <= maxX; gx++) {
+            if (gx === 0) continue;
+            const px = cx + gx * stepX;
+            const l = two.makeLine(px, topPx, px, botPx);
+            l.stroke = (gx % tickStepX === 0) ? '#e2e8f0' : '#f1f5f9';
+            l.linewidth = 1;
+          }
+          for (let gy = minY; gy <= maxY; gy++) {
+            if (gy === 0) continue;
+            const py = cy - gy * stepY;
+            const l = two.makeLine(leftPx, py, rightPx, py);
+            l.stroke = (gy % tickStepY === 0) ? '#e2e8f0' : '#f1f5f9';
+            l.linewidth = 1;
+          }
+        }
+
+        // 2. Main Axes + Crisp Vector Arrowheads
+        const xEndL = leftPx - axisPad * stepX;
+        const xEndR = rightPx + axisPad * stepX;
+        const yEndB = botPx + axisPad * stepY;
+        const yEndT = topPx - axisPad * stepY;
+
+        const xAxis = two.makeLine(xEndL, cy, xEndR, cy);
+        xAxis.stroke = this.PALETTE.axis;
+        xAxis.linewidth = opts.axisWidth || 2;
+        this.drawArrowHead(two, xEndR + 2, cy, 0, opts.arrowSize || 8.5, this.PALETTE.axis);
+
+        const yAxis = two.makeLine(cx, yEndB, cx, yEndT);
+        yAxis.stroke = this.PALETTE.axis;
+        yAxis.linewidth = opts.axisWidth || 2;
+        this.drawArrowHead(two, cx, yEndT - 2, -Math.PI / 2, opts.arrowSize || 8.5, this.PALETTE.axis);
+
+        // 3. Italic Serif Math Axis Labels (x, y, O)
+        const lblX = two.makeText(opts.xLabel || 'x', xEndR + (opts.xLabelDx || 11), cy + (opts.xLabelDy || 4));
+        lblX.size = opts.axisLabelSize || 16;
+        lblX.weight = 700;
+        lblX.style = 'italic';
+        lblX.family = this.FONT_MATH;
+        lblX.fill = this.PALETTE.ink;
+
+        const lblY = two.makeText(opts.yLabel || 'y', cx + (opts.yLabelDx || -13), yEndT - (opts.yLabelDy || 2));
+        lblY.size = opts.axisLabelSize || 16;
+        lblY.weight = 700;
+        lblY.style = 'italic';
+        lblY.family = this.FONT_MATH;
+        lblY.fill = this.PALETTE.ink;
+
+        if (opts.showOrigin !== false) {
+          const lblO = two.makeText('O', cx - 12, cy + 13);
+          lblO.size = Math.max(12, (opts.axisLabelSize || 16) - 2);
+          lblO.weight = 700;
+          lblO.style = 'italic';
+          lblO.family = this.FONT_MATH;
+          lblO.fill = this.PALETTE.subInk;
+        }
+
+        // 4. Clean Tick Labels with Typographic Minus Sign
+        const xTicks = opts.xTicks || (() => {
+          const arr = [];
+          for (let v = minX; v <= maxX; v++) {
+            if (v !== 0 && v % tickStepX === 0) arr.push(v);
+          }
+          return arr;
+        })();
+        const yTicks = opts.yTicks || (() => {
+          const arr = [];
+          for (let v = minY; v <= maxY; v++) {
+            if (v !== 0 && v % tickStepY === 0) arr.push(v);
+          }
+          return arr;
+        })();
+
+        const yTickSide = opts.yTickSide || 'left';
+        xTicks.forEach((n) => {
+          const nx = cx + n * stepX;
+          const tk = two.makeLine(nx, cy - 3, nx, cy + 3);
+          tk.stroke = '#64748b'; tk.linewidth = 1.2;
+          const t = two.makeText(this.formatMinus(n), nx, cy + (opts.xTickOffsetY || 15));
+          t.size = fontSize; t.weight = 600; t.fill = '#475569'; t.family = this.FONT_SANS;
+        });
+        yTicks.forEach((n) => {
+          const ny = cy - n * stepY;
+          const tk = two.makeLine(cx - 3, ny, cx + 3, ny);
+          tk.stroke = '#64748b'; tk.linewidth = 1.2;
+          const dx = (yTickSide === 'right') ? (opts.yTickOffsetX || 15) : -(opts.yTickOffsetX || 16);
+          const t = two.makeText(this.formatMinus(n), cx + dx, ny + 1);
+          t.size = fontSize; t.weight = 600; t.fill = '#475569'; t.family = this.FONT_SANS;
+        });
+
+        return { leftPx, rightPx, topPx, botPx };
+      },
+
+      // 깔끔한 점 & 드래그 어포던스(후광 링) & 라벨 배지
+      drawEditorialPoint(two, x, y, opts = {}) {
+        const col = opts.color || this.PALETTE.primary;
+        const r = opts.radius || 6.5;
+        if (opts.draggable || opts.halo) {
+          const halo = two.makeCircle(x, y, opts.haloRadius || (r + 8));
+          halo.fill = opts.haloFill || 'rgba(37, 99, 235, 0.14)';
+          halo.stroke = opts.haloStroke || 'rgba(37, 99, 235, 0.45)';
+          halo.linewidth = 1.3;
+        }
+        const dot = two.makeCircle(x, y, r);
+        dot.fill = col;
+        dot.stroke = '#ffffff';
+        dot.linewidth = 2;
+
+        if (opts.label) {
+          const lx = x + (opts.labelDx || 0);
+          const ly = y + (opts.labelDy || -22);
+          if (opts.labelPill) {
+            const pillW = Math.max(46, String(opts.label).length * 7.8 + 16);
+            const pill = two.makeRoundedRectangle(lx, ly, pillW, 22, 6);
+            pill.fill = opts.pillBg || 'rgba(255, 255, 255, 0.96)';
+            pill.stroke = opts.pillStroke || '#cbd5e1';
+            pill.linewidth = 1.2;
+          }
+          const lbl = two.makeText(this.formatMinus(opts.label), lx, ly + 0.5);
+          lbl.size = opts.labelSize || 12.5;
+          lbl.weight = 700;
+          lbl.fill = opts.labelColor || this.PALETTE.ink;
+          lbl.family = this.FONT_SANS;
+        }
+      },
+
+      // 넘침 없는 에디토리얼 세그먼트 탭 바 (클릭 영역 배열 반환)
+      drawSegmentTabs(two, labels, opts = {}) {
+        const width = opts.width || two.width || 660;
+        const y = opts.y !== undefined ? opts.y : 22;
+        const h = opts.h || 28;
+        const gap = opts.gap !== undefined ? opts.gap : 6;
+        const activeIdx = opts.activeIdx || 0;
+        const activeColor = opts.activeColor || this.PALETTE.primary;
+        const padX = opts.padX || 16;
+        const count = labels.length;
+        const availW = Math.min(opts.maxTotalW || (width - padX * 2), width - padX * 2);
+        const tabW = Math.floor((availW - gap * (count - 1)) / count);
+        const totalW = tabW * count + gap * (count - 1);
+        const startX = (width - totalW) / 2 + tabW / 2;
+        const hits = [];
+
+        labels.forEach((lbl, i) => {
+          const tx = startX + i * (tabW + gap);
+          const isActive = (i === activeIdx);
+          const col = Array.isArray(activeColor) ? activeColor[i % activeColor.length] : activeColor;
+          const rect = two.makeRoundedRectangle(tx, y, tabW, h, 7);
+          rect.fill = isActive ? col : '#ffffff';
+          rect.stroke = isActive ? col : '#cbd5e1';
+          rect.linewidth = isActive ? 1.8 : 1.2;
+
+          // 탭 폭 대비 텍스트 자동 크기 보정 (넘침 원천 차단)
+          const baseSize = opts.fontSize || 11;
+          const estTextW = String(lbl).length * (baseSize * 0.72);
+          const fitSize = estTextW > (tabW - 12) ? Math.max(9.5, baseSize * ((tabW - 12) / estTextW)) : baseSize;
+
+          const t = two.makeText(lbl, tx, y + 0.5);
+          t.size = fitSize;
+          t.weight = 700;
+          t.fill = isActive ? '#ffffff' : '#475569';
+          t.family = this.FONT_SANS;
+          hits.push({ index: i, x: tx, y, w: tabW, h });
+        });
+        return hits;
+      },
+
+      // 깔끔한 교과서 스타일 2행/다행 대응표
+      drawCleanTable(two, opts = {}) {
+        const cx = opts.cx || (two.width / 2);
+        const cy = opts.cy || (two.height / 2);
+        const rows = opts.rows || [];
+        const rowCount = rows.length;
+        const colCount = rowCount > 0 ? rows[0].length : 0;
+        if (!rowCount || !colCount) return;
+
+        const headerColW = opts.headerColW || 84;
+        const colW = opts.colW || 76;
+        const rowH = opts.rowH || 66;
+        const totalW = headerColW + (colCount - 1) * colW;
+        const totalH = rowCount * rowH;
+        const leftX = cx - totalW / 2;
+        const topY = cy - totalH / 2;
+
+        // 외곽 카드
+        const outer = two.makeRoundedRectangle(cx, cy, totalW, totalH, 12);
+        outer.fill = '#ffffff';
+        outer.stroke = '#94a3b8';
+        outer.linewidth = 1.8;
+
+        // 좌측 헤더 열 은은한 틴트
+        const headerBg = two.makeRoundedRectangle(leftX + headerColW / 2, cy, headerColW - 2, totalH - 2, 10);
+        headerBg.fill = '#f8fafc';
+        headerBg.noStroke();
+        const headerMask = two.makeRectangle(leftX + headerColW - 6, cy, 12, totalH - 2);
+        headerMask.fill = '#f8fafc';
+        headerMask.noStroke();
+
+        // 내부 세로 구분선 (정확히 colCount - 1 개만 그려 빈 열 생성 원천 차단)
+        for (let c = 1; c < colCount; c++) {
+          const vx = leftX + headerColW + (c - 1) * colW;
+          const vLine = two.makeLine(vx, topY, vx, topY + totalH);
+          vLine.stroke = (c === 1) ? '#94a3b8' : '#e2e8f0';
+          vLine.linewidth = (c === 1) ? 1.6 : 1.2;
+        }
+        // 내부 가로 구분선
+        for (let r = 1; r < rowCount; r++) {
+          const hy = topY + r * rowH;
+          const hLine = two.makeLine(leftX, hy, leftX + totalW, hy);
+          hLine.stroke = '#cbd5e1';
+          hLine.linewidth = 1.5;
+        }
+
+        // 셀 텍스트 렌더링
+        rows.forEach((rowVals, rIdx) => {
+          const ry = topY + rIdx * rowH + rowH / 2;
+          rowVals.forEach((cell, cIdx) => {
+            const cellX = (cIdx === 0)
+              ? (leftX + headerColW / 2)
+              : (leftX + headerColW + (cIdx - 1) * colW + colW / 2);
+            if (cell === '' || cell == null) {
+              // 빈칸 셀에 은은한 밑줄 가이드 (스포일러 없는 깔끔한 여백)
+              const blank = two.makeRoundedRectangle(cellX, ry, colW * 0.56, rowH * 0.52, 6);
+              blank.fill = '#f8fafc';
+              blank.stroke = '#e2e8f0';
+              blank.linewidth = 1;
+              return;
+            }
+            const t = two.makeText(this.formatMinus(String(cell)), cellX, ry + 1);
+            t.size = (cIdx === 0) ? (opts.headerSize || 22) : (opts.cellSize || 19);
+            t.weight = (cIdx === 0) ? 800 : (rIdx === 0 ? 700 : 800);
+            t.fill = (cIdx === 0 && opts.rowHeaderColors && opts.rowHeaderColors[rIdx])
+              ? opts.rowHeaderColors[rIdx]
+              : (rIdx === 0 ? '#334155' : '#0f172a');
+            t.family = this.FONT_SANS;
+          });
+        });
+      },
+
+      // 실제 사다리꼴 치차(involute-style)를 가진 정밀 톱니바퀴 벡터 렌더러
+      drawGear(two, cx, cy, pitchR, teethCount, opts = {}) {
+        const fill = opts.fill || '#eff6ff';
+        const stroke = opts.stroke || '#2563eb';
+        const angleOffset = opts.angleOffset || 0;
+        const toothDepth = opts.toothDepth || Math.max(6, Math.min(9.5, pitchR * 0.16));
+        const rRoot = pitchR - toothDepth * 0.42;
+        const rTip = pitchR + toothDepth * 0.58;
+        const anchors = [];
+        const stepAng = (2 * Math.PI) / teethCount;
+
+        for (let k = 0; k < teethCount; k++) {
+          const base = angleOffset + k * stepAng;
+          const a0 = base;
+          const a1 = base + stepAng * 0.14;
+          const a2 = base + stepAng * 0.24;
+          const a3 = base + stepAng * 0.48;
+          const a4 = base + stepAng * 0.58;
+          const a5 = base + stepAng * 0.86;
+          [
+            [rRoot, a0], [rRoot, a1],
+            [rTip, a2], [rTip, a3],
+            [rRoot, a4], [rRoot, a5]
+          ].forEach(([r, ang]) => {
+            anchors.push(new Two.Anchor(cx + r * Math.cos(ang), cy + r * Math.sin(ang)));
+          });
+        }
+
+        const gearBody = two.makePath(anchors, false);
+        gearBody.closed = true;
+        gearBody.fill = fill;
+        gearBody.stroke = stroke;
+        gearBody.linewidth = 2.2;
+        gearBody.join = 'round';
+
+        // 내부 경량화 링 + 4개 스포크
+        const innerRing = two.makeCircle(cx, cy, rRoot * 0.72);
+        innerRing.fill = 'rgba(255,255,255,0.55)';
+        innerRing.stroke = stroke;
+        innerRing.linewidth = 1.2;
+
+        for (let s = 0; s < 4; s++) {
+          const sa = angleOffset + (s * Math.PI) / 2;
+          const sp = two.makeLine(
+            cx + rRoot * 0.34 * Math.cos(sa), cy + rRoot * 0.34 * Math.sin(sa),
+            cx + rRoot * 0.70 * Math.cos(sa), cy + rRoot * 0.70 * Math.sin(sa)
+          );
+          sp.stroke = stroke;
+          sp.linewidth = 2;
+          sp.opacity = 0.45;
+        }
+
+        const hub = two.makeCircle(cx, cy, Math.max(13, rRoot * 0.34));
+        hub.fill = '#ffffff';
+        hub.stroke = stroke;
+        hub.linewidth = 2;
+        return gearBody;
+      }
+    };
+    window.CanvasKit = CanvasKit;
+
     let twoInstance = null;
     let drawingCtx = null;
     let isDrawingNow = false;
-    let currentPenColor = '#4f46e5';
+    let currentPenColor = '#2563eb';
     let currentPenSize = 3;
     let isEraserMode = false;
 
-    function initTwoEngine() {
+    function initTwoEngine(subStepCode) {
       const container = document.getElementById('two-container');
       if (!container) return null;
       container.innerHTML = '';
 
-      const width = container.clientWidth || 800;
-      const height = container.clientHeight || 500;
+      const wrapper = container.parentElement;
+      const wrapW = (wrapper ? wrapper.clientWidth : 0) || container.clientWidth || 760;
+      const wrapH = (wrapper ? wrapper.clientHeight : 0) || container.clientHeight || 540;
       const dpr = Math.min(2, window.devicePixelRatio || 1);
+
+      const code = String(subStepCode || state.subStep || '');
+      const usesCanonicalStage = code.startsWith('4-') || code.startsWith('5-') || code.startsWith('6-');
+
+      let width = wrapW;
+      let height = wrapH;
+      let ratio = dpr;
+
+      if (usesCanonicalStage) {
+        // Tabs 4~6: 표준 논리 스테이지(660x442)를 뷰포트에 비례 확대·중앙 정렬 (하단 35% 공백 제거 + 포인터 100% 일치)
+        const logicalW = 660;
+        const logicalH = 442;
+        const scale = Math.min((wrapW - 16) / logicalW, (wrapH - 16) / logicalH);
+        const dispW = Math.max(300, Math.round(logicalW * scale));
+        const dispH = Math.max(200, Math.round(logicalH * scale));
+        container.style.width = `${dispW}px`;
+        container.style.height = `${dispH}px`;
+        width = logicalW;
+        height = logicalH;
+        ratio = Math.min(2.5, Math.max(dpr, dpr * scale));
+      } else {
+        container.style.width = '100%';
+        container.style.height = '100%';
+      }
 
       twoInstance = new Two({
         width: width,
         height: height,
         type: Two.Types.canvas,
-        ratio: dpr,
+        ratio: ratio,
         autostart: true
       }).appendTo(container);
 
       // 드로잉 캔버스 HiDPI 크기 동기화
       const drawCanvas = document.getElementById('freehand-drawing-canvas');
       if (drawCanvas) {
-        drawCanvas.width = Math.round(width * dpr);
-        drawCanvas.height = Math.round(height * dpr);
+        drawCanvas.width = Math.round(wrapW * dpr);
+        drawCanvas.height = Math.round(wrapH * dpr);
         initFreehandDrawingCanvas();
       }
 
@@ -3533,9 +3953,13 @@
       const container = document.getElementById('two-container');
       if (container) {
         container.onclick = null;
+        container.onpointerdown = null;
+        container.onpointermove = null;
+        container.onpointerup = null;
+        container.style.cursor = '';
       }
 
-      const engine = initTwoEngine();
+      const engine = initTwoEngine(subStepCode);
 
       const setMissionUI = (mText) => {
         document.getElementById('mission-text').innerHTML = formatMathText(mText);
@@ -9164,39 +9588,30 @@
       const width = two.width, height = two.height;
       const cx = width / 2, cy = height / 2;
 
-      const rect = two.makeRoundedRectangle(cx, cy, 520, 150, 12);
-      rect.fill = '#f8fafc'; rect.stroke = '#94a3b8'; rect.linewidth = 2;
+      const colW = Math.min(84, Math.floor((width - 140) / 6));
+      const headerColW = Math.min(92, Math.floor(colW * 1.1));
+      const rowH = Math.min(76, Math.floor(height * 0.16));
 
-      const colW = 70;
-      const startX = cx - 210;
-      for (let i = 0; i <= 6; i++) {
-        const x = startX + i * colW;
-        const line = two.makeLine(x, cy - 75, x, cy + 75);
-        line.stroke = '#cbd5e1'; line.linewidth = 1.5;
-      }
-      const hLine = two.makeLine(cx - 260, cy, cx + 260, cy);
-      hLine.stroke = '#cbd5e1'; hLine.linewidth = 2;
-
-      const lblRow1 = two.makeText('□', startX - 35, cy - 36); lblRow1.size = 24; lblRow1.weight = 800; lblRow1.fill = '#475569';
-      const lblRow2 = two.makeText('△', startX - 35, cy + 36); lblRow2.size = 24; lblRow2.weight = 800; lblRow2.fill = '#0284c7';
-
-      const row1Vals = [1, 2, 3, 4, 5, 6];
-      // 4, 5, 6 아래 셀은 정답 유출을 막기 위해 깨끗한 빈칸으로 표기
-      const row2Vals = ['3', '6', '9', '', '', ''];
-
-      row1Vals.forEach((val, idx) => {
-        const x = startX + idx * colW + colW / 2;
-        const t = two.makeText(String(val), x, cy - 36);
-        t.size = 20; t.weight = 700; t.fill = '#1e293b';
+      CanvasKit.drawCleanTable(two, {
+        cx,
+        cy: cy - 8,
+        headerColW,
+        colW,
+        rowH,
+        headerSize: 24,
+        cellSize: 20,
+        rowHeaderColors: ['#334155', '#2563eb'],
+        rows: [
+          ['□', '1', '2', '3', '4', '5', '6'],
+          ['△', '3', '6', '9', '', '', '']
+        ]
       });
 
-      row2Vals.forEach((val, idx) => {
-        if (val) {
-          const x = startX + idx * colW + colW / 2;
-          const t = two.makeText(val, x, cy + 36);
-          t.size = 20; t.weight = 800; t.fill = '#1e293b';
-        }
-      });
+      const caption = two.makeText('□의 값이 1씩 커질 때 △의 값이 어떻게 변하는지 규칙을 찾아보세요.', cx, cy + rowH + 34);
+      caption.size = 13;
+      caption.weight = 600;
+      caption.fill = '#64748b';
+      caption.family = CanvasKit.FONT_SANS;
 
       two.update();
     }
@@ -9567,7 +9982,7 @@
 
       // 3. 교과서 동일 4종 레전드 말풍선 & 명확한 지시 화살표 렌더링
 
-      // 🟧 x축 오랜지 말풍선
+      // x축 오랜지 말풍선
       const bubX = two.makeRoundedRectangle(cx + 2.6 * step, cy - 1.2 * step, 54, 26, 8);
       bubX.fill = '#ffedd5'; bubX.stroke = '#ea580c'; bubX.linewidth = 1.8;
       const txtBx = two.makeText('x축', cx + 2.6 * step, cy - 1.2 * step); txtBx.size = 14; txtBx.weight = 800; txtBx.fill = '#c2410c';
@@ -9577,7 +9992,7 @@
       const arrX_pt = two.makePath(cx + 2.6 * step, cy - 2, cx + 2.6 * step - 4, cy - 8, cx + 2.6 * step + 4, cy - 8, false);
       arrX_pt.fill = '#ea580c'; arrX_pt.noStroke();
 
-      // 🟦 y축 파란 말풍선
+      // y축 파란 말풍선
       const bubY = two.makeRoundedRectangle(cx - 2.2 * step, cy - 2.2 * step, 54, 26, 8);
       bubY.fill = '#e0f2fe'; bubY.stroke = '#0284c7'; bubY.linewidth = 1.8;
       const txtBy = two.makeText('y축', cx - 2.2 * step, cy - 2.2 * step); txtBy.size = 14; txtBy.weight = 800; txtBy.fill = '#0369a1';
@@ -9587,7 +10002,7 @@
       const arrY_pt = two.makePath(cx - 2, cy - 2.2 * step, cx - 8, cy - 2.2 * step - 4, cx - 8, cy - 2.2 * step + 4, false);
       arrY_pt.fill = '#0284c7'; arrY_pt.noStroke();
 
-      // 🟩 좌표축 민트 말풍선
+      // 좌표축 민트 말풍선
       const bubAxes = two.makeRoundedRectangle(cx - 2.8 * step, cy + 1.8 * step, 66, 26, 8);
       bubAxes.fill = '#ccfbf1'; bubAxes.stroke = '#0d9488'; bubAxes.linewidth = 1.8;
       const txtBaxes = two.makeText('좌표축', cx - 2.8 * step, cy + 1.8 * step); txtBaxes.size = 14; txtBaxes.weight = 800; txtBaxes.fill = '#0f766e';
@@ -9602,7 +10017,7 @@
       const arrA2 = two.makePath(cx - 1.0 * step, cy + 2, cx - 1.0 * step - 4, cy + 8, cx - 1.0 * step + 4, cy + 8, false);
       arrA2.fill = '#0d9488'; arrA2.noStroke();
 
-      // 🟪 원점 보라 말풍선
+      // 원점 보라 말풍선
       const bubOrigin = two.makeRoundedRectangle(cx + 1.8 * step, cy + 1.4 * step, 54, 26, 8);
       bubOrigin.fill = '#f3e8ff'; bubOrigin.stroke = '#9333ea'; bubOrigin.linewidth = 1.8;
       const txtBorg = two.makeText('원점', cx + 1.8 * step, cy + 1.4 * step); txtBorg.size = 14; txtBorg.weight = 800; txtBorg.fill = '#7e22ce';
@@ -9661,7 +10076,7 @@
 
       const bubRule = two.makeRoundedRectangle(cx + 80, cy - 2.2 * step, 195, 34, 12);
       bubRule.fill = '#fef3c7'; bubRule.stroke = '#d97706'; bubRule.linewidth = 2;
-      const txtRule = two.makeText('📢 반드시 x좌표를 y좌표 앞에!', cx + 80, cy - 2.2 * step);
+      const txtRule = two.makeText('반드시 x좌표를 y좌표 앞에!', cx + 80, cy - 2.2 * step);
       txtRule.size = 13; txtRule.weight = 800; txtRule.fill = '#92400e';
 
       const txtXlbl = two.makeText('x좌표 (-4)', px + 30, py + 30);
@@ -9830,97 +10245,76 @@
       const maxGrid = 5;
       const gridSpan = maxGrid * step;
 
-      // 1. 4개 사분면 영역 배경색 렌더링 (교과서 원본 색상 매칭)
-      // 제1사분면 (x>0, y>0): 연주황/오렌지
+      // 1. 4개 사분면 영역 은은한 에디토리얼 틴트 (교과서 원본 사분면 구분 보존)
       const q1Bg = two.makeRectangle(cx + gridSpan / 2, cy - gridSpan / 2, gridSpan, gridSpan);
-      q1Bg.fill = 'rgba(254, 215, 170, 0.40)'; q1Bg.noStroke();
+      q1Bg.fill = 'rgba(254, 243, 199, 0.34)'; q1Bg.noStroke();
 
-      // 제2사분면 (x<0, y>0): 연보라/퍼플
       const q2Bg = two.makeRectangle(cx - gridSpan / 2, cy - gridSpan / 2, gridSpan, gridSpan);
-      q2Bg.fill = 'rgba(233, 213, 255, 0.40)'; q2Bg.noStroke();
+      q2Bg.fill = 'rgba(237, 233, 254, 0.34)'; q2Bg.noStroke();
 
-      // 제3사분면 (x<0, y<0): 연초록/그린
       const q3Bg = two.makeRectangle(cx - gridSpan / 2, cy + gridSpan / 2, gridSpan, gridSpan);
-      q3Bg.fill = 'rgba(187, 247, 208, 0.40)'; q3Bg.noStroke();
+      q3Bg.fill = 'rgba(209, 250, 229, 0.34)'; q3Bg.noStroke();
 
-      // 제4사분면 (x>0, y<0): 연하늘/블루
       const q4Bg = two.makeRectangle(cx + gridSpan / 2, cy + gridSpan / 2, gridSpan, gridSpan);
-      q4Bg.fill = 'rgba(186, 230, 253, 0.40)'; q4Bg.noStroke();
+      q4Bg.fill = 'rgba(219, 234, 254, 0.34)'; q4Bg.noStroke();
 
-      // 2. 배경 격자선 렌더링
-      for (let i = -maxGrid; i <= maxGrid; i++) {
-        const gx = cx + i * step;
-        const gy = cy - i * step;
-        const vLine = two.makeLine(gx, cy - gridSpan, gx, cy + gridSpan);
-        vLine.stroke = '#cbd5e1'; vLine.linewidth = 1;
-        const hLine = two.makeLine(cx - gridSpan, gy, cx + gridSpan, gy);
-        hLine.stroke = '#cbd5e1'; hLine.linewidth = 1;
-      }
-
-      // 3. 메인 좌표축 (x축, y축)
-      const xAxis = two.makeLine(cx - (maxGrid + 0.3) * step, cy, cx + (maxGrid + 0.3) * step, cy);
-      xAxis.stroke = '#1e293b'; xAxis.linewidth = 2.5;
-      const arrX = two.makePath(cx + (maxGrid + 0.3) * step, cy, cx + (maxGrid + 0.3) * step - 10, cy - 5, cx + (maxGrid + 0.3) * step - 10, cy + 5, false);
-      arrX.fill = '#1e293b'; arrX.noStroke();
-
-      const yAxis = two.makeLine(cx, cy + (maxGrid + 0.3) * step, cx, cy - (maxGrid + 0.3) * step);
-      yAxis.stroke = '#1e293b'; yAxis.linewidth = 2.5;
-      const arrY = two.makePath(cx, cy - (maxGrid + 0.3) * step, cx - 5, cy - (maxGrid + 0.3) * step + 10, cx + 5, cy - (maxGrid + 0.3) * step + 10, false);
-      arrY.fill = '#1e293b'; arrY.noStroke();
-
-      // 축 라벨 x, y, O
-      const lblX = two.makeText('x', cx + (maxGrid + 0.5) * step, cy + 12); lblX.size = 18; lblX.weight = 800; lblX.style = 'italic';
-      const lblY = two.makeText('y', cx - 14, cy - (maxGrid + 0.5) * step); lblY.size = 18; lblY.weight = 800; lblY.style = 'italic';
-      const lblO = two.makeText('O', cx - 14, cy + 14); lblO.size = 17; lblO.weight = 800; lblO.fill = '#1e293b';
-
-      // 축 눈금 수치 라벨 (-4, -2, 2, 4)
-      [-4, -2, 2, 4].forEach(n => {
-        const nx = cx + n * step;
-        const ny = cy - n * step;
-        const txtX = two.makeText(String(n), nx, cy + 18); txtX.size = 13; txtX.weight = 700; txtX.fill = '#475569';
-        const txtY = two.makeText(String(n), cx + 16, ny + 4); txtY.size = 13; txtY.weight = 700; txtY.fill = '#475569';
+      // 2. 공용 에디토리얼 좌표축 & 격자 (italic x, y, O + 마이너스 기호)
+      CanvasKit.drawEditorialAxes(two, {
+        cx, cy, step,
+        minX: -maxGrid, maxX: maxGrid,
+        minY: -maxGrid, maxY: maxGrid,
+        tickStepX: 2, tickStepY: 2,
+        axisPad: 0.38,
+        axisWidth: 2.2,
+        axisLabelSize: 17,
+        tickSize: 12.5,
+        yTickSide: 'right',
+        yTickOffsetX: 16
       });
 
-      // 4. 각 사분면 명칭 표시 (부호 제거하여 정답 스포일러 방지)
-      // 제1사분면 (우상단)
-      const q1Badge = two.makeRoundedRectangle(cx + 2.8 * step, cy - 2.8 * step, 96, 32, 8);
-      q1Badge.fill = 'rgba(255, 255, 255, 0.9)'; q1Badge.stroke = '#ea580c'; q1Badge.linewidth = 1.5;
-      const tQ1 = two.makeText('제1사분면', cx + 2.8 * step, cy - 2.8 * step); tQ1.size = 15; tQ1.weight = 800; tQ1.fill = '#c2410c';
+      // 3. 각 사분면 명칭 배지 (외곽 코너 ±3.45 위치로 배치해 점 P와 충돌 방지)
+      const badgePos = [
+        { x: cx + 3.45 * step, y: cy - 3.9 * step, label: '제1사분면', stroke: '#d97706', fill: '#b45309' },
+        { x: cx - 3.45 * step, y: cy - 3.9 * step, label: '제2사분면', stroke: '#7c3aed', fill: '#6d28d9' },
+        { x: cx - 3.45 * step, y: cy + 3.9 * step, label: '제3사분면', stroke: '#059669', fill: '#047857' },
+        { x: cx + 3.45 * step, y: cy + 3.9 * step, label: '제4사분면', stroke: '#2563eb', fill: '#1d4ed8' }
+      ];
+      badgePos.forEach((b) => {
+        const rect = two.makeRoundedRectangle(b.x, b.y, 88, 28, 7);
+        rect.fill = 'rgba(255, 255, 255, 0.94)';
+        rect.stroke = b.stroke;
+        rect.linewidth = 1.4;
+        const txt = two.makeText(b.label, b.x, b.y + 0.5);
+        txt.size = 13; txt.weight = 700; txt.fill = b.fill; txt.family = CanvasKit.FONT_SANS;
+      });
 
-      // 제2사분면 (좌상단)
-      const q2Badge = two.makeRoundedRectangle(cx - 2.8 * step, cy - 2.8 * step, 96, 32, 8);
-      q2Badge.fill = 'rgba(255, 255, 255, 0.9)'; q2Badge.stroke = '#9333ea'; q2Badge.linewidth = 1.5;
-      const tQ2 = two.makeText('제2사분면', cx - 2.8 * step, cy - 2.8 * step); tQ2.size = 15; tQ2.weight = 800; tQ2.fill = '#7e22ce';
-
-      // 제3사분면 (좌하단)
-      const q3Badge = two.makeRoundedRectangle(cx - 2.8 * step, cy + 2.8 * step, 96, 32, 8);
-      q3Badge.fill = 'rgba(255, 255, 255, 0.9)'; q3Badge.stroke = '#16a34a'; q3Badge.linewidth = 1.5;
-      const tQ3 = two.makeText('제3사분면', cx - 2.8 * step, cy + 2.8 * step); tQ3.size = 15; tQ3.weight = 800; tQ3.fill = '#15803d';
-
-      // 제4사분면 (우하단)
-      const q4Badge = two.makeRoundedRectangle(cx + 2.8 * step, cy + 2.8 * step, 96, 32, 8);
-      q4Badge.fill = 'rgba(255, 255, 255, 0.9)'; q4Badge.stroke = '#0284c7'; q4Badge.linewidth = 1.5;
-      const tQ4 = two.makeText('제4사분면', cx + 2.8 * step, cy + 2.8 * step); tQ4.size = 15; tQ4.weight = 800; tQ4.fill = '#0369a1';
-
-      // 5. 학생 조작 점 P(x, y) 렌더링
+      // 4. 학생 조작 점 P(x, y) 렌더링 + 동적 충돌 회피 좌표 필
       const pt = pointData || { x: 3, y: 2 };
       const px = cx + pt.x * step;
       const py = cy - pt.y * step;
 
-      // 점선 가이드 라인 (수선의 발)
       const guideX = two.makeLine(px, py, px, cy);
-      guideX.stroke = '#2563eb'; guideX.linewidth = 1.5; guideX.dashes = [4, 4];
+      guideX.stroke = '#2563eb'; guideX.linewidth = 1.4; guideX.dashes = [4, 4];
       const guideY = two.makeLine(px, py, cx, py);
-      guideY.stroke = '#2563eb'; guideY.linewidth = 1.5; guideY.dashes = [4, 4];
+      guideY.stroke = '#2563eb'; guideY.linewidth = 1.4; guideY.dashes = [4, 4];
 
-      // 점 P 터치 히트 영역 및 마커
-      const aura = two.makeCircle(px, py, 16);
-      aura.fill = 'rgba(79, 70, 229, 0.15)'; aura.stroke = '#2563eb'; aura.linewidth = 1.5;
-      const pDot = two.makeCircle(px, py, 7.5);
-      pDot.fill = '#2563eb';
+      // 점 위치에 따라 라벨 방향을 자동 회피 (우측/상단 코너 배지 충돌 원천 차단)
+      const labelDx = (pt.x >= 2) ? -48 : 48;
+      const labelDy = (pt.y >= 3) ? 26 : ((pt.y <= -3) ? -26 : -24);
 
-      const pLabel = two.makeText(`P(${pt.x}, ${pt.y})`, px + 18, py - 16);
-      pLabel.size = 16; pLabel.weight = 800; pLabel.fill = '#1e293b';
+      CanvasKit.drawEditorialPoint(two, px, py, {
+        radius: 7.5,
+        color: '#2563eb',
+        draggable: true,
+        haloRadius: 16,
+        label: `P(${pt.x}, ${pt.y})`,
+        labelDx,
+        labelDy,
+        labelPill: true,
+        pillStroke: '#93c5fd',
+        labelColor: '#1e3a8a',
+        labelSize: 13
+      });
 
       two.update();
     }
@@ -10365,7 +10759,7 @@
       // 해변 모래사장 외곽
       const beach = new Two.Path(islandRelPts, true, false);
       beach.translation.set(cx, cy);
-      beach.fill = '#fde047'; beach.stroke = '#eab308'; beach.linewidth = 4;
+      beach.fill = '#fde68a'; beach.stroke = '#d97706'; beach.linewidth = 4;
       two.add(beach);
 
       // 섬 본체 녹지
@@ -10524,7 +10918,7 @@
 
       const paperData = [
         {
-          bg: '#ffffff', headerBg: '#fef08a', headerBorder: '#facc15',
+          bg: '#ffffff', headerBg: '#fffbeb', headerBorder: '#fcd34d',
           t1: '식중독 예방을 위한', t2: '행동 수칙', color: '#854d0e',
           lines: ['1. 손 씻기 (비누 30초)', '2. 익혀 먹기 (충분히)', '3. 끓여 먹기 (안전하게)']
         },
@@ -10786,31 +11180,34 @@
       const dockSignTxt = two.makeText('탑승장 (4인승 보트)', dockX, dockY - 100);
       dockSignTxt.size = 11; dockSignTxt.weight = 800; dockSignTxt.fill = '#ffffff';
 
-      // Ride Boat
-      const boatY = dockY + 10;
-      const boat = two.makeRoundedRectangle(dockX, boatY, 150, 74, 14);
-      boat.fill = '#f59e0b'; boat.stroke = '#b45309'; boat.linewidth = 3;
+      // Ride Boat (Editorial v2 clean slate/cobalt hull — zero cramped orange badges)
+      const boatY = dockY + 8;
+      const boat = two.makeRoundedRectangle(dockX, boatY, 162, 74, 16);
+      boat.fill = '#ffffff'; boat.stroke = '#2563eb'; boat.linewidth = 2.2;
 
-      const boatDecor = two.makeRoundedRectangle(dockX, boatY, 134, 58, 10);
-      boatDecor.fill = '#fef3c7'; boatDecor.noStroke();
+      const boatDecor = two.makeRoundedRectangle(dockX, boatY, 148, 60, 12);
+      boatDecor.fill = '#eff6ff'; boatDecor.stroke = '#bfdbfe'; boatDecor.linewidth = 1;
 
-      // Boat Seats (4 seats)
-      const seatOffsets = [-48, -16, 16, 48];
+      // Boat Seats (4 seats with spacious geometry)
+      const seatOffsets = [-51, -17, 17, 51];
       seatOffsets.forEach((ox, sIdx) => {
-        const seat = two.makeCircle(dockX + ox, boatY - 2, 12);
-        seat.fill = '#d97706'; seat.stroke = '#92400e'; seat.linewidth = 1.5;
+        const seat = two.makeCircle(dockX + ox, boatY, 13.5);
+        seat.fill = runCount > 0 ? '#2563eb' : '#ffffff';
+        seat.stroke = runCount > 0 ? '#1d4ed8' : '#94a3b8';
+        seat.linewidth = 1.5;
+        if (runCount === 0) seat.dashes = [3, 2];
 
         if (runCount > 0) {
-          // Rider Head & Face
-          const head = two.makeCircle(dockX + ox, boatY - 2, 10);
-          head.fill = '#38bdf8'; head.stroke = '#0284c7'; head.linewidth = 1.5;
-          const eyeL = two.makeCircle(dockX + ox - 3, boatY - 4, 1.5); eyeL.fill = '#0f172a'; eyeL.noStroke();
-          const eyeR = two.makeCircle(dockX + ox + 3, boatY - 4, 1.5); eyeR.fill = '#0f172a'; eyeR.noStroke();
-          const smile = two.makeCurve(dockX + ox - 4, boatY, dockX + ox, boatY + 3, dockX + ox + 4, boatY, true);
-          smile.stroke = '#0f172a'; smile.linewidth = 1.2; smile.noFill();
+          const riderNum = (runCount - 1) * 4 + sIdx + 1;
+          const rLbl = two.makeText(riderNum === 20 ? '채민' : String(riderNum), dockX + ox, boatY + 0.5);
+          rLbl.size = riderNum === 20 ? 9.5 : 10.5;
+          rLbl.weight = 800;
+          rLbl.fill = '#ffffff';
+          rLbl.family = CanvasKit.FONT_SANS;
         } else {
-          const emptyLbl = two.makeText('빈자리', dockX + ox, boatY - 1);
-          emptyLbl.size = 8.5; emptyLbl.weight = 700; emptyLbl.fill = '#ffffff';
+          const emptyLbl = two.makeText('빈', dockX + ox, boatY + 0.5);
+          emptyLbl.size = 10.5; emptyLbl.weight = 700; emptyLbl.fill = '#64748b';
+          emptyLbl.family = CanvasKit.FONT_SANS;
         }
       });
 
@@ -11077,7 +11474,7 @@
         wBox.fill = '#f59e0b'; wBox.stroke = '#b45309'; wBox.linewidth = 1.5;
 
         const wShine = two.makeLine(cx - weightW / 2 + 4, wy - 3, cx + weightW / 2 - 4, wy - 3);
-        wShine.stroke = '#fef08a'; wShine.linewidth = 1.5;
+        wShine.stroke = '#fffbeb'; wShine.linewidth = 1.5;
 
         const wTxt = two.makeText('100g', cx, wy + 0.5);
         wTxt.size = 10; wTxt.weight = 800; wTxt.fill = '#78350f';
@@ -11090,7 +11487,7 @@
       const rulerH = basePx + 6 * pxPer2Cm + 20; // up to 18cm
 
       const rulerBg = two.makeRoundedRectangle(rulerX + 18, rulerTopY + rulerH / 2, 42, rulerH, 6);
-      rulerBg.fill = '#fef9c3'; rulerBg.stroke = '#ca8a04'; rulerBg.linewidth = 1.5;
+      rulerBg.fill = '#fffbeb'; rulerBg.stroke = '#ca8a04'; rulerBg.linewidth = 1.5;
 
       // Ruler Markings: 0 to 18 cm (each 2cm = 26px)
       for (let cm = 0; cm <= 18; cm += 2) {
@@ -11714,115 +12111,83 @@
       const t = (timeX !== undefined) ? parseFloat(timeX) : (state.ferrisTime !== undefined ? state.ferrisTime : 5);
       const currentH = 15 - 10 * Math.cos(Math.PI * t / 5);
 
-      // --- 좌측: 대관람차 실물 시뮬레이션 ---
-      const wheelCenterX = Math.min(115, width * 0.22);
-      const wheelCenterY = height * 0.48;
-      const wheelR = Math.min(58, height * 0.25);
-      const groundY = wheelCenterY + wheelR + 25;
+      // --- 수학적 스케일 완전 동기화: 대관람차 높이(5m ~ 25m) === 그래프 y축(5 ~ 25) ---
+      // wheelR = 10m * scaleY, 탑승장 = 5m, 중심축 = 15m, 최고점 = 25m
+      const maxWheelR = Math.min(width * 0.145, (height - 150) / 3.0);
+      const scaleY = maxWheelR / 10; // 1m당 픽셀 (30m 전체 높이 = 30 * scaleY)
+      const graphH = 30 * scaleY;
+      const graphTop = Math.max(58, (height - graphH) / 2 - 6);
+      const graphBottom = graphTop + graphH;
+      const groundY = graphBottom; // 지면 y = 0m
 
-      // 지면 바닥선
-      const groundLine = two.makeLine(15, groundY, wheelCenterX * 2, groundY);
-      groundLine.stroke = '#94a3b8'; groundLine.linewidth = 2.5;
+      const wheelR = 10 * scaleY; // 반지름 = 정확히 10m (지름 20m: 5m ~ 25m)
+      const wheelCenterX = Math.max(wheelR + 28, width * 0.19);
+      const wheelCenterY = graphBottom - 15 * scaleY; // 중심축 = 정확히 15m!
 
-      // 탑승장 데크 (지면 위 5m 높이)
-      const deckH = wheelCenterY + wheelR;
-      const deck = two.makeRoundedRectangle(wheelCenterX, deckH + 8, 52, 10, 3);
-      deck.fill = '#e2e8f0'; deck.stroke = '#64748b'; deck.linewidth = 1.5;
-      const deckTxt = two.makeText('탑승장 (5m)', wheelCenterX, deckH + 20);
-      deckTxt.size = 10; deckTxt.weight = 700; deckTxt.fill = '#475569';
+      // 지면 바닥선 (y = 0m)
+      const groundLine = two.makeLine(20, groundY, wheelCenterX + wheelR + 26, groundY);
+      groundLine.stroke = '#94a3b8'; groundLine.linewidth = 2.2;
 
-      // 대관람차 삼각 지지대
-      const legL = two.makeLine(wheelCenterX, wheelCenterY, wheelCenterX - 42, groundY);
-      legL.stroke = '#64748b'; legL.linewidth = 3;
-      const legR = two.makeLine(wheelCenterX, wheelCenterY, wheelCenterX + 42, groundY);
-      legR.stroke = '#64748b'; legR.linewidth = 3;
+      // 탑승장 데크 (정확히 지면 위 5m 높이 = wheelCenterY + wheelR)
+      const deckY = graphBottom - 5 * scaleY;
+      const deck = two.makeRoundedRectangle(wheelCenterX, deckY + 10, 56, 9, 3);
+      deck.fill = '#f1f5f9'; deck.stroke = '#64748b'; deck.linewidth = 1.4;
+      const deckTxt = two.makeText('탑승장 (5m)', wheelCenterX, groundY + 16);
+      deckTxt.size = 10.5; deckTxt.weight = 700; deckTxt.fill = '#475569'; deckTxt.family = CanvasKit.FONT_SANS;
+
+      // 대관람차 A-프레임 삼각 지지대
+      const legSpread = wheelR * 0.62;
+      const legL = two.makeLine(wheelCenterX, wheelCenterY, wheelCenterX - legSpread, groundY);
+      legL.stroke = '#64748b'; legL.linewidth = 2.8;
+      const legR = two.makeLine(wheelCenterX, wheelCenterY, wheelCenterX + legSpread, groundY);
+      legR.stroke = '#64748b'; legR.linewidth = 2.8;
 
       // 대관람차 외륜 & 내륜 휠
       const outerRim = two.makeCircle(wheelCenterX, wheelCenterY, wheelR);
-      outerRim.stroke = '#0284c7'; outerRim.linewidth = 3; outerRim.fill = 'transparent';
-      const innerRim = two.makeCircle(wheelCenterX, wheelCenterY, wheelR * 0.4);
-      innerRim.stroke = '#38bdf8'; innerRim.linewidth = 1.5; innerRim.fill = 'transparent';
+      outerRim.stroke = '#2563eb'; outerRim.linewidth = 2.8; outerRim.fill = 'transparent';
+      const innerRim = two.makeCircle(wheelCenterX, wheelCenterY, wheelR * 0.44);
+      innerRim.stroke = '#93c5fd'; innerRim.linewidth = 1.4; innerRim.fill = 'transparent';
 
-      // 8개의 바퀴살 및 곤돌라
-      // t=0일 때 A칸(i=0)은 맨 아래 (탑승장, phi = Math.PI/2)
-      // 시계방향 회전: 각도 phi = Math.PI/2 + (Math.PI * t / 5)
-      for (let i = 0; i < 8; i++) {
-        const spokeAngle = Math.PI / 2 + (Math.PI * t / 5) + (i * Math.PI / 4);
-        const gx = wheelCenterX + wheelR * Math.cos(spokeAngle);
-        const gy = wheelCenterY + wheelR * Math.sin(spokeAngle);
-
-        const spoke = two.makeLine(wheelCenterX, wheelCenterY, gx, gy);
-        spoke.stroke = '#94a3b8'; spoke.linewidth = 1.2;
-
-        if (i === 0) {
-          // A 칸 (주인공 곤돌라 - 붉은색 강조)
-          const gCircle = two.makeCircle(gx, gy, 10);
-          gCircle.fill = '#ef4444'; gCircle.stroke = '#b91c1c'; gCircle.linewidth = 2;
-          const gTxt = two.makeText('A', gx, gy);
-          gTxt.size = 11; gTxt.weight = 900; gTxt.fill = '#ffffff';
-
-          // A 칸 고도 가이드 수평 점선 (그래프 쪽으로 연장)
-          const guideH = two.makeLine(gx, gy, width - 25, gy);
-          guideH.stroke = '#ef4444'; guideH.linewidth = 1.5; guideH.dashes = [5, 4];
-        } else {
-          // 일반 곤돌라 (푸른색)
-          const gCircle = two.makeCircle(gx, gy, 6.5);
-          gCircle.fill = '#38bdf8'; gCircle.stroke = '#0284c7'; gCircle.linewidth = 1.2;
-        }
-      }
-
-      // 중심축 허브
-      const hub = two.makeCircle(wheelCenterX, wheelCenterY, 7);
-      hub.fill = '#0369a1'; hub.stroke = '#0c4a6e'; hub.linewidth = 1.5;
-
-      const titleSim = two.makeText('대관람차 회전', wheelCenterX, 22);
-      titleSim.size = 12; titleSim.weight = 800; titleSim.fill = '#0369a1';
-
-      // --- 우측: 시간-높이 직교좌표 그래프 ---
-      const graphLeft = Math.max(220, wheelCenterX * 2 + 30);
-      const graphRight = width - 35;
-      const graphBottom = groundY;
-      const graphTop = 45;
-      const graphW = graphRight - graphLeft;
-      const graphH = graphBottom - graphTop;
-
+      // --- 우측: 시간-높이 직교좌표 그래프 (좌측 관람차와 동일한 y축 스케일) ---
+      const graphLeft = Math.max(wheelCenterX + wheelR + 68, width * 0.40);
+      const graphRight = width - 64;
+      const graphW = Math.max(220, graphRight - graphLeft);
       const scaleX = graphW / 20; // 0 ~ 20분
-      const scaleY = graphH / 30; // 0 ~ 30m
 
       // 격자선 (가로 5m 단위, 세로 5분 단위)
       for (let hVal = 5; hVal <= 25; hVal += 5) {
         const gy = graphBottom - hVal * scaleY;
         const gLine = two.makeLine(graphLeft, gy, graphRight, gy);
         gLine.stroke = '#e2e8f0'; gLine.linewidth = 1; gLine.dashes = [3, 3];
-        const lbl = two.makeText(`${hVal}`, graphLeft - 14, gy);
-        lbl.size = 10; lbl.weight = 600; lbl.fill = '#64748b';
+        const lbl = two.makeText(`${hVal}`, graphLeft - 16, gy + 1);
+        lbl.size = 11.5; lbl.weight = 600; lbl.fill = '#475569'; lbl.family = CanvasKit.FONT_SANS;
       }
 
       for (let tVal = 5; tVal <= 20; tVal += 5) {
         const gx = graphLeft + tVal * scaleX;
         const gLine = two.makeLine(gx, graphBottom, gx, graphTop);
         gLine.stroke = '#e2e8f0'; gLine.linewidth = 1; gLine.dashes = [3, 3];
-        const lbl = two.makeText(`${tVal}`, gx, graphBottom + 14);
-        lbl.size = 10.5; lbl.weight = 700; lbl.fill = '#64748b';
+        const lbl = two.makeText(`${tVal}`, gx, graphBottom + 16);
+        lbl.size = 11.5; lbl.weight = 700; lbl.fill = '#475569'; lbl.family = CanvasKit.FONT_SANS;
       }
 
-      // X축, Y축
-      const xAxis = two.makeLine(graphLeft - 5, graphBottom, graphRight + 20, graphBottom);
+      // X축, Y축 + 벡터 화살촉 + 겹침 없는 라벨 배치
+      const xAxisEnd = graphRight + 24;
+      const xAxis = two.makeLine(graphLeft - 6, graphBottom, xAxisEnd, graphBottom);
       xAxis.stroke = '#1e293b'; xAxis.linewidth = 2;
-      const arrX = two.makePath(graphRight + 20, graphBottom, graphRight + 13, graphBottom - 4, graphRight + 13, graphBottom + 4, false);
-      arrX.fill = '#1e293b'; arrX.noStroke();
-      const lblX = two.makeText('x(분)', graphRight + 18, graphBottom + 16);
-      lblX.size = 11; lblX.weight = 800; lblX.fill = '#1e293b';
+      CanvasKit.drawArrowHead(two, xAxisEnd + 2, graphBottom, 0, 8.5, '#1e293b');
+      const lblX = two.makeText('x(분)', xAxisEnd + 22, graphBottom + 2);
+      lblX.size = 12; lblX.weight = 700; lblX.fill = '#0f172a'; lblX.family = CanvasKit.FONT_SANS;
 
-      const yAxis = two.makeLine(graphLeft, graphBottom + 5, graphLeft, graphTop - 15);
+      const yAxisTop = graphTop - 16;
+      const yAxis = two.makeLine(graphLeft, graphBottom + 6, graphLeft, yAxisTop);
       yAxis.stroke = '#1e293b'; yAxis.linewidth = 2;
-      const arrY = two.makePath(graphLeft, graphTop - 15, graphLeft - 4, graphTop - 8, graphLeft + 4, graphTop - 8, false);
-      arrY.fill = '#1e293b'; arrY.noStroke();
-      const lblY = two.makeText('y(m)', graphLeft - 14, graphTop - 15);
-      lblY.size = 11; lblY.weight = 800; lblY.fill = '#1e293b';
+      CanvasKit.drawArrowHead(two, graphLeft, yAxisTop - 2, -Math.PI / 2, 8.5, '#1e293b');
+      const lblY = two.makeText('y(m)', graphLeft, yAxisTop - 16);
+      lblY.size = 12; lblY.weight = 700; lblY.fill = '#0f172a'; lblY.family = CanvasKit.FONT_SANS;
 
-      const lblO = two.makeText('O', graphLeft - 12, graphBottom + 12);
-      lblO.size = 11; lblO.weight = 800; lblO.fill = '#1e293b';
+      const lblO = two.makeText('O', graphLeft - 14, graphBottom + 15);
+      lblO.size = 12.5; lblO.weight = 700; lblO.style = 'italic'; lblO.fill = '#334155'; lblO.family = CanvasKit.FONT_MATH;
 
       // 주기 곡선 y = 15 - 10 * cos(pi * x / 5) 렌더링
       const curvePts = [];
@@ -11836,35 +12201,67 @@
       }
       for (let s = 0; s < numSteps; s++) {
         const seg = two.makeLine(curvePts[s * 2], curvePts[s * 2 + 1], curvePts[(s + 1) * 2], curvePts[(s + 1) * 2 + 1]);
-        seg.stroke = '#2563eb'; seg.linewidth = 3; seg.cap = 'round';
+        seg.stroke = '#2563eb'; seg.linewidth = 2.8; seg.cap = 'round';
       }
 
-      // 주요 특징점 표시 (기하학적 정점 및 기준점만 표시, 텍스트 스포일러 제거)
+      // 주요 특징점 (기하학적 정점 및 기준점)
       const milestones = [
-        { t: 0, h: 5 },
-        { t: 5, h: 25 },
-        { t: 10, h: 5 },
-        { t: 15, h: 25 },
-        { t: 20, h: 5 }
+        { t: 0, h: 5 }, { t: 5, h: 25 }, { t: 10, h: 5 }, { t: 15, h: 25 }, { t: 20, h: 5 }
       ];
       milestones.forEach(m => {
         const mx = graphLeft + m.t * scaleX;
         const my = graphBottom - m.h * scaleY;
-        const dot = two.makeCircle(mx, my, 4.5);
+        const dot = two.makeCircle(mx, my, 4.2);
         dot.fill = '#1d4ed8'; dot.stroke = '#ffffff'; dot.linewidth = 1.5;
       });
 
-      // 현재 슬라이더 시간 t 점 표시 (점과 축 투영 점선만 표시, 텍스트 좌표값 직접 읽어주기 제거)
+      // 현재 시간 t의 그래프 점 좌표
       const curX = graphLeft + t * scaleX;
       const curY = graphBottom - currentH * scaleY;
 
-      const dropLineX = two.makeLine(curX, graphBottom, curX, curY);
-      dropLineX.stroke = '#ef4444'; dropLineX.linewidth = 1.5; dropLineX.dashes = [3, 3];
+      // 8개의 바퀴살 및 곤돌라 (A칸의 y좌표가 정확히 curY와 일치!)
+      for (let i = 0; i < 8; i++) {
+        const spokeAngle = Math.PI / 2 + (Math.PI * t / 5) + (i * Math.PI / 4);
+        const gx = wheelCenterX + wheelR * Math.cos(spokeAngle);
+        const gy = wheelCenterY + wheelR * Math.sin(spokeAngle);
 
-      const curPulse = two.makeCircle(curX, curY, 8);
-      curPulse.fill = 'rgba(239, 68, 68, 0.25)'; curPulse.stroke = '#ef4444'; curPulse.linewidth = 1.5;
-      const curDot = two.makeCircle(curX, curY, 4.5);
-      curDot.fill = '#ef4444'; curDot.noStroke();
+        const spoke = two.makeLine(wheelCenterX, wheelCenterY, gx, gy);
+        spoke.stroke = '#cbd5e1'; spoke.linewidth = 1.2;
+
+        if (i === 0) {
+          // A 칸 고도 수평 동기화 점선: 관람차 A칸 중심(gx, gy) -> 그래프 현재 점(curX, curY) 정확히 일치!
+          const guideH = two.makeLine(gx + 10, gy, curX, curY);
+          guideH.stroke = '#e11d48'; guideH.linewidth = 1.5; guideH.dashes = [5, 4];
+
+          const gCircle = two.makeCircle(gx, gy, 10.5);
+          gCircle.fill = '#e11d48'; gCircle.stroke = '#ffffff'; gCircle.linewidth = 2;
+          const gTxt = two.makeText('A', gx, gy + 0.5);
+          gTxt.size = 11; gTxt.weight = 800; gTxt.fill = '#ffffff'; gTxt.family = CanvasKit.FONT_SANS;
+        } else {
+          const gCircle = two.makeCircle(gx, gy, 6.5);
+          gCircle.fill = '#eff6ff'; gCircle.stroke = '#2563eb'; gCircle.linewidth = 1.5;
+        }
+      }
+
+      // 중심축 허브
+      const hub = two.makeCircle(wheelCenterX, wheelCenterY, 7);
+      hub.fill = '#1e3a8a'; hub.stroke = '#ffffff'; hub.linewidth = 2;
+
+      const titleSim = two.makeText('대관람차 회전 (지면 기준 5m~25m)', wheelCenterX, graphTop - 22);
+      titleSim.size = 12; titleSim.weight = 700; titleSim.fill = '#1e3a8a'; titleSim.family = CanvasKit.FONT_SANS;
+
+      // 현재 시간 t 그래프 수직 투영 점선 & 마커
+      const dropLineX = two.makeLine(curX, graphBottom, curX, curY);
+      dropLineX.stroke = '#e11d48'; dropLineX.linewidth = 1.5; dropLineX.dashes = [3, 3];
+
+      CanvasKit.drawEditorialPoint(two, curX, curY, {
+        radius: 5.5,
+        color: '#e11d48',
+        halo: true,
+        haloRadius: 11,
+        haloFill: 'rgba(225, 29, 72, 0.16)',
+        haloStroke: 'rgba(225, 29, 72, 0.45)'
+      });
 
       two.update();
     }
@@ -12616,7 +13013,7 @@
       if (Math.abs(t - 40) < 1.5 || Math.abs(t - 60) < 1.5) {
         const meetX = (sScreenX + jScreenX) / 2;
         const meetBg = two.makeRoundedRectangle(meetX, trackY, 56, 18, 4);
-        meetBg.fill = '#fef08a'; meetBg.stroke = '#ca8a04'; meetBg.linewidth = 1.5;
+        meetBg.fill = '#fffbeb'; meetBg.stroke = '#ca8a04'; meetBg.linewidth = 1.5;
         const meetTxt = two.makeText('🤝 만남!', meetX, trackY);
         meetTxt.size = 10; meetTxt.weight = 900; meetTxt.fill = '#854d0e';
       }
@@ -12700,7 +13097,7 @@
         const mx = originX + meet.x * scaleX;
         const my = originY - meet.y * scaleY;
         const ring = two.makeCircle(mx, my, 7);
-        ring.fill = '#fef08a'; ring.stroke = '#ca8a04'; ring.linewidth = 2;
+        ring.fill = '#fffbeb'; ring.stroke = '#ca8a04'; ring.linewidth = 2;
         const dot = two.makeCircle(mx, my, 4);
         dot.fill = '#854d0e'; dot.noStroke();
         const tag = two.makeText(meet.label, mx, my - 12);
@@ -12926,15 +13323,8 @@
       two.clear();
 
       const container = document.getElementById('two-container');
-      const width = (container ? container.clientWidth : 0) || two.width || 600;
-      const height = (container ? container.clientHeight : 0) || two.height || 440;
-      if (two.width !== width || two.height !== height) {
-        two.width = width;
-        two.height = height;
-        if (two.renderer && typeof two.renderer.setSize === 'function') {
-          two.renderer.setSize(width, height);
-        }
-      }
+
+      const { width, height } = CanvasKit.getStageSize(two);
       const currentStep = Math.max(1, Math.min(5, stairStep !== undefined ? parseInt(stairStep) : (state.stairStep || 1)));
 
       // 1. Tier 1: 상단 볼드 타이틀 & 상태 배너
@@ -12957,7 +13347,7 @@
       bannerBg.stroke = '#bfdbfe';
       bannerBg.linewidth = 1.5;
 
-      const bannerText = two.makeText(`계단 이용 횟수: x = ${currentStep}회  ➔  계단을 오를 때마다 기부금이 어떻게 쌓이는지 관찰하세요`, width / 2, 61);
+      const bannerText = two.makeText(`계단 이용 횟수: x = ${currentStep}회  →  계단을 오를 때마다 기부금이 어떻게 쌓이는지 관찰하세요`, width / 2, 61);
       bannerText.size = 11.5;
       bannerText.weight = 800;
       bannerText.fill = '#1e40af';
@@ -13000,16 +13390,18 @@
         coinTxt.fill = isCurrent ? '#2563eb' : '#64748b';
         coinTxt.alignment = 'center';
 
-        // 선택된 계단 위 캐릭터/발자국 마커
+        // 선택된 계단 위 현재 위치 벡터 마커 (이모지 대신 깔끔한 에메랄드 배지)
         if (isCurrent) {
-          const markerCircle = two.makeCircle(stX + stepW / 2, stTopY - 24, 11);
-          markerCircle.fill = '#10b981';
-          markerCircle.stroke = '#059669';
+          const markerCircle = two.makeCircle(stX + stepW / 2, stTopY - 25, 11);
+          markerCircle.fill = '#059669';
+          markerCircle.stroke = '#ffffff';
           markerCircle.linewidth = 2;
 
-          const runnerIcon = two.makeText('👟', stX + stepW / 2, stTopY - 23);
-          runnerIcon.size = 12;
-          runnerIcon.alignment = 'center';
+          const stepPin = two.makeText('▲', stX + stepW / 2, stTopY - 24.5);
+          stepPin.size = 10;
+          stepPin.weight = 800;
+          stepPin.fill = '#ffffff';
+          stepPin.alignment = 'center';
         }
       }
 
@@ -13019,23 +13411,22 @@
       const boxCenterX = Math.min(width - 90, startX + 5 * stepW + boxW / 2 + 35);
       const boxCenterY = groundY - boxH / 2;
 
-      // 모금함 본체 (아크릴 투명함 느낌)
+      // 모금함 본체 (에디토리얼 아크릴 톤)
       const boxBody = two.makeRoundedRectangle(boxCenterX, boxCenterY, boxW, boxH, 12);
-      boxBody.fill = 'rgba(240, 249, 255, 0.85)';
-      boxBody.stroke = '#0284c7';
-      boxBody.linewidth = 2.5;
+      boxBody.fill = '#f8fafc';
+      boxBody.stroke = '#2563eb';
+      boxBody.linewidth = 2;
 
       // 상단 투입구 슬롯
-      const slot = two.makeRoundedRectangle(boxCenterX, boxCenterY - boxH / 2 + 10, boxW * 0.6, 6, 3);
-      slot.fill = '#0369a1';
-      slot.stroke = '#075985';
-      slot.linewidth = 1;
+      const slot = two.makeRoundedRectangle(boxCenterX, boxCenterY - boxH / 2 + 12, boxW * 0.56, 5, 2.5);
+      slot.fill = '#1e3a8a';
+      slot.noStroke();
 
       // 모금함 헤더 라벨
-      const boxLabel = two.makeText('❤️ 사랑의 기부함', boxCenterX, boxCenterY - boxH / 2 + 24);
-      boxLabel.size = 11;
+      const boxLabel = two.makeText('사랑의 기부함', boxCenterX, boxCenterY - boxH / 2 + 27);
+      boxLabel.size = 11.5;
       boxLabel.weight = 800;
-      boxLabel.fill = '#e11d48';
+      boxLabel.fill = '#1e3a8a';
       boxLabel.alignment = 'center';
 
       // 디지털 누적 기부금 전광판 (Zero-Spoiler)
@@ -13182,15 +13573,8 @@
       two.clear();
 
       const container = document.getElementById('two-container');
-      const width = (container ? container.clientWidth : 0) || two.width || 600;
-      const height = (container ? container.clientHeight : 0) || two.height || 440;
-      if (two.width !== width || two.height !== height) {
-        two.width = width;
-        two.height = height;
-        if (two.renderer && typeof two.renderer.setSize === 'function') {
-          two.renderer.setSize(width, height);
-        }
-      }
+
+      const { width, height } = CanvasKit.getStageSize(two);
       const currentHour = Math.max(1, Math.min(4, carHour !== undefined ? parseInt(carHour) : (state.carHour || 1)));
 
       // 1. Tier 1: 상단 볼드 타이틀 & 실시간 상태 배너 (Zero-Spoiler)
@@ -13239,7 +13623,7 @@
       for (let d = 0; d < dashCount; d++) {
         const segX = roadLeft + 10 + (2 * d + 0.5) * segW;
         const dash = two.makeLine(segX, roadCenterY, segX + segW, roadCenterY);
-        dash.stroke = '#facc15';
+        dash.stroke = '#fcd34d';
         dash.linewidth = 2.5;
       }
 
@@ -13442,15 +13826,8 @@
       two.clear();
 
       const container = document.getElementById('two-container');
-      const width = (container ? container.clientWidth : 0) || two.width || 600;
-      const height = (container ? container.clientHeight : 0) || two.height || 440;
-      if (two.width !== width || two.height !== height) {
-        two.width = width;
-        two.height = height;
-        if (two.renderer && typeof two.renderer.setSize === 'function') {
-          two.renderer.setSize(width, height);
-        }
-      }
+
+      const { width, height } = CanvasKit.getStageSize(two);
       const currentCount = Math.max(1, Math.min(4, candyCount !== undefined ? parseInt(candyCount) : (state.candyCount || 1)));
 
       // 1. Tier 1: 상단 헤더 & 배너 (Zero-Spoiler)
@@ -13472,7 +13849,7 @@
       bannerBg.stroke = '#fbcfe8';
       bannerBg.linewidth = 1.5;
 
-      const bannerText = two.makeText(`롤리팝 사탕 쇼핑: x = ${currentCount}개 선택  ➔  사탕 개수에 따른 총 가격의 규칙을 탐구해 보세요`, width / 2, 61);
+      const bannerText = two.makeText(`롤리팝 사탕 쇼핑: x = ${currentCount}개 선택  →  사탕 개수에 따른 총 가격의 규칙을 탐구해 보세요`, width / 2, 61);
       bannerText.size = 11.5;
       bannerText.weight = 800;
       bannerText.fill = '#be185d';
@@ -13696,15 +14073,8 @@
       two.clear();
 
       const container = document.getElementById('two-container');
-      const width = (container ? container.clientWidth : 0) || two.width || 600;
-      const height = (container ? container.clientHeight : 0) || two.height || 440;
-      if (two.width !== width || two.height !== height) {
-        two.width = width;
-        two.height = height;
-        if (two.renderer && typeof two.renderer.setSize === 'function') {
-          two.renderer.setSize(width, height);
-        }
-      }
+
+      const { width, height } = CanvasKit.getStageSize(two);
       const curCase = Math.max(1, Math.min(3, selectedCase !== undefined ? parseInt(selectedCase) : (state.propCase || 1)));
 
       // 1. Tier 1: 상단 탭 버튼 3종 (Y = 22)
@@ -13779,8 +14149,8 @@
 
         const cols = [
           { x: '1명', y: '4,000원', sub: '기준' },
-          { x: '2명', y: '? 원', sub: '2배 ➔ ?배' },
-          { x: '3명', y: '? 원', sub: '3배 ➔ ?배' }
+          { x: '2명', y: '? 원', sub: '2배 → ?배' },
+          { x: '3명', y: '? 원', sub: '3배 → ?배' }
         ];
         for (let c = 0; c < 3; c++) {
           const cX = width / 2 + 35 + c * 68;
@@ -13813,7 +14183,7 @@
         const infoX = width / 2 - 160;
         const infoBg = two.makeRoundedRectangle(infoX, 155, infoW, 70, 8);
         infoBg.fill = '#fefce8';
-        infoBg.stroke = '#fde047';
+        infoBg.stroke = '#fde68a';
         infoBg.linewidth = 1.5;
 
         const iTitle = two.makeText('🎂 나이 관계', infoX, 135);
@@ -13836,8 +14206,8 @@
 
         const cols = [
           { x: '10살', y: '12살', sub: '기준' },
-          { x: '20살', y: '? 살', sub: '2배 ➔ ?배' },
-          { x: '30살', y: '? 살', sub: '3배 ➔ ?배' }
+          { x: '20살', y: '? 살', sub: '2배 → ?배' },
+          { x: '30살', y: '? 살', sub: '3배 → ?배' }
         ];
         for (let c = 0; c < 3; c++) {
           const cX = width / 2 + 35 + c * 68;
@@ -13853,7 +14223,7 @@
 
         // 탐구 유도 배지
         const resBox = two.makeRoundedRectangle(width / 2, 235, 360, 26, 6);
-        resBox.fill = '#fefce8'; resBox.stroke = '#fde047'; resBox.linewidth = 1.5;
+        resBox.fill = '#fefce8'; resBox.stroke = '#fde68a'; resBox.linewidth = 1.5;
         const resTxt = two.makeText('탐구: 동생 나이가 2배, 3배 될 때 형의 나이도 2배, 3배가 되는가?', width / 2, 236);
         resTxt.size = 10.5; resTxt.weight = 800; resTxt.fill = '#854d0e'; resTxt.alignment = 'center';
       }
@@ -13888,8 +14258,8 @@
 
         const cols = [
           { x: '1cm', y: '4cm', sub: '기준' },
-          { x: '2cm', y: '? cm', sub: '2배 ➔ ?배' },
-          { x: '3cm', y: '? cm', sub: '3배 ➔ ?배' }
+          { x: '2cm', y: '? cm', sub: '2배 → ?배' },
+          { x: '3cm', y: '? cm', sub: '3배 → ?배' }
         ];
         for (let c = 0; c < 3; c++) {
           const cX = width / 2 + 35 + c * 68;
@@ -14027,15 +14397,8 @@
       two.clear();
 
       const container = document.getElementById('two-container');
-      const width = (container ? container.clientWidth : 0) || two.width || 600;
-      const height = (container ? container.clientHeight : 0) || two.height || 440;
-      if (two.width !== width || two.height !== height) {
-        two.width = width;
-        two.height = height;
-        if (two.renderer && typeof two.renderer.setSize === 'function') {
-          two.renderer.setSize(width, height);
-        }
-      }
+
+      const { width, height } = CanvasKit.getStageSize(two);
 
       const density = state.dgDensity || 1;
       const selX = (state.dgSelectedX !== undefined) ? state.dgSelectedX : 1;
@@ -14178,7 +14541,7 @@
       const st2 = two.makeText(stLines[1], leftCardX, cy + 41);
       st2.size = 11; st2.weight = 700; st2.fill = '#334155';
 
-      const qNote1 = two.makeText('❓ <그림 1~3>을 비교하여', leftCardX, cy + 84);
+      const qNote1 = two.makeText('<그림 1~3>을 비교하여', leftCardX, cy + 84);
       qNote1.size = 10; qNote1.weight = 700; qNote1.fill = '#475569';
       const qNote2 = two.makeText('최종 모양을 찾아보세요!', leftCardX, cy + 100);
       qNote2.size = 10; qNote2.weight = 700; qNote2.fill = '#475569';
@@ -14380,15 +14743,8 @@
       two.clear();
 
       const container = document.getElementById('two-container');
-      const width = (container ? container.clientWidth : 0) || two.width || 600;
-      const height = (container ? container.clientHeight : 0) || two.height || 440;
-      if (two.width !== width || two.height !== height) {
-        two.width = width;
-        two.height = height;
-        if (two.renderer && typeof two.renderer.setSize === 'function') {
-          two.renderer.setSize(width, height);
-        }
-      }
+
+      const { width, height } = CanvasKit.getStageSize(two);
 
       if (!state.ex2PlottedPoints) state.ex2PlottedPoints = [];
       const showLine = !!state.ex2ShowLine;
@@ -14399,135 +14755,118 @@
       bg.fill = '#ffffff';
       bg.noStroke();
 
-      // 2. 상단 컨트롤 바 (Y = 22)
-      const tabW = Math.min(170, (width - 44) / 3);
+      // 2. 상단 컨트롤 바 (Y = 22, 중복 버튼 통합)
+      const tabW = Math.min(182, (width - 44) / 3);
       const b1X = width / 2 - (tabW + 8);
       const b2X = width / 2;
       const b3X = width / 2 + (tabW + 8);
 
       const b1 = two.makeRoundedRectangle(b1X, 22, tabW, 28, 8);
-      b1.fill = '#eff6ff'; b1.stroke = '#6366f1'; b1.linewidth = 1.5;
-      const b1Txt = two.makeText(`찍은 점: ${plotted.length} / 5개`, b1X, 22);
-      b1Txt.size = 11.5; b1Txt.weight = 800; b1Txt.fill = '#1d4ed8';
+      b1.fill = '#eff6ff'; b1.stroke = '#93c5fd'; b1.linewidth = 1.4;
+      const b1Txt = two.makeText(`찍은 점: ${plotted.length} / 5개`, b1X, 22.5);
+      b1Txt.size = 11.5; b1Txt.weight = 700; b1Txt.fill = '#1d4ed8';
 
       const b2 = two.makeRoundedRectangle(b2X, 22, tabW, 28, 8);
       b2.fill = showLine ? '#2563eb' : '#ffffff';
-      b2.stroke = showLine ? '#1d4ed8' : '#94a3b8';
-      b2.linewidth = 1.5;
-      const b2Txt = two.makeText(showLine ? '수 전체 직선: ON' : '수 전체 직선: OFF', b2X, 22);
-      b2Txt.size = 11; b2Txt.weight = 800; b2Txt.fill = showLine ? '#ffffff' : '#334155';
+      b2.stroke = showLine ? '#1d4ed8' : '#cbd5e1';
+      b2.linewidth = 1.4;
+      const b2Txt = two.makeText(showLine ? '직선 연결: ON' : '직선 연결: OFF', b2X, 22.5);
+      b2Txt.size = 11.5; b2Txt.weight = 700; b2Txt.fill = showLine ? '#ffffff' : '#334155';
 
       const b3 = two.makeRoundedRectangle(b3X, 22, tabW, 28, 8);
-      b3.fill = '#ffffff'; b3.stroke = '#94a3b8'; b3.linewidth = 1.5;
-      const b3Txt = two.makeText('🔄 찍은 점 초기화', b3X, 22);
-      b3Txt.size = 11; b3Txt.weight = 800; b3Txt.fill = '#475569';
+      b3.fill = '#ffffff'; b3.stroke = '#cbd5e1'; b3.linewidth = 1.4;
+      const b3Txt = two.makeText('찍은 점 초기화', b3X, 22.5);
+      b3Txt.size = 11.5; b3Txt.weight = 700; b3Txt.fill = '#475569';
 
-      // 3. 서브 안내 배너 (Y = 55)
-      const subBanner = two.makeRoundedRectangle(width / 2, 55, width - 32, 24, 6);
-      subBanner.fill = '#eff6ff'; subBanner.stroke = '#bfdbfe'; subBanner.linewidth = 1.2;
-      const subTxt = two.makeText('우측 좌표평면의 격자 교점을 직접 클릭하여 y = -2x 의 순서쌍 점 5개를 찍어 보세요!', width / 2, 55);
-      subTxt.size = 11; subTxt.weight = 800; subTxt.fill = '#1d4ed8';
+      // 3. 서브 안내 배너 (Y = 54)
+      const subBanner = two.makeRoundedRectangle(width / 2, 54, width - 32, 24, 6);
+      subBanner.fill = '#f8fafc'; subBanner.stroke = '#e2e8f0'; subBanner.linewidth = 1;
+      const subTxt = two.makeText('우측 좌표평면의 격자 교점을 클릭하여 y = −2x 의 순서쌍 점 5개를 찍어 보세요.', width / 2, 54.5);
+      subTxt.size = 11; subTxt.weight = 700; subTxt.fill = '#334155';
 
-      // 4. 중앙 좌측 정보 카드 & 우측 좌표평면 (Y = 76 ~ 344)
-      const leftCardW = Math.min(210, width * 0.36);
+      // 4. 중앙 좌측 정보 카드 & 우측 대형 좌표평면 (중복 하단 버튼 제거로 공간 대폭 확대)
+      const leftCardW = Math.min(212, width * 0.34);
       const leftCardX = 16 + leftCardW / 2;
-      const planeCenterY = 210;
-      const leftCard = two.makeRoundedRectangle(leftCardX, planeCenterY, leftCardW, 250, 10);
+      const cardH = 304;
+      const planeCenterY = 228;
+      const leftCard = two.makeRoundedRectangle(leftCardX, planeCenterY, leftCardW, cardH, 10);
       leftCard.fill = '#ffffff';
       leftCard.stroke = '#e2e8f0';
-      leftCard.linewidth = 1.5;
+      leftCard.linewidth = 1.4;
 
-      const lTitle = two.makeText('📘 예제 2 · y = -2x', leftCardX, planeCenterY - 98);
-      lTitle.size = 13.5; lTitle.weight = 800; lTitle.fill = '#1e293b';
+      const lTitle = two.makeText('예제 2 · y = −2x', leftCardX, planeCenterY - 122);
+      lTitle.size = 13.5; lTitle.weight = 800; lTitle.fill = '#0f172a';
 
-      // 좌측 미니 표 (Zero-Spoiler: 5개 y값 모두 ? 표기하여 우측 1단계 스포일러 원천 차단!)
+      // 좌측 미니 표 (Zero-Spoiler: 5개 y값 모두 ? 표기)
       const xs = [-2, -1, 0, 1, 2];
       const tblW = leftCardW - 20;
       const colW = tblW / 6;
       const tblStartX = leftCardX - tblW / 2;
-      const tblY = planeCenterY - 48;
+      const tblY = planeCenterY - 68;
 
-      const tblBox = two.makeRectangle(leftCardX, tblY, tblW, 52);
-      tblBox.fill = '#f8fafc'; tblBox.stroke = '#e2e8f0'; tblBox.linewidth = 1.2;
+      const tblBox = two.makeRectangle(leftCardX, tblY, tblW, 54);
+      tblBox.fill = '#f8fafc'; tblBox.stroke = '#cbd5e1'; tblBox.linewidth = 1.2;
       two.makeLine(tblStartX, tblY, tblStartX + tblW, tblY).stroke = '#cbd5e1';
 
-      const hx = two.makeText('x', tblStartX + colW * 0.5, tblY - 13); hx.size = 11; hx.weight = 800; hx.fill = '#475569';
-      const hy = two.makeText('y', tblStartX + colW * 0.5, tblY + 13); hy.size = 11; hy.weight = 800; hy.fill = '#2563eb';
+      const hx = two.makeText('x', tblStartX + colW * 0.5, tblY - 13); hx.size = 11.5; hx.weight = 700; hx.style = 'italic'; hx.family = CanvasKit.FONT_MATH; hx.fill = '#334155';
+      const hy = two.makeText('y', tblStartX + colW * 0.5, tblY + 13); hy.size = 11.5; hy.weight = 700; hy.style = 'italic'; hy.family = CanvasKit.FONT_MATH; hy.fill = '#2563eb';
 
       for (let i = 0; i < 5; i++) {
         const vx = tblStartX + colW * (i + 1);
-        two.makeLine(vx, tblY - 26, vx, tblY + 26).stroke = '#cbd5e1';
+        two.makeLine(vx, tblY - 27, vx, tblY + 27).stroke = '#e2e8f0';
         const cxCell = vx + colW * 0.5;
-        const tx = two.makeText(String(xs[i]), cxCell, tblY - 13);
-        tx.size = 11; tx.weight = 700; tx.fill = '#1e293b';
+        const tx = two.makeText(CanvasKit.formatMinus(xs[i]), cxCell, tblY - 13);
+        tx.size = 11; tx.weight = 700; tx.fill = '#0f172a';
         const ty = two.makeText('?', cxCell, tblY + 13);
         ty.size = 11; ty.weight = 800; ty.fill = '#d97706';
       }
 
       // 현재 찍힌 점 목록 카드
-      const listCard = two.makeRoundedRectangle(leftCardX, planeCenterY + 34, leftCardW - 20, 62, 8);
+      const listCard = two.makeRoundedRectangle(leftCardX, planeCenterY + 20, leftCardW - 20, 74, 8);
       listCard.fill = '#f8fafc'; listCard.stroke = '#e2e8f0'; listCard.linewidth = 1.2;
-      const listTitle = two.makeText('내가 찍은 순서쌍 점', leftCardX, planeCenterY + 16);
-      listTitle.size = 11; listTitle.weight = 800; listTitle.fill = '#334155';
-      const listStr = plotted.length > 0 ? plotted.slice(0, 5).map(p => `(${p})`).join(', ') : '(좌표평면을 클릭하세요)';
-      const listVal = two.makeText(listStr, leftCardX, planeCenterY + 42);
-      listVal.size = 9.5; listVal.weight = 700; listVal.fill = plotted.length > 0 ? '#2563eb' : '#94a3b8';
+      const listTitle = two.makeText('내가 찍은 순서쌍 점', leftCardX, planeCenterY - 2);
+      listTitle.size = 11; listTitle.weight = 700; listTitle.fill = '#334155';
+      const listStr = plotted.length > 0 ? plotted.slice(0, 5).map(p => `(${CanvasKit.formatMinus(p)})`).join(', ') : '(좌표평면을 클릭하세요)';
+      const listVal = two.makeText(listStr, leftCardX, planeCenterY + 28);
+      listVal.size = 10; listVal.weight = 700; listVal.fill = plotted.length > 0 ? '#2563eb' : '#94a3b8';
 
-      const note1 = two.makeText('• 점 5개를 모두 찍으면', leftCardX, planeCenterY + 86);
-      note1.size = 10; note1.weight = 700; note1.fill = '#475569';
-      const note2 = two.makeText('직선 그래프를 확인할 수 있어요!', leftCardX, planeCenterY + 102);
-      note2.size = 10; note2.weight = 700; note2.fill = '#475569';
+      const note1 = two.makeText('• 찍은 점을 다시 클릭하면 취소됩니다.', leftCardX, planeCenterY + 90);
+      note1.size = 10; note1.weight = 600; note1.fill = '#64748b';
+      const note2 = two.makeText('• 5개를 모두 찍으면 직선이 연결됩니다.', leftCardX, planeCenterY + 108);
+      note2.size = 10; note2.weight = 600; note2.fill = '#64748b';
 
-      // 우측 좌표평면 중심 및 격자 설정
-      const planeLeftEdge = 16 + leftCardW + 16;
+      // 우측 대형 좌표평면 중심 및 격자 설정
+      const planeLeftEdge = 16 + leftCardW + 14;
       const planeRightEdge = width - 16;
+      const planeW = planeRightEdge - planeLeftEdge;
       const cx = (planeLeftEdge + planeRightEdge) / 2;
       const cy = planeCenterY;
-      const step = Math.min(26, Math.floor(Math.min(planeRightEdge - planeLeftEdge, 250) / 9.5));
+      const step = Math.min(30, Math.floor(Math.min(planeW - 36, cardH - 36) / 9.2));
 
-      const planeCard = two.makeRoundedRectangle(cx, cy, step * 9.2, 250, 10);
+      const planeCard = two.makeRoundedRectangle(cx, cy, planeW, cardH, 10);
       planeCard.fill = '#ffffff';
       planeCard.stroke = '#e2e8f0';
-      planeCard.linewidth = 1.5;
+      planeCard.linewidth = 1.4;
 
-      // 격자선 (-4 ~ 4)
-      for (let i = -4; i <= 4; i++) {
-        const gx = cx + i * step;
-        const gy = cy - i * step;
-        const vL = two.makeLine(gx, cy - 4 * step, gx, cy + 4 * step);
-        vL.stroke = '#e2e8f0'; vL.linewidth = 1;
-        const hL = two.makeLine(cx - 4 * step, gy, cx + 4 * step, gy);
-        hL.stroke = '#e2e8f0'; hL.linewidth = 1;
-      }
-
-      // x축, y축
-      const xAxis = two.makeLine(cx - 4.4 * step, cy, cx + 4.4 * step, cy);
-      xAxis.stroke = '#1e293b'; xAxis.linewidth = 2;
-      const arrX = two.makePath(cx + 4.4 * step, cy, cx + 4.4 * step - 7, cy - 4, cx + 4.4 * step - 7, cy + 4, false);
-      arrX.fill = '#1e293b'; arrX.noStroke();
-
-      const yAxis = two.makeLine(cx, cy + 4.4 * step, cx, cy - 4.4 * step);
-      yAxis.stroke = '#1e293b'; yAxis.linewidth = 2;
-      const arrY = two.makePath(cx, cy - 4.4 * step, cx - 4, cy - 4.4 * step + 7, cx + 4, cy - 4.4 * step + 7, false);
-      arrY.fill = '#1e293b'; arrY.noStroke();
-
-      const lblX = two.makeText('x', cx + 4.4 * step - 4, cy + 13); lblX.size = 12; lblX.weight = 800; lblX.fill = '#1e293b';
-      const lblY = two.makeText('y', cx + 12, cy - 4.4 * step + 4); lblY.size = 12; lblY.weight = 800; lblY.fill = '#1e293b';
-      const lblO = two.makeText('O', cx - 10, cy + 12); lblO.size = 11; lblO.weight = 800; lblO.fill = '#1e293b';
-
-      [-4, -2, 2, 4].forEach(n => {
-        const tx = two.makeText(String(n), cx + n * step, cy + 12);
-        tx.size = 10; tx.weight = 700; tx.fill = '#64748b';
-        const ty = two.makeText(String(n), cx - 12, cy - n * step);
-        ty.size = 10; ty.weight = 700; ty.fill = '#64748b';
+      CanvasKit.drawEditorialAxes(two, {
+        cx, cy, step,
+        minX: -4, maxX: 4,
+        minY: -4, maxY: 4,
+        tickStepX: 2, tickStepY: 2,
+        axisPad: 0.42,
+        axisWidth: 1.9,
+        axisLabelSize: 13.5,
+        tickSize: 10.5,
+        xTickOffsetY: 13,
+        yTickOffsetX: 14
       });
 
-      // 직선 연결 (5개 정답 점이 모두 찍혔거나 직선 보기 ON이고 점이 2개 이상 찍혔을 때)
+      // 직선 연결
       if (showLine && plotted.length >= 2) {
         const x1 = -2.15, y1 = -2 * x1;
         const x2 = 2.15, y2 = -2 * x2;
         const gLine = two.makeLine(cx + x1 * step, cy - y1 * step, cx + x2 * step, cy - y2 * step);
-        gLine.stroke = '#ef4444';
+        gLine.stroke = '#e11d48';
         gLine.linewidth = 2.6;
       }
 
@@ -14536,40 +14875,26 @@
         const parts = key.split(',').map(Number);
         const gx = parts[0], gy = parts[1];
         if (!isNaN(gx) && !isNaN(gy)) {
-          const px = cx + gx * step;
-          const py = cy - gy * step;
-          const pt = two.makeCircle(px, py, 5.5);
-          pt.fill = '#e11d48';
-          pt.stroke = '#ffffff';
-          pt.linewidth = 1.5;
+          CanvasKit.drawEditorialPoint(two, cx + gx * step, cy - gy * step, {
+            radius: 5.8,
+            color: '#e11d48',
+            halo: true,
+            haloRadius: 10,
+            haloFill: 'rgba(225, 29, 72, 0.14)',
+            haloStroke: 'rgba(225, 29, 72, 0.4)'
+          });
         }
       });
 
-      // 5. 하단 빠른 점 찍기 도우미 칩 (Y = 365)
-      const chipY = 365;
-      const chipW = Math.min(168, (width - 48) / 3);
-      const cLabels = ['직선 연결 켜기/끄기', '원점 (0, 0) 찍기', '🔄 모든 점 지우기'];
-      for (let c = 1; c <= 3; c++) {
-        const cX = width / 2 + (c - 2) * (chipW + 10);
-        const cBox = two.makeRoundedRectangle(cX, chipY, chipW, 26, 8);
-        cBox.fill = (c === 1 && showLine) ? '#2563eb' : '#ffffff';
-        cBox.stroke = (c === 1 && showLine) ? '#1d4ed8' : '#94a3b8';
-        cBox.linewidth = 1.5;
-        const cTxt = two.makeText(cLabels[c - 1], cX, chipY);
-        cTxt.size = 11; cTxt.weight = 800; cTxt.fill = (c === 1 && showLine) ? '#ffffff' : '#334155';
-      }
-
-      // 6. 하단 탐구 가이드 배너 (Y = 410)
-      const guideY = 410;
-      const guideBox = two.makeRoundedRectangle(width / 2, guideY, width - 24, 40, 8);
+      // 하단 간결한 상태 스트립 (Y = 408)
+      const guideY = 408;
+      const guideBox = two.makeRoundedRectangle(width / 2, guideY, width - 32, 34, 8);
       guideBox.fill = '#f8fafc';
       guideBox.stroke = '#e2e8f0';
-      guideBox.linewidth = 1.5;
+      guideBox.linewidth = 1;
 
-      const gTxt1 = two.makeText('탐구 가이드 · x = -2, -1, 0, 1, 2 일 때의 점 5개를 좌표평면에 모두 찍으세요!', width / 2, guideY - 7);
-      gTxt1.size = 11.5; gTxt1.weight = 800; gTxt1.fill = '#334155';
-      const gTxt2 = two.makeText('찍은 점을 다시 클릭하면 취소할 수 있으며, 5개의 점을 모두 찍으면 직선으로 연결됩니다.', width / 2, guideY + 9);
-      gTxt2.size = 11; gTxt2.weight = 700; gTxt2.fill = '#4b5563';
+      const gTxt1 = two.makeText('x = −2, −1, 0, 1, 2 일 때의 점 5개를 격자 교점에 찍어 그래프의 모양을 확인하세요.', width / 2, guideY + 0.5);
+      gTxt1.size = 11; gTxt1.weight = 600; gTxt1.fill = '#475569';
 
       two.update();
 
@@ -14581,8 +14906,7 @@
           const mx = (e.clientX - rect.left) * (width / rect.width);
           const my = (e.clientY - rect.top) * (height / rect.height);
 
-          // 상단 버튼 (Y = 22)
-          if (Math.abs(my - 22) <= 15) {
+          if (Math.abs(my - 22) <= 16) {
             if (Math.abs(mx - b2X) <= tabW / 2 + 4) {
               toggleEx2Line();
               return;
@@ -14593,26 +14917,12 @@
             }
           }
 
-          // 하단 칩 (Y = 365)
-          if (Math.abs(my - chipY) <= 14) {
-            for (let c = 1; c <= 3; c++) {
-              const cX = width / 2 + (c - 2) * (chipW + 10);
-              if (Math.abs(mx - cX) <= chipW / 2 + 4) {
-                if (c === 1) toggleEx2Line();
-                else if (c === 2) toggleEx2Point(0, 0);
-                else clearEx2PlottedPoints();
-                return;
-              }
-            }
-          }
-
-          // 우측 좌표평면 격자점 클릭 (-4 <= gx <= 4, -4 <= gy <= 4)
           const gx = Math.round((mx - cx) / step);
           const gy = Math.round((cy - my) / step);
           if (gx >= -4 && gx <= 4 && gy >= -4 && gy <= 4) {
             const px = cx + gx * step;
             const py = cy - gy * step;
-            if (Math.hypot(mx - px, my - py) <= step * 0.75) {
+            if (Math.hypot(mx - px, my - py) <= step * 0.72) {
               toggleEx2Point(gx, gy);
               return;
             }
@@ -14626,14 +14936,14 @@
           const my = (e.clientY - rect.top) * (height / rect.height);
 
           let hit = false;
-          if (Math.abs(my - 22) <= 15 || Math.abs(my - chipY) <= 14) hit = true;
+          if (Math.abs(my - 22) <= 16 && (Math.abs(mx - b2X) <= tabW / 2 + 4 || Math.abs(mx - b3X) <= tabW / 2 + 4)) hit = true;
           if (!hit) {
             const gx = Math.round((mx - cx) / step);
             const gy = Math.round((cy - my) / step);
             if (gx >= -4 && gx <= 4 && gy >= -4 && gy <= 4) {
               const px = cx + gx * step;
               const py = cy - gy * step;
-              if (Math.hypot(mx - px, my - py) <= step * 0.75) hit = true;
+              if (Math.hypot(mx - px, my - py) <= step * 0.72) hit = true;
             }
           }
           container.style.cursor = hit ? 'pointer' : 'default';
@@ -14720,15 +15030,8 @@
       two.clear();
 
       const container = document.getElementById('two-container');
-      const width = (container ? container.clientWidth : 0) || two.width || 600;
-      const height = (container ? container.clientHeight : 0) || two.height || 440;
-      if (two.width !== width || two.height !== height) {
-        two.width = width;
-        two.height = height;
-        if (two.renderer && typeof two.renderer.setSize === 'function') {
-          two.renderer.setSize(width, height);
-        }
-      }
+
+      const { width, height } = CanvasKit.getStageSize(two);
 
       const tab = state.prob3Tab || 1;
       if (!state.prob3Pts1) state.prob3Pts1 = [];
@@ -14763,7 +15066,7 @@
 
       const b3 = two.makeRoundedRectangle(b3X, 22, tabW, 28, 8);
       b3.fill = '#ffffff'; b3.stroke = '#94a3b8'; b3.linewidth = 1.5;
-      const b3Txt = two.makeText('🔄 현재 탭 점 초기화', b3X, 22);
+      const b3Txt = two.makeText('현재 탭 점 초기화', b3X, 22);
       b3Txt.size = 11; b3Txt.weight = 800; b3Txt.fill = '#475569';
 
       // 3. 서브 안내 배너 (Y = 55)
@@ -14786,7 +15089,7 @@
       leftCard.stroke = '#e2e8f0';
       leftCard.linewidth = 1.5;
 
-      const lTitle = two.makeText(tab === 1 ? '📘 (1) y = (1/2)x' : '📕 (2) y = -3x', leftCardX, planeCenterY - 98);
+      const lTitle = two.makeText(tab === 1 ? '(1) y = (1/2)x' : '(2) y = -3x', leftCardX, planeCenterY - 98);
       lTitle.size = 13.5; lTitle.weight = 800; lTitle.fill = tab === 1 ? '#1d4ed8' : '#be123c';
 
       // 좌측 미니 표 (Zero-Spoiler: y값 ? 표기)
@@ -14899,7 +15202,7 @@
       // 5. 하단 빠른 칩 (Y = 365)
       const chipY = 365;
       const chipW = Math.min(168, (width - 48) / 3);
-      const cLabels = ['📘 (1) y=(1/2)x 탭', '📕 (2) y=-3x 탭', '직선 연결 켜기/끄기'];
+      const cLabels = ['(1) y=(1/2)x 탭', '(2) y=-3x 탭', '직선 연결 켜기/끄기'];
       for (let c = 1; c <= 3; c++) {
         const cX = width / 2 + (c - 2) * (chipW + 10);
         const cBox = two.makeRoundedRectangle(cX, chipY, chipW, 26, 8);
@@ -15048,15 +15351,8 @@
       two.clear();
 
       const container = document.getElementById('two-container');
-      const width = (container ? container.clientWidth : 0) || two.width || 600;
-      const height = (container ? container.clientHeight : 0) || two.height || 440;
-      if (two.width !== width || two.height !== height) {
-        two.width = width;
-        two.height = height;
-        if (two.renderer && typeof two.renderer.setSize === 'function') {
-          two.renderer.setSize(width, height);
-        }
-      }
+
+      const { width, height } = CanvasKit.getStageSize(two);
 
       const tab = state.prob4Tab !== undefined ? state.prob4Tab : 0;
 
@@ -15075,21 +15371,21 @@
       b0.fill = tab === 0 ? '#059669' : '#ffffff';
       b0.stroke = tab === 0 ? '#047857' : '#94a3b8';
       b0.linewidth = 1.5;
-      const b0Txt = two.makeText('📗 [개념] y=(4/5)x', b0X, 22);
+      const b0Txt = two.makeText('[개념] y=(4/5)x', b0X, 22);
       b0Txt.size = 11; b0Txt.weight = 800; b0Txt.fill = tab === 0 ? '#ffffff' : '#334155';
 
       const b1 = two.makeRoundedRectangle(b1X, 22, tabW, 28, 8);
       b1.fill = tab === 1 ? '#2563eb' : '#ffffff';
       b1.stroke = tab === 1 ? '#1d4ed8' : '#94a3b8';
       b1.linewidth = 1.5;
-      const b1Txt = two.makeText(`📘 (1) y=(3/2)x ${state.prob4Pt1 ? '✓' : ''}`, b1X, 22);
+      const b1Txt = two.makeText(`(1) y=(3/2)x ${state.prob4Pt1 ? '✓' : ''}`, b1X, 22);
       b1Txt.size = 11; b1Txt.weight = 800; b1Txt.fill = tab === 1 ? '#ffffff' : '#334155';
 
       const b2 = two.makeRoundedRectangle(b2X, 22, tabW, 28, 8);
       b2.fill = tab === 2 ? '#e11d48' : '#ffffff';
       b2.stroke = tab === 2 ? '#be123c' : '#94a3b8';
       b2.linewidth = 1.5;
-      const b2Txt = two.makeText(`📕 (2) y=-(3/4)x ${state.prob4Pt2 ? '✓' : ''}`, b2X, 22);
+      const b2Txt = two.makeText(`(2) y=-(3/4)x ${state.prob4Pt2 ? '✓' : ''}`, b2X, 22);
       b2Txt.size = 11; b2Txt.weight = 800; b2Txt.fill = tab === 2 ? '#ffffff' : '#334155';
 
       // 3. 서브 안내 배너 (Y = 55)
@@ -15114,7 +15410,7 @@
       leftCard.stroke = '#e2e8f0';
       leftCard.linewidth = 1.5;
 
-      const titles = ['📗 [개념] y = (4/5)x', '📘 [문제 4-(1)] y = (3/2)x', '📕 [문제 4-(2)] y = -(3/4)x'];
+      const titles = ['[개념] y = (4/5)x', '[문제 4-(1)] y = (3/2)x', '[문제 4-(2)] y = -(3/4)x'];
       const lTitle = two.makeText(titles[tab], leftCardX, planeCenterY - 96);
       lTitle.size = 13; lTitle.weight = 800; lTitle.fill = tab === 0 ? '#047857' : (tab === 1 ? '#1d4ed8' : '#be123c');
 
@@ -15248,7 +15544,7 @@
       // 5. 하단 빠른 전환 칩 (Y = 365)
       const chipY = 365;
       const chipW = Math.min(168, (width - 48) / 3);
-      const cLabels = ['📗 [개념] y=(4/5)x', '📘 (1) y=(3/2)x 작도', '📕 (2) y=-(3/4)x 작도'];
+      const cLabels = ['[개념] y=(4/5)x', '(1) y=(3/2)x 작도', '(2) y=-(3/4)x 작도'];
       for (let c = 0; c <= 2; c++) {
         const cX = width / 2 + (c - 1) * (chipW + 10);
         const cBox = two.makeRoundedRectangle(cX, chipY, chipW, 26, 8);
@@ -15354,15 +15650,8 @@
       two.clear();
 
       const container = document.getElementById('two-container');
-      const width = (container ? container.clientWidth : 0) || two.width || 600;
-      const height = (container ? container.clientHeight : 0) || two.height || 440;
-      if (two.width !== width || two.height !== height) {
-        two.width = width;
-        two.height = height;
-        if (two.renderer && typeof two.renderer.setSize === 'function') {
-          two.renderer.setSize(width, height);
-        }
-      }
+
+      const { width, height } = CanvasKit.getStageSize(two);
 
       const aVal = state.prop49A !== undefined ? state.prop49A : 2;
       const compare = !!state.prop49Compare;
@@ -15384,14 +15673,14 @@
       b1.fill = isPos ? '#2563eb' : '#ffffff';
       b1.stroke = isPos ? '#1d4ed8' : '#94a3b8';
       b1.linewidth = 1.5;
-      const b1Txt = two.makeText('❶ a > 0 탐구 (양수)', b1X, 20);
+      const b1Txt = two.makeText('① a > 0 탐구 (양수)', b1X, 20);
       b1Txt.size = 11; b1Txt.weight = 800; b1Txt.fill = isPos ? '#ffffff' : '#334155';
 
       const b2 = two.makeRoundedRectangle(b2X, 20, tabW, 26, 8);
       b2.fill = !isPos ? '#e11d48' : '#ffffff';
       b2.stroke = !isPos ? '#be123c' : '#94a3b8';
       b2.linewidth = 1.5;
-      const b2Txt = two.makeText('❷ a < 0 탐구 (음수)', b2X, 20);
+      const b2Txt = two.makeText('② a < 0 탐구 (음수)', b2X, 20);
       b2Txt.size = 11; b2Txt.weight = 800; b2Txt.fill = !isPos ? '#ffffff' : '#334155';
 
       const b3 = two.makeRoundedRectangle(b3X, 20, tabW, 26, 8);
@@ -15546,7 +15835,7 @@
       // 5. 하단 빠른 조작 칩 (Y = 365)
       const chipY = 365;
       const bChipW = Math.min(168, (width - 48) / 3);
-      const bLabels = ['🔵 양수 a = 2 보기', '🔴 음수 a = -2 보기', '여러 그래프 겹쳐보기'];
+      const bLabels = ['양수 a = 2 보기', '음수 a = -2 보기', '여러 그래프 겹쳐보기'];
       for (let c = 1; c <= 3; c++) {
         const cX = width / 2 + (c - 2) * (bChipW + 10);
         const cBox = two.makeRoundedRectangle(cX, chipY, bChipW, 26, 8);
@@ -15644,15 +15933,8 @@
       two.clear();
 
       const container = document.getElementById('two-container');
-      const width = (container ? container.clientWidth : 0) || two.width || 600;
-      const height = (container ? container.clientHeight : 0) || two.height || 440;
-      if (two.width !== width || two.height !== height) {
-        two.width = width;
-        two.height = height;
-        if (two.renderer && typeof two.renderer.setSize === 'function') {
-          two.renderer.setSize(width, height);
-        }
-      }
+
+      const { width, height } = CanvasKit.getStageSize(two);
 
       const tab = state.ex3Tab || 1;
       const clickedPt = tab === 1 ? state.ex3Pt1 : state.ex3Pt2;
@@ -15672,14 +15954,14 @@
       b1.fill = tab === 1 ? '#059669' : '#ffffff';
       b1.stroke = tab === 1 ? '#047857' : '#94a3b8';
       b1.linewidth = 1.5;
-      const b1Txt = two.makeText(`📗 (1) 예제 3 · 그래프 ${state.ex3Pt1 ? '✓' : ''}`, b1X, 22);
+      const b1Txt = two.makeText(`(1) 예제 3 · 그래프 ${state.ex3Pt1 ? '✓' : ''}`, b1X, 22);
       b1Txt.size = 11.5; b1Txt.weight = 800; b1Txt.fill = tab === 1 ? '#ffffff' : '#334155';
 
       const b2 = two.makeRoundedRectangle(b2X, 22, tabW, 28, 8);
       b2.fill = tab === 2 ? '#2563eb' : '#ffffff';
       b2.stroke = tab === 2 ? '#1d4ed8' : '#94a3b8';
       b2.linewidth = 1.5;
-      const b2Txt = two.makeText(`📘 (2) [따라 하기] 그래프 ${state.ex3Pt2 ? '✓' : ''}`, b2X, 22);
+      const b2Txt = two.makeText(`(2) [따라 하기] 그래프 ${state.ex3Pt2 ? '✓' : ''}`, b2X, 22);
       b2Txt.size = 11.5; b2Txt.weight = 800; b2Txt.fill = tab === 2 ? '#ffffff' : '#334155';
 
       // 3. 서브 안내 배너 (Y = 55)
@@ -15699,7 +15981,7 @@
       leftCard.stroke = '#e2e8f0';
       leftCard.linewidth = 1.5;
 
-      const lTitle = two.makeText(tab === 1 ? '📗 예제 3 · y = ax' : '📘 [따라 하기] y = ax', leftCardX, planeCenterY - 96);
+      const lTitle = two.makeText(tab === 1 ? '예제 3 · y = ax' : '[따라 하기] y = ax', leftCardX, planeCenterY - 96);
       lTitle.size = 13.5; lTitle.weight = 800; lTitle.fill = tab === 1 ? '#047857' : '#1d4ed8';
 
       const step1Box = two.makeRoundedRectangle(leftCardX, planeCenterY - 38, leftCardW - 22, 64, 8);
@@ -15807,14 +16089,14 @@
       c1.fill = tab === 1 ? '#059669' : '#ffffff';
       c1.stroke = tab === 1 ? '#047857' : '#94a3b8';
       c1.linewidth = 1.5;
-      const c1T = two.makeText('📗 (1) 예제 3 · 그래프 보기', c1X, chipY);
+      const c1T = two.makeText('(1) 예제 3 · 그래프 보기', c1X, chipY);
       c1T.size = 11; c1T.weight = 800; c1T.fill = tab === 1 ? '#ffffff' : '#334155';
 
       const c2 = two.makeRoundedRectangle(c2X, chipY, chipW, 26, 8);
       c2.fill = tab === 2 ? '#2563eb' : '#ffffff';
       c2.stroke = tab === 2 ? '#1d4ed8' : '#94a3b8';
       c2.linewidth = 1.5;
-      const c2T = two.makeText('📘 (2) [따라 하기] 그래프 보기', c2X, chipY);
+      const c2T = two.makeText('(2) [따라 하기] 그래프 보기', c2X, chipY);
       c2T.size = 11; c2T.weight = 800; c2T.fill = tab === 2 ? '#ffffff' : '#334155';
 
       // 6. 하단 탐구 가이드 배너 (Y = 410)
@@ -15908,15 +16190,8 @@
       two.clear();
 
       const container = document.getElementById('two-container');
-      const width = (container ? container.clientWidth : 0) || two.width || 600;
-      const height = (container ? container.clientHeight : 0) || two.height || 440;
-      if (two.width !== width || two.height !== height) {
-        two.width = width;
-        two.height = height;
-        if (two.renderer && typeof two.renderer.setSize === 'function') {
-          two.renderer.setSize(width, height);
-        }
-      }
+
+      const { width, height } = CanvasKit.getStageSize(two);
 
       const focus = state.prob5Focus || 1;
       const clickedPt = focus === 1 ? state.prob5Pt1 : state.prob5Pt2;
@@ -15935,14 +16210,14 @@
       b1.fill = focus === 1 ? '#e11d48' : '#ffffff';
       b1.stroke = focus === 1 ? '#be123c' : '#94a3b8';
       b1.linewidth = 1.5;
-      const b1Txt = two.makeText(`🔴 (1)번 직선 탐색 ${state.prob5Pt1 ? '✓' : ''}`, b1X, 22);
+      const b1Txt = two.makeText(`(1)번 직선 탐색 ${state.prob5Pt1 ? '✓' : ''}`, b1X, 22);
       b1Txt.size = 11.5; b1Txt.weight = 800; b1Txt.fill = focus === 1 ? '#ffffff' : '#334155';
 
       const b2 = two.makeRoundedRectangle(b2X, 22, tabW, 28, 8);
       b2.fill = focus === 2 ? '#2563eb' : '#ffffff';
       b2.stroke = focus === 2 ? '#1d4ed8' : '#94a3b8';
       b2.linewidth = 1.5;
-      const b2Txt = two.makeText(`🔵 (2)번 직선 탐색 ${state.prob5Pt2 ? '✓' : ''}`, b2X, 22);
+      const b2Txt = two.makeText(`(2)번 직선 탐색 ${state.prob5Pt2 ? '✓' : ''}`, b2X, 22);
       b2Txt.size = 11.5; b2Txt.weight = 800; b2Txt.fill = focus === 2 ? '#ffffff' : '#334155';
 
       // 3. 서브 안내 배너 (Y = 55)
@@ -15967,7 +16242,7 @@
       leftCard.stroke = '#e2e8f0';
       leftCard.linewidth = 1.5;
 
-      const lTitle = two.makeText(focus === 1 ? '📕 [문제 5-(1)] 빨간 직선' : '📘 [문제 5-(2)] 파란 직선', leftCardX, planeCenterY - 96);
+      const lTitle = two.makeText(focus === 1 ? '[문제 5-(1)] 빨간 직선' : '[문제 5-(2)] 파란 직선', leftCardX, planeCenterY - 96);
       lTitle.size = 13; lTitle.weight = 800; lTitle.fill = focus === 1 ? '#be123c' : '#1d4ed8';
 
       const step1Box = two.makeRoundedRectangle(leftCardX, planeCenterY - 38, leftCardW - 22, 64, 8);
@@ -16082,14 +16357,14 @@
       c1.fill = focus === 1 ? '#e11d48' : '#ffffff';
       c1.stroke = focus === 1 ? '#be123c' : '#94a3b8';
       c1.linewidth = 1.5;
-      const c1T = two.makeText('🔴 (1)번 직선 격자점 찾기', c1X, chipY);
+      const c1T = two.makeText('(1)번 직선 격자점 찾기', c1X, chipY);
       c1T.size = 11; c1T.weight = 800; c1T.fill = focus === 1 ? '#ffffff' : '#334155';
 
       const c2 = two.makeRoundedRectangle(c2X, chipY, chipW, 26, 8);
       c2.fill = focus === 2 ? '#2563eb' : '#ffffff';
       c2.stroke = focus === 2 ? '#1d4ed8' : '#94a3b8';
       c2.linewidth = 1.5;
-      const c2T = two.makeText('🔵 (2)번 직선 격자점 찾기', c2X, chipY);
+      const c2T = two.makeText('(2)번 직선 격자점 찾기', c2X, chipY);
       c2T.size = 11; c2T.weight = 800; c2T.fill = focus === 2 ? '#ffffff' : '#334155';
 
       // 6. 하단 탐구 가이드 배너 (Y = 410)
@@ -16173,15 +16448,8 @@
       two.clear();
 
       const container = document.getElementById('two-container');
-      const width = (container ? container.clientWidth : 0) || two.width || 600;
-      const height = (container ? container.clientHeight : 0) || two.height || 440;
-      if (two.width !== width || two.height !== height) {
-        two.width = width;
-        two.height = height;
-        if (two.renderer && typeof two.renderer.setSize === 'function') {
-          two.renderer.setSize(width, height);
-        }
-      }
+
+      const { width, height } = CanvasKit.getStageSize(two);
 
       const selCol = typeof state.sc41Col === 'number' ? state.sc41Col : 1;
       const solved = !!state.sc41Solved;
@@ -16393,15 +16661,8 @@
       two.clear();
 
       const container = document.getElementById('two-container');
-      const width = (container ? container.clientWidth : 0) || two.width || 600;
-      const height = (container ? container.clientHeight : 0) || two.height || 440;
-      if (two.width !== width || two.height !== height) {
-        two.width = width;
-        two.height = height;
-        if (two.renderer && typeof two.renderer.setSize === 'function') {
-          two.renderer.setSize(width, height);
-        }
-      }
+
+      const { width, height } = CanvasKit.getStageSize(two);
 
       const curCase = state.sc42Case || 1;
       const curX = state.sc42X || 1;
@@ -16475,7 +16736,7 @@
         const water = two.makeRoundedRectangle(leftX, tubY + (tubH - 12) / 2 - fillH / 2, tubW - 8, fillH, 6);
         water.fill = '#38bdf8'; water.noStroke();
 
-        const wLbl = two.makeText((curX === 1 || solved) ? `x = ${curX}분 ➔ y = ${curY} L` : `x = ${curX}분 ➔ y = ? L`, leftX, tubY);
+        const wLbl = two.makeText((curX === 1 || solved) ? `x = ${curX}분 → y = ${curY} L` : `x = ${curX}분 → y = ? L`, leftX, tubY);
         wLbl.size = 12; wLbl.weight = 800; wLbl.fill = '#0c4a6e';
 
         const bLbl = two.makeText('조건: 1분에 6 L씩 물 받기', leftX, panelY + 86);
@@ -16494,7 +16755,7 @@
           const bt = two.makeText(active ? `${d}일차: 매일 30쪽 읽기` : `${d}일차`, leftX, by);
           bt.size = 10.8; bt.weight = 800; bt.fill = active ? '#1d4ed8' : '#94a3b8';
         }
-        const bLbl = two.makeText((curX === 1 || solved) ? `x = ${curX}일 ➔ y = ${curY}쪽` : `x = ${curX}일 ➔ y = ? 쪽`, leftX, panelY + 88);
+        const bLbl = two.makeText((curX === 1 || solved) ? `x = ${curX}일 → y = ${curY}쪽` : `x = ${curX}일 → y = ? 쪽`, leftX, panelY + 88);
         bLbl.size = 11.5; bLbl.weight = 800; bLbl.fill = '#2563eb';
       } else {
         const lt = two.makeText('(3) 정사각형 넓이 상황', leftX, panelY - 96);
@@ -16512,7 +16773,7 @@
             tile.linewidth = 1.2;
           }
         }
-        const bLbl = two.makeText((curX === 1 || solved) ? `한 변 ${curX} cm ➔ 넓이 ${curY} cm²` : `한 변 x = ${curX} cm ➔ 넓이 y = ? cm²`, leftX, panelY + 88);
+        const bLbl = two.makeText((curX === 1 || solved) ? `한 변 ${curX} cm → 넓이 ${curY} cm²` : `한 변 x = ${curX} cm → 넓이 y = ? cm²`, leftX, panelY + 88);
         bLbl.size = 10.8; bLbl.weight = 800; bLbl.fill = '#b45309';
       }
 
@@ -16652,15 +16913,8 @@
       two.clear();
 
       const container = document.getElementById('two-container');
-      const width = (container ? container.clientWidth : 0) || two.width || 600;
-      const height = (container ? container.clientHeight : 0) || two.height || 440;
-      if (two.width !== width || two.height !== height) {
-        two.width = width;
-        two.height = height;
-        if (two.renderer && typeof two.renderer.setSize === 'function') {
-          two.renderer.setSize(width, height);
-        }
-      }
+
+      const { width, height } = CanvasKit.getStageSize(two);
 
       const curStep = state.sc43Step || 1;
       const solved = !!state.sc43Solved;
@@ -16782,7 +17036,7 @@
       const chipW = Math.min(168, (width - 48) / 3.2);
       const cStart = width / 2 - (chipW * 3 + 20) / 2 + chipW / 2;
       const chipCenters = [];
-      const tabLabels = ['❶ 1단계: a 구하기', '❷ 2단계: b 구하기', '❸ 3단계: 2a+5b 구하기'];
+      const tabLabels = ['① 1단계: a 구하기', '② 2단계: b 구하기', '③ 3단계: 2a+5b 구하기'];
       const tabColors = ['#e11d48', '#2563eb', '#059669'];
       for (let i = 0; i < 3; i++) {
         const chX = cStart + i * (chipW + 10);
@@ -16862,15 +17116,8 @@
       two.clear();
 
       const container = document.getElementById('two-container');
-      const width = (container ? container.clientWidth : 0) || two.width || 600;
-      const height = (container ? container.clientHeight : 0) || two.height || 440;
-      if (two.width !== width || two.height !== height) {
-        two.width = width;
-        two.height = height;
-        if (two.renderer && typeof two.renderer.setSize === 'function') {
-          two.renderer.setSize(width, height);
-        }
-      }
+
+      const { width, height } = CanvasKit.getStageSize(two);
 
       const curTab = state.sc44Tab || 1;
       const solved = !!state.sc44Solved;
@@ -17087,15 +17334,8 @@
       two.clear();
 
       const container = document.getElementById('two-container');
-      const width = (container ? container.clientWidth : 0) || two.width || 600;
-      const height = (container ? container.clientHeight : 0) || two.height || 440;
-      if (two.width !== width || two.height !== height) {
-        two.width = width;
-        two.height = height;
-        if (two.renderer && typeof two.renderer.setSize === 'function') {
-          two.renderer.setSize(width, height);
-        }
-      }
+
+      const { width, height } = CanvasKit.getStageSize(two);
 
       const curStep = state.sc45Step || 1;
       const solved = !!state.sc45Solved;
@@ -17110,7 +17350,7 @@
       const tabGap = 10;
       const tStartX = width / 2 - (tabW * 3 + tabGap * 2) / 2 + tabW / 2;
       const tabCenters = [];
-      const tabLabels = ['❶ 점 B 관찰', '❷ 삼각형 AOB 관찰', '❸ 점 A와 직선 y=ax'];
+      const tabLabels = ['① 점 B 관찰', '② 삼각형 AOB 관찰', '③ 점 A와 직선 y=ax'];
       const tabColors = ['#0284c7', '#059669', '#e11d48'];
 
       for (let i = 0; i < 3; i++) {
@@ -17311,15 +17551,8 @@
       two.clear();
 
       const container = document.getElementById('two-container');
-      const width = (container ? container.clientWidth : 0) || two.width || 600;
-      const height = (container ? container.clientHeight : 0) || two.height || 440;
-      if (two.width !== width || two.height !== height) {
-        two.width = width;
-        two.height = height;
-        if (two.renderer && typeof two.renderer.setSize === 'function') {
-          two.renderer.setSize(width, height);
-        }
-      }
+
+      const { width, height } = CanvasKit.getStageSize(two);
 
       const curTab = state.roadGradeTab || 1;
       const solved = !!state.roadGradeSolved;
@@ -17405,7 +17638,7 @@
       const dBTxt = two.makeText('거리 20 cm', (fulX + rx) / 2, barY + 26);
       dBTxt.size = 10.5; dBTxt.weight = 800; dBTxt.fill = '#b45309';
 
-      const eqFormula = two.makeText('지렛대 평형 조건: aA = bB  ➔  x × 100 = 20 × y', width / 2, 92);
+      const eqFormula = two.makeText('지렛대 평형 조건: aA = bB  →  x × 100 = 20 × y', width / 2, 92);
       eqFormula.size = 11.5; eqFormula.weight = 800; eqFormula.fill = '#1e293b';
 
       // 5. 중앙 하단: 교과서 p.123 (1)번 대응표 (Y = 278)
@@ -17534,15 +17767,8 @@
       two.clear();
 
       const container = document.getElementById('two-container');
-      const width = (container ? container.clientWidth : 0) || two.width || 600;
-      const height = (container ? container.clientHeight : 0) || two.height || 440;
-      if (two.width !== width || two.height !== height) {
-        two.width = width;
-        two.height = height;
-        if (two.renderer && typeof two.renderer.setSize === 'function') {
-          two.renderer.setSize(width, height);
-        }
-      }
+
+      const { width, height } = CanvasKit.getStageSize(two);
 
       const curW = state.invRectW || 1;
       const solved = !!state.invRectSolved;
@@ -17558,7 +17784,7 @@
       const tabGap = 8;
       const tStartX = width / 2 - (tabW * 4 + tabGap * 3) / 2 + tabW / 2;
       const tabCenters = [];
-      const tabLabels = ['❶ 가로 x = 1 cm', '❷ 가로 x = 2 cm', '❸ 가로 x = 3 cm', '❹ 가로 x = 4 cm'];
+      const tabLabels = ['① 가로 x = 1 cm', '② 가로 x = 2 cm', '③ 가로 x = 3 cm', '④ 가로 x = 4 cm'];
       const tabColors = ['#0284c7', '#059669', '#d97706', '#e11d48'];
 
       for (let i = 0; i < 4; i++) {
@@ -17617,10 +17843,10 @@
         const b3 = two.makeText('x가 2, 3, 4배 되면 y는?', leftCardX, planeCenterY + 68);
         b3.size = 10.5; b3.weight = 800; b3.fill = '#d97706';
       } else {
-        const b2 = two.makeText(`x가 1 ➔ ${curW} (${curW}배 증가)`, leftCardX, planeCenterY + 48);
+        const b2 = two.makeText(`x가 1 → ${curW} (${curW}배 증가)`, leftCardX, planeCenterY + 48);
         b2.size = 10.4; b2.weight = 800; b2.fill = '#0284c7';
         const rDisp = (curW === 2 || solved) ? `1/${curW}배` : '? 배';
-        const b3 = two.makeText(`y는 12 ➔ ${showY ? curH : '?'} (${rDisp}로 변화)`, leftCardX, planeCenterY + 68);
+        const b3 = two.makeText(`y는 12 → ${showY ? curH : '?'} (${rDisp}로 변화)`, leftCardX, planeCenterY + 68);
         b3.size = 10.4; b3.weight = 800; b3.fill = '#be123c';
       }
 
@@ -17760,15 +17986,8 @@
       two.clear();
 
       const container = document.getElementById('two-container');
-      const width = (container ? container.clientWidth : 0) || two.width || 600;
-      const height = (container ? container.clientHeight : 0) || two.height || 440;
-      if (two.width !== width || two.height !== height) {
-        two.width = width;
-        two.height = height;
-        if (two.renderer && typeof two.renderer.setSize === 'function') {
-          two.renderer.setSize(width, height);
-        }
-      }
+
+      const { width, height } = CanvasKit.getStageSize(two);
 
       const curN = state.waterPeople || 1;
       const solved = !!state.waterSolved;
@@ -17783,7 +18002,7 @@
       const tabGap = 8;
       const tStartX = width / 2 - (tabW * 4 + tabGap * 3) / 2 + tabW / 2;
       const tabCenters = [];
-      const tabLabels = ['❶ x = 1명', '❷ x = 2명', '❸ x = 3명', '❹ x = 4명'];
+      const tabLabels = ['① x = 1명', '② x = 2명', '③ x = 3명', '④ x = 4명'];
       const tabColors = ['#0284c7', '#059669', '#d97706', '#e11d48'];
 
       for (let i = 0; i < 4; i++) {
@@ -17837,7 +18056,7 @@
       b1.size = 10.5; b1.weight = 800; b1.fill = '#92400e';
       const b2 = two.makeText(`(인원수 x) × (1인당 양 y) = 전체 양`, leftCardX, planeCenterY + 48);
       b2.size = 10.1; b2.weight = 700; b2.fill = '#334155';
-      const b3 = two.makeText(solved ? 'x × y = 2  ➔  y = 2/x' : 'x × y = ?  ➔  y = ? / x', leftCardX, planeCenterY + 68);
+      const b3 = two.makeText(solved ? 'x × y = 2  →  y = 2/x' : 'x × y = ?  →  y = ? / x', leftCardX, planeCenterY + 68);
       b3.size = 10.8; b3.weight = 800; b3.fill = solved ? '#059669' : '#d97706';
 
       // 우측 생수병 + x개의 컵 시각화 도판
@@ -17858,10 +18077,10 @@
       const bottleLbl = two.makeRoundedRectangle(bottleX, bottleY, 48, 34, 4);
       bottleLbl.fill = '#0284c7'; bottleLbl.noStroke();
       const bTxt1 = two.makeText('생수', bottleX, bottleY - 7); bTxt1.size = 10; bTxt1.weight = 800; bTxt1.fill = '#ffffff';
-      const bTxt2 = two.makeText('2 L', bottleX, bottleY + 8); bTxt2.size = 11.5; bTxt2.weight = 800; bTxt2.fill = '#fef08a';
+      const bTxt2 = two.makeText('2 L', bottleX, bottleY + 8); bTxt2.size = 11.5; bTxt2.weight = 800; bTxt2.fill = '#fffbeb';
 
       // 화살표 (분배)
-      const arrTxt = two.makeText('➔', bottleX + 44, bottleY);
+      const arrTxt = two.makeText('→', bottleX + 44, bottleY);
       arrTxt.size = 16; arrTxt.weight = 800; arrTxt.fill = '#64748b';
 
       // 우측 x개의 컵 (최대 2L 높이 기준 수위 표시)
@@ -18004,7 +18223,7 @@
       const tabW = Math.min(130, (width - 52) / 4.2);
       const tabGap = 8;
       const tStartX = width / 2 - (tabW * 4 + tabGap * 3) / 2 + tabW / 2;
-      const tabLabels = ['❶ 시속 x = 1 km', '❷ 시속 x = 2 km', '❸ 시속 x = 3 km', '❹ 시속 x = 4 km'];
+      const tabLabels = ['① 시속 x = 1 km', '② 시속 x = 2 km', '③ 시속 x = 3 km', '④ 시속 x = 4 km'];
       const tabColors = ['#0284c7', '#059669', '#7c3aed', '#e11d48'];
 
       for (let i = 0; i < 4; i++) {
@@ -18075,7 +18294,7 @@
       two.makeText('(속력 x) × (시간 y) = (거리 6)', leftCardX, cardCenterY + 56, {
         size: 11, weight: '700', fill: '#1e293b', family: 'Pretendard, sans-serif'
       });
-      two.makeText(`x × y = ${prodDisp}  ➔  ${eqDisp}`, leftCardX, cardCenterY + 78, {
+      two.makeText(`x × y = ${prodDisp}  →  ${eqDisp}`, leftCardX, cardCenterY + 78, {
         size: 12, weight: '800', fill: '#15803d', family: 'Pretendard, sans-serif'
       });
 
@@ -18154,8 +18373,8 @@
       }
 
       const summaryTxt = isSolved
-        ? `시속 ${curX} km로 1시간에 ${curX} km씩 이동 ➔ 6 km 완주 시간 y = ${timeDispMap[curX]} 시간`
-        : `시속 ${curX} km로 1시간에 ${curX} km씩 이동 ➔ 6 km 완주 시간 y = 6 ÷ ${curX} (우측 표에 입력!)`;
+        ? `시속 ${curX} km로 1시간에 ${curX} km씩 이동 → 6 km 완주 시간 y = ${timeDispMap[curX]} 시간`
+        : `시속 ${curX} km로 1시간에 ${curX} km씩 이동 → 6 km 완주 시간 y = 6 ÷ ${curX} (우측 표에 입력!)`;
       two.makeText(summaryTxt, planeCenterX, planeCenterY + 98, {
         size: 11, weight: '800', fill: tabColors[curX - 1], family: 'Pretendard, sans-serif'
       });
@@ -18184,7 +18403,7 @@
       // 5. 하단 탐구 가이드 배너 (Y = 408)
       const guideBox = two.makeRoundedRectangle(width / 2, 408, width - 24, 48, 8);
       guideBox.fill = '#fefce8';
-      guideBox.stroke = '#eab308';
+      guideBox.stroke = '#d97706';
       guideBox.linewidth = 1.5;
 
       two.makeText('탐구 가이드 · 상단 탭이나 하단 칩을 클릭하여 시속 1~4 km일 때의 산책 시간을 비교해 보세요!', width / 2, 399, {
@@ -18276,7 +18495,7 @@
       const tabW = Math.min(182, (width - 44) / 3.15);
       const tabGap = 10;
       const tStartX = width / 2 - (tabW * 3 + tabGap * 2) / 2 + tabW / 2;
-      const tabLabels = ['❶ (1) 고양이 다리 수', '❷ (2) 삼각형 밑변과 높이', '❸ (3) 초콜릿 나누어 담기'];
+      const tabLabels = ['① (1) 고양이 다리 수', '② (2) 삼각형 밑변과 높이', '③ (3) 초콜릿 나누어 담기'];
       const tabColors = ['#0284c7', '#059669', '#7c3aed'];
 
       for (let i = 0; i < 3; i++) {
@@ -18337,8 +18556,8 @@
           xUnit: 'cm',
           yUnit: 'cm',
           ruleHint: '1/2 × 밑변 x × 높이 y = 20',
-          eqAns: 'xy = 40 ➔ y = 40/x (반비례 O)',
-          eqMask: 'xy = ? ➔ y = ?/x (2단계 입력)'
+          eqAns: 'xy = 40 → y = 40/x (반비례 O)',
+          eqMask: 'xy = ? → y = ?/x (2단계 입력)'
         },
         3: {
           title: '(3) 초콜릿 36개 나누어 담기',
@@ -18347,8 +18566,8 @@
           xUnit: '상자',
           yUnit: '개',
           ruleHint: '(상자 수 x) × (한 상자 수 y) = 36',
-          eqAns: 'xy = 36 ➔ y = 36/x (반비례 O)',
-          eqMask: 'xy = 36 ➔ y = ?/x (3단계 입력)'
+          eqAns: 'xy = 36 → y = 36/x (반비례 O)',
+          eqMask: 'xy = 36 → y = ?/x (3단계 입력)'
         }
       }[curCase];
 
@@ -18374,7 +18593,7 @@
 
       const ruleBox = two.makeRoundedRectangle(leftCardX, cardCenterY + 62, leftCardW - 18, 84, 8);
       ruleBox.fill = '#fefce8';
-      ruleBox.stroke = '#fde047';
+      ruleBox.stroke = '#fde68a';
       two.makeText('관계식 및 반비례 판별:', leftCardX, cardCenterY + 34, {
         size: 11, weight: '800', fill: '#854d0e', family: 'Pretendard, sans-serif'
       });
@@ -18414,7 +18633,7 @@
         });
 
         const vCell = two.makeRectangle(cx, tblY + 10, colW, 22);
-        vCell.fill = c === 0 ? '#e2e8f0' : (isSel ? '#fef9c3' : '#ffffff');
+        vCell.fill = c === 0 ? '#e2e8f0' : (isSel ? '#fffbeb' : '#ffffff');
         vCell.stroke = '#cbd5e1';
         two.makeText(rowYs[c], cx, tblY + 10, {
           size: 11, weight: '800', fill: isSel ? '#b45309' : '#334155', family: 'Pretendard, sans-serif'
@@ -18440,7 +18659,7 @@
             size: 10.5, weight: '800', fill: '#0284c7', family: 'Pretendard, sans-serif'
           });
         }
-        two.makeText(`고양이 ${curX}마리 ➔ 다리 수 y = 4 × ${curX} = ${curY}개 (비율 y/x = 4 일정)`, planeCenterX, planeCenterY + 98, {
+        two.makeText(`고양이 ${curX}마리 → 다리 수 y = 4 × ${curX} = ${curY}개 (비율 y/x = 4 일정)`, planeCenterX, planeCenterY + 98, {
           size: 11, weight: '800', fill: '#0284c7', family: 'Pretendard, sans-serif'
         });
       } else if (curCase === 2) {
@@ -18491,7 +18710,7 @@
             size: 12, weight: '800', fill: '#7c3aed', family: 'Pretendard, sans-serif'
           });
         }
-        two.makeText(`초콜릿 36개를 ${curX}상자에 나눔 ➔ 한 상자에 y = ${curY}개 (곱 x × y = 36 일정)`, planeCenterX, planeCenterY + 98, {
+        two.makeText(`초콜릿 36개를 ${curX}상자에 나눔 → 한 상자에 y = ${curY}개 (곱 x × y = 36 일정)`, planeCenterX, planeCenterY + 98, {
           size: 11, weight: '800', fill: '#7c3aed', family: 'Pretendard, sans-serif'
         });
       }
@@ -18520,7 +18739,7 @@
       // 5. 하단 탐구 가이드 배너 (Y = 408)
       const guideBox = two.makeRoundedRectangle(width / 2, 408, width - 24, 48, 8);
       guideBox.fill = '#fefce8';
-      guideBox.stroke = '#eab308';
+      guideBox.stroke = '#d97706';
       guideBox.linewidth = 1.5;
 
       two.makeText('탐구 가이드 · 상단 탭으로 (1)~(3) 상황을 전환하고 하단 칩으로 x, y의 곱을 비교해 보세요!', width / 2, 399, {
@@ -18600,147 +18819,148 @@
       bg.fill = '#ffffff';
       bg.noStroke();
 
-      // 1. 상단 4개 탐구 모드 탭 바 (Y = 22)
-      const tabW = Math.min(130, (width - 52) / 4.2);
-      const tabGap = 8;
-      const tStartX = width / 2 - (tabW * 4 + tabGap * 3) / 2 + tabW / 2;
-      const tabLabels = ['❶ <그림1> 정수 점', '❷ <그림2> 촘촘한 점', '❸ <그림3> 전체 곡선', '❹ y = -6/x 그리기'];
-      const tabColors = ['#0284c7', '#059669', '#e11d48', '#7c3aed'];
-
-      for (let i = 0; i < 4; i++) {
-        const tx = tStartX + i * (tabW + tabGap);
-        const active = (curTab === i + 1);
-        const tabRect = two.makeRoundedRectangle(tx, 22, tabW, 26, 7);
-        tabRect.fill = active ? tabColors[i] : '#ffffff';
-        tabRect.stroke = active ? tabColors[i] : '#cbd5e1';
-        tabRect.linewidth = 1.5;
-
-        two.makeText(tabLabels[i], tx, 22, {
-          size: 11, weight: '800',
-          fill: active ? '#ffffff' : '#475569',
-          family: 'Pretendard, sans-serif'
-        });
-      }
-
-      // 2. 서브 안내 배너 (Y = 54)
-      const subBanner = two.makeRoundedRectangle(width / 2, 54, width - 24, 24, 6);
-      subBanner.fill = '#f8fafc';
-      subBanner.stroke = '#e5e7eb';
-      subBanner.linewidth = 1;
-      const bannerTexts = [
-        '<그림 1> y = 6/x 에서 x = -6, -3, -2, -1, 1, 2, 3, 6 일 때의 8개 순서쌍 점 찍기',
-        '<그림 2> x의 값의 간격을 점점 작게 할 때 촘촘하게 나타나는 점들 관찰하기',
-        '<그림 3> x의 값이 0을 제외한 수 전체일 때 이어진 모양 관찰하기',
-        '[비주얼 개념] y = -6/x 에서 정수인 점을 먼저 찍고 매끄럽게 연결하기'
-      ];
-      two.makeText(bannerTexts[curTab - 1], width / 2, 54, {
-        size: 11.5, weight: '800', fill: '#1e40af', family: 'Pretendard, sans-serif'
+      // 1. 상단 4개 탐구 모드 탭 바 (중복 하단 칩 제거, 자동 폭 맞춤)
+      const tabLabels = ['① <그림1> 정수 점', '② <그림2> 촘촘한 점', '③ <그림3> 전체 곡선', '④ y = −6/x 그리기'];
+      const tabColors = ['#2563eb', '#059669', '#e11d48', '#7c3aed'];
+      const tabHits = CanvasKit.drawSegmentTabs(two, tabLabels, {
+        width, y: 22, h: 28, gap: 6, padX: 14,
+        activeIdx: curTab - 1,
+        activeColor: tabColors,
+        fontSize: 11
       });
 
-      // 3. 중앙 좌측 추론 카드 & 우측 좌표평면 시뮬레이터 (Y = 208)
-      const leftCardW = Math.min(205, width * 0.35);
+      // 2. 서브 안내 배너 (Y = 54)
+      const subBanner = two.makeRoundedRectangle(width / 2, 54, width - 28, 24, 6);
+      subBanner.fill = '#f8fafc';
+      subBanner.stroke = '#e2e8f0';
+      subBanner.linewidth = 1;
+      const bannerTexts = [
+        '<그림 1> y = 6/x 에서 x = −6, −3, −2, −1, 1, 2, 3, 6 일 때의 8개 순서쌍 점',
+        '<그림 2> x의 값의 간격을 점점 작게 할 때 촘촘하게 나타나는 점들',
+        '<그림 3> x의 값이 0을 제외한 수 전체일 때 이어지는 그래프의 모양',
+        'y = −6/x 에서 정수인 점을 찍고 매끄럽게 연결한 그래프'
+      ];
+      two.makeText(bannerTexts[curTab - 1], width / 2, 54.5, {
+        size: 11, weight: '700', fill: '#1e3a8a', family: CanvasKit.FONT_SANS
+      });
+
+      // 3. 중앙 좌측 추론 카드 & 우측 대형 좌표평면 (중복 하단 탭 제거로 높이 304px로 확장!)
+      const leftCardW = Math.min(208, width * 0.34);
       const leftCardX = 14 + leftCardW / 2;
-      const cardCenterY = 208;
-      const cardH = 248;
+      const cardCenterY = 228;
+      const cardH = 304;
 
       const leftCard = two.makeRoundedRectangle(leftCardX, cardCenterY, leftCardW, cardH, 10);
       leftCard.fill = '#ffffff';
       leftCard.stroke = '#e2e8f0';
-      leftCard.linewidth = 1.5;
+      leftCard.linewidth = 1.4;
 
       const isNegMode = (curTab === 4);
-      const eqLabel = isNegMode ? 'y = -6/x 의 그래프' : 'y = 6/x 의 그래프';
-      two.makeText(eqLabel, leftCardX, cardCenterY - 98, {
-        size: 12.5, weight: '800', fill: tabColors[curTab - 1], family: 'Pretendard, sans-serif'
+      const eqLabel = isNegMode ? 'y = −6/x 의 그래프' : 'y = 6/x 의 그래프';
+      two.makeText(eqLabel, leftCardX, cardCenterY - 122, {
+        size: 13, weight: '800', fill: tabColors[curTab - 1], family: CanvasKit.FONT_SANS
       });
 
-      const infoBox = two.makeRoundedRectangle(leftCardX, cardCenterY - 34, leftCardW - 18, 86, 8);
+      const infoBox = two.makeRoundedRectangle(leftCardX, cardCenterY - 46, leftCardW - 18, 96, 8);
       infoBox.fill = '#f8fafc';
       infoBox.stroke = '#e2e8f0';
 
       if (!isNegMode) {
-        two.makeText('• (-6, -1), (-2, -3), (-1, -6)', leftCardX, cardCenterY - 60, {
-          size: 10.5, weight: '700', fill: '#334155', family: 'Pretendard, sans-serif'
+        two.makeText('• (−6, −1), (−2, −3), (−1, −6)', leftCardX, cardCenterY - 72, {
+          size: 10.5, weight: '700', fill: '#334155', family: CanvasKit.FONT_SANS
         });
-        two.makeText('• (1, 6), (3, 2), (6, 1) 통과', leftCardX, cardCenterY - 36, {
-          size: 10.5, weight: '700', fill: '#334155', family: 'Pretendard, sans-serif'
+        two.makeText('• (1, 6), (3, 2), (6, 1) 통과', leftCardX, cardCenterY - 46, {
+          size: 10.5, weight: '700', fill: '#334155', family: CanvasKit.FONT_SANS
         });
         two.makeText(
-          isSolved ? '• (-3, -2), (2, 3) 포함 총 8점' : '• x = -3, 2 일 때 y = ? (1단계)',
-          leftCardX, cardCenterY - 12,
-          { size: 11, weight: '800', fill: tabColors[curTab - 1], family: 'Pretendard, sans-serif' }
+          isSolved ? '• (−3, −2), (2, 3) 포함 총 8점' : '• x = −3, 2 일 때 y = ? (1단계)',
+          leftCardX, cardCenterY - 20,
+          { size: 10.8, weight: '800', fill: tabColors[curTab - 1], family: CanvasKit.FONT_SANS }
         );
       } else {
-        two.makeText('• (-6, 1), (-3, 2), (-1, 6)', leftCardX, cardCenterY - 60, {
-          size: 10.5, weight: '700', fill: '#334155', family: 'Pretendard, sans-serif'
+        two.makeText('• (−6, 1), (−3, 2), (−1, 6)', leftCardX, cardCenterY - 72, {
+          size: 10.5, weight: '700', fill: '#334155', family: CanvasKit.FONT_SANS
         });
-        two.makeText('• (1, -6), (2, -3), (6, -1)', leftCardX, cardCenterY - 36, {
-          size: 10.5, weight: '700', fill: '#334155', family: 'Pretendard, sans-serif'
+        two.makeText('• (1, −6), (2, −3), (6, −1)', leftCardX, cardCenterY - 46, {
+          size: 10.5, weight: '700', fill: '#334155', family: CanvasKit.FONT_SANS
         });
         two.makeText(
-          isSolved ? '• (-2, 3), (3, -2) (제2, 4사분면)' : '• x = -2, 3 일 때 y = ? (3단계)',
-          leftCardX, cardCenterY - 12,
-          { size: 11, weight: '800', fill: tabColors[3], family: 'Pretendard, sans-serif' }
+          isSolved ? '• (−2, 3), (3, −2) (제2, 4사분면)' : '• x = −2, 3 일 때 y = ? (3단계)',
+          leftCardX, cardCenterY - 20,
+          { size: 10.8, weight: '800', fill: tabColors[3], family: CanvasKit.FONT_SANS }
         );
       }
 
-      const ruleBox = two.makeRoundedRectangle(leftCardX, cardCenterY + 62, leftCardW - 18, 84, 8);
-      ruleBox.fill = '#fefce8';
-      ruleBox.stroke = '#fde047';
-      two.makeText('반비례 그래프의 정의:', leftCardX, cardCenterY + 34, {
-        size: 11, weight: '800', fill: '#854d0e', family: 'Pretendard, sans-serif'
+      const ruleBox = two.makeRoundedRectangle(leftCardX, cardCenterY + 72, leftCardW - 18, 96, 8);
+      ruleBox.fill = '#f8fafc';
+      ruleBox.stroke = '#cbd5e1';
+      two.makeText('반비례 그래프의 모양', leftCardX, cardCenterY + 42, {
+        size: 11, weight: '800', fill: '#1e3a8a', family: CanvasKit.FONT_SANS
       });
-      two.makeText('좌표축에 가까워지면서 한없이', leftCardX, cardCenterY + 56, {
-        size: 10.5, weight: '700', fill: '#1e293b', family: 'Pretendard, sans-serif'
+      two.makeText('좌표축에 가까워지면서 한없이', leftCardX, cardCenterY + 68, {
+        size: 10.5, weight: '600', fill: '#334155', family: CanvasKit.FONT_SANS
       });
       two.makeText(
         isSolved ? '뻗어 나가는 한 쌍의 매끄러운 [곡선]' : '뻗어 나가는 한 쌍의 매끄러운 [ ? ]',
-        leftCardX, cardCenterY + 78,
-        { size: 11, weight: '800', fill: '#15803d', family: 'Pretendard, sans-serif' }
+        leftCardX, cardCenterY + 92,
+        { size: 11, weight: '800', fill: '#059669', family: CanvasKit.FONT_SANS }
       );
 
-      // 우측 도판: 좌표평면 ([-7, 7] x [-7, 7])
+      // 우측 도판: 대형 좌표평면 ([-7, 7] x [-7, 7], 눈금과 점 충돌 회피!)
       const planeLeftEdge = leftCardX + leftCardW / 2 + 12;
       const planeRightEdge = width - 14;
       const planeW = planeRightEdge - planeLeftEdge;
-      const planeCenterX = (planeLeftEdge + planeRightEdge) / 2;
-      const planeCenterY = cardCenterY;
+      const planeCenterX = (planeLeftEdge + planeRightEdge) / 2 - 4;
+      const planeCenterY = cardCenterY + 8;
 
-      const planeCard = two.makeRoundedRectangle(planeCenterX, planeCenterY, planeW, cardH, 10);
+      const planeCard = two.makeRoundedRectangle((planeLeftEdge + planeRightEdge) / 2, cardCenterY, planeW, cardH, 10);
       planeCard.fill = '#ffffff';
       planeCard.stroke = '#e2e8f0';
-      planeCard.linewidth = 1.5;
+      planeCard.linewidth = 1.4;
 
-      const stepPx = 15.5;
+      const stepPx = Math.min(18.5, Math.floor((cardH - 54) / 14.5));
       const maxG = 7;
+
+      // 격자 및 축
       for (let g = -maxG; g <= maxG; g++) {
+        if (g === 0) continue;
         const vx = planeCenterX + g * stepPx;
         const vLine = two.makeLine(vx, planeCenterY - maxG * stepPx, vx, planeCenterY + maxG * stepPx);
-        vLine.stroke = (g === 0) ? '#334155' : '#e2e8f0';
-        vLine.linewidth = (g === 0) ? 1.8 : 1;
+        vLine.stroke = (g % 2 === 0) ? '#e2e8f0' : '#f1f5f9';
+        vLine.linewidth = 1;
 
         const hy = planeCenterY - g * stepPx;
         const hLine = two.makeLine(planeCenterX - maxG * stepPx, hy, planeCenterX + maxG * stepPx, hy);
-        hLine.stroke = (g === 0) ? '#334155' : '#e2e8f0';
-        hLine.linewidth = (g === 0) ? 1.8 : 1;
+        hLine.stroke = (g % 2 === 0) ? '#e2e8f0' : '#f1f5f9';
+        hLine.linewidth = 1;
       }
 
-      // 축 화살표 및 눈금 라벨
-      two.makeText('x', planeCenterX + maxG * stepPx + 10, planeCenterY + 2, {
-        size: 11, weight: '800', fill: '#1e293b', family: 'Pretendard, sans-serif'
-      });
-      two.makeText('y', planeCenterX + 10, planeCenterY - maxG * stepPx - 6, {
-        size: 11, weight: '800', fill: '#1e293b', family: 'Pretendard, sans-serif'
-      });
-      two.makeText('O', planeCenterX - 8, planeCenterY + 10, {
-        size: 10, weight: '800', fill: '#334155', family: 'Pretendard, sans-serif'
-      });
+      const xAxis = two.makeLine(planeCenterX - (maxG + 0.35) * stepPx, planeCenterY, planeCenterX + (maxG + 0.4) * stepPx, planeCenterY);
+      xAxis.stroke = '#1e293b'; xAxis.linewidth = 1.9;
+      CanvasKit.drawArrowHead(two, planeCenterX + (maxG + 0.45) * stepPx, planeCenterY, 0, 7.5, '#1e293b');
+
+      const yAxis = two.makeLine(planeCenterX, planeCenterY + (maxG + 0.35) * stepPx, planeCenterX, planeCenterY - (maxG + 0.4) * stepPx);
+      yAxis.stroke = '#1e293b'; yAxis.linewidth = 1.9;
+      CanvasKit.drawArrowHead(two, planeCenterX, planeCenterY - (maxG + 0.45) * stepPx, -Math.PI / 2, 7.5, '#1e293b');
+
+      const lx = two.makeText('x', planeCenterX + (maxG + 0.8) * stepPx, planeCenterY + 3);
+      lx.size = 13; lx.weight = 700; lx.style = 'italic'; lx.family = CanvasKit.FONT_MATH; lx.fill = '#0f172a';
+      const ly = two.makeText('y', planeCenterX - 11, planeCenterY - (maxG + 0.45) * stepPx);
+      ly.size = 13; ly.weight = 700; ly.style = 'italic'; ly.family = CanvasKit.FONT_MATH; ly.fill = '#0f172a';
+      const lo = two.makeText('O', planeCenterX - 10, planeCenterY + 12);
+      lo.size = 11; lo.weight = 700; lo.style = 'italic'; lo.family = CanvasKit.FONT_MATH; lo.fill = '#475569';
+
+      // 눈금 숫자는 점 (-6,-1), (-1,-6)과 절대 겹치지 않도록 반대편(위/오른쪽)으로 스마트 오프셋!
       [-6, -4, -2, 2, 4, 6].forEach((n) => {
-        two.makeText(String(n), planeCenterX + n * stepPx, planeCenterY + 11, {
-          size: 9.5, weight: '700', fill: '#64748b', family: 'Pretendard, sans-serif'
+        // y=6/x 일 때 (-6,-1)은 x축 아래이므로 x=-6 눈금은 x축 위(+위)에 배치, x=6은 아래에 배치!
+        const xTickDy = (!isNegMode && n === -6) ? -12 : ((isNegMode && n === 6) ? -12 : 12);
+        two.makeText(CanvasKit.formatMinus(n), planeCenterX + n * stepPx, planeCenterY + xTickDy, {
+          size: 9.5, weight: '700', fill: '#64748b', family: CanvasKit.FONT_SANS
         });
-        two.makeText(String(n), planeCenterX - 11, planeCenterY - n * stepPx, {
-          size: 9.5, weight: '700', fill: '#64748b', family: 'Pretendard, sans-serif'
+        // y=-6 눈금은 (-1,-6)이 왼쪽에 있으므로 오른쪽에 배치!
+        const yTickDx = (!isNegMode && n === -6) ? 14 : ((isNegMode && n === 6) ? 14 : -14);
+        two.makeText(CanvasKit.formatMinus(n), planeCenterX + yTickDx, planeCenterY - n * stepPx + 1, {
+          size: 9.5, weight: '700', fill: '#64748b', family: CanvasKit.FONT_SANS
         });
       });
 
@@ -18772,20 +18992,13 @@
           const yVal = aVal / xVal;
           const px = planeCenterX + xVal * stepPx;
           const py = planeCenterY - yVal * stepPx;
-          // 점선 가이드
           const gx = two.makeLine(px, planeCenterY, px, py);
-          gx.stroke = '#94a3b8';
-          gx.linewidth = 1;
-          gx.dashes = [2, 2];
+          gx.stroke = '#94a3b8'; gx.linewidth = 1; gx.dashes = [2, 2];
           const gy = two.makeLine(planeCenterX, py, px, py);
-          gy.stroke = '#94a3b8';
-          gy.linewidth = 1;
-          gy.dashes = [2, 2];
+          gy.stroke = '#94a3b8'; gy.linewidth = 1; gy.dashes = [2, 2];
 
-          const dot = two.makeCircle(px, py, 4.2);
-          dot.fill = curveColor;
-          dot.stroke = '#ffffff';
-          dot.linewidth = 1.5;
+          const dot = two.makeCircle(px, py, 4.4);
+          dot.fill = curveColor; dot.stroke = '#ffffff'; dot.linewidth = 1.6;
         });
       } else if (curTab === 2) {
         const denseXs = [-6.5, -6, -5.5, -5, -4.5, -4, -3.5, -3, -2.5, -2, -1.5, -1.2, -1, 1, 1.2, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5, 5.5, 6, 6.5];
@@ -18793,63 +19006,38 @@
           const yVal = 6 / xVal;
           if (Math.abs(yVal) <= 6.8) {
             const dot = two.makeCircle(planeCenterX + xVal * stepPx, planeCenterY - yVal * stepPx, 3.2);
-            dot.fill = '#059669';
-            dot.stroke = '#ffffff';
-            dot.linewidth = 1;
+            dot.fill = '#059669'; dot.stroke = '#ffffff'; dot.linewidth = 1;
           }
         });
       }
 
-      // 우측 상단 미니 배지
-      const modeBadges = ['<그림 1> 8개 정수 점', '<그림 2> 간격 축소', '<그림 3> y = 6/x 곡선', '[비주얼] y = -6/x'];
-      const bRect = two.makeRoundedRectangle(planeRightEdge - 66, planeCenterY - 102, 112, 22, 6);
+      // 우측 상단 넉넉한 미니 배지 (텍스트 삐져나옴 방지)
+      const modeBadges = ['<그림 1> 8개 정수 점', '<그림 2> 간격 축소', '<그림 3> y = 6/x 곡선', 'y = −6/x 곡선'];
+      const bW = 128;
+      const bRect = two.makeRoundedRectangle(planeRightEdge - bW / 2 - 8, cardCenterY - cardH / 2 + 18, bW, 22, 6);
       bRect.fill = tabColors[curTab - 1];
       bRect.noStroke();
-      two.makeText(modeBadges[curTab - 1], planeRightEdge - 66, planeCenterY - 102, {
-        size: 10.5, weight: '800', fill: '#ffffff', family: 'Pretendard, sans-serif'
+      two.makeText(modeBadges[curTab - 1], planeRightEdge - bW / 2 - 8, cardCenterY - cardH / 2 + 18.5, {
+        size: 10.5, weight: '700', fill: '#ffffff', family: CanvasKit.FONT_SANS
       });
 
-      // 4. 하단 4개 빠른 전환 칩 (Y = 358)
-      const chipY = 358;
-      const chipW = Math.min(126, (width - 56) / 4.2);
-      const chipGap = 8;
-      const cStart = width / 2 - (chipW * 4 + chipGap * 3) / 2 + chipW / 2;
+      // 4. 하단 간결한 안내 스트립 (Y = 408, 에디토리얼 v2 차분한 톤)
+      const guideBox = two.makeRoundedRectangle(width / 2, 408, width - 28, 34, 8);
+      guideBox.fill = '#f8fafc';
+      guideBox.stroke = '#e2e8f0';
+      guideBox.linewidth = 1;
 
-      for (let i = 0; i < 4; i++) {
-        const cx = cStart + i * (chipW + chipGap);
-        const active = (curTab === i + 1);
-        const chip = two.makeRoundedRectangle(cx, chipY, chipW, 24, 12);
-        chip.fill = active ? tabColors[i] : '#f1f5f9';
-        chip.stroke = active ? tabColors[i] : '#cbd5e1';
-        chip.linewidth = 1.2;
-
-        two.makeText(tabLabels[i], cx, chipY, {
-          size: 10.5, weight: '800',
-          fill: active ? '#ffffff' : '#475569',
-          family: 'Pretendard, sans-serif'
-        });
-      }
-
-      // 5. 하단 탐구 가이드 배너 (Y = 408)
-      const guideBox = two.makeRoundedRectangle(width / 2, 408, width - 24, 48, 8);
-      guideBox.fill = '#fefce8';
-      guideBox.stroke = '#eab308';
-      guideBox.linewidth = 1.5;
-
-      two.makeText('탐구 가이드 · 상단 탭 ❶~❹를 클릭하며 점의 간격을 좁힐 때 그래프가 어떻게 이어지는지 확인하세요!', width / 2, 399, {
-        size: 11, weight: '800', fill: '#854d0e', family: 'Pretendard, sans-serif'
-      });
       two.makeText(
         isSolved
-          ? '반비례 관계 y = a/x (a ≠ 0)의 그래프는 좌표축에 가까워지면서 한없이 뻗어 나가는 한 쌍의 매끄러운 곡선입니다.'
-          : 'x, y의 값이 정수인 점을 먼저 찍은 뒤, 좌표축에 가까워지는 매끄러운 선으로 연결해 봅시다.',
-        width / 2, 418,
-        { size: 11, weight: '700', fill: '#a16207', family: 'Pretendard, sans-serif' }
+          ? '반비례 관계 y = a/x (a ≠ 0)의 그래프는 좌표축에 가까워지는 한 쌍의 매끄러운 곡선입니다.'
+          : '상단 탭 ①~④ 또는 좌표평면을 클릭하며 점의 간격이 좁아질 때의 변화를 관찰해 보세요.',
+        width / 2, 408.5,
+        { size: 11, weight: '600', fill: '#475569', family: CanvasKit.FONT_SANS }
       );
 
       two.update();
 
-      // 6. 실시간 PointerEvent 바인딩
+      // 5. 실시간 PointerEvent 바인딩
       const container = document.getElementById('two-container');
       if (container) {
         container.onpointerdown = (e) => {
@@ -18858,25 +19046,13 @@
           const mx = (e.clientX - rect.left) * (width / rect.width);
           const my = (e.clientY - rect.top) * (height / rect.height);
 
-          if (Math.abs(my - 22) <= 15) {
-            for (let i = 0; i < 4; i++) {
-              const tx = tStartX + i * (tabW + tabGap);
-              if (Math.abs(mx - tx) <= tabW / 2) {
-                selectInv55Tab(i + 1);
-                return;
-              }
+          for (const h of tabHits) {
+            if (Math.abs(my - h.y) <= h.h / 2 + 4 && Math.abs(mx - h.x) <= h.w / 2 + 2) {
+              selectInv55Tab(h.index + 1);
+              return;
             }
           }
-          if (Math.abs(my - chipY) <= 15) {
-            for (let i = 0; i < 4; i++) {
-              const cx = cStart + i * (chipW + chipGap);
-              if (Math.abs(mx - cx) <= chipW / 2) {
-                selectInv55Tab(i + 1);
-                return;
-              }
-            }
-          }
-          if (mx >= planeLeftEdge && mx <= planeRightEdge && Math.abs(my - planeCenterY) <= 120) {
+          if (mx >= planeLeftEdge && mx <= planeRightEdge && Math.abs(my - cardCenterY) <= cardH / 2) {
             selectInv55Tab((curTab % 4) + 1);
           }
         };
@@ -18887,8 +19063,8 @@
           const mx = (e.clientX - rect.left) * (width / rect.width);
           const my = (e.clientY - rect.top) * (height / rect.height);
           let hit = false;
-          if (Math.abs(my - 22) <= 15 || Math.abs(my - chipY) <= 15) hit = true;
-          if (mx >= planeLeftEdge && mx <= planeRightEdge && Math.abs(my - planeCenterY) <= 120) hit = true;
+          if (Math.abs(my - 22) <= 16) hit = true;
+          if (mx >= planeLeftEdge && mx <= planeRightEdge && Math.abs(my - cardCenterY) <= cardH / 2) hit = true;
           container.style.cursor = hit ? 'pointer' : 'default';
         };
       }
@@ -18945,7 +19121,7 @@
       const tabW = Math.min(182, (width - 44) / 3.15);
       const tabGap = 10;
       const tStartX = width / 2 - (tabW * 3 + tabGap * 2) / 2 + tabW / 2;
-      const tabLabels = ['❶ (1) y = 4/x 그리기', '❷ (2) y = -4/x 그리기', '❸ 두 그래프 동시 비교'];
+      const tabLabels = ['① (1) y = 4/x 그리기', '② (2) y = -4/x 그리기', '③ 두 그래프 동시 비교'];
       const tabColors = ['#e11d48', '#0284c7', '#7c3aed'];
 
       for (let i = 0; i < 3; i++) {
@@ -19130,7 +19306,7 @@
       const chipW = Math.min(126, (width - 56) / 4.2);
       const chipGap = 8;
       const cStart = width / 2 - (chipW * 4 + chipGap * 3) / 2 + chipW / 2;
-      const chipLabels = ['❶ (1) 곡선 잇기', '❷ (2) 곡선 잇기', '❸ 두 곡선 보기', '❹ 도판 초기화'];
+      const chipLabels = ['① (1) 곡선 잇기', '② (2) 곡선 잇기', '③ 두 곡선 보기', '④ 도판 초기화'];
       const chipColors = ['#e11d48', '#0284c7', '#7c3aed', '#64748b'];
 
       for (let i = 0; i < 4; i++) {
@@ -19151,7 +19327,7 @@
       // 5. 하단 탐구 가이드 배너 (Y = 408)
       const guideBox = two.makeRoundedRectangle(width / 2, 408, width - 24, 48, 8);
       guideBox.fill = '#fefce8';
-      guideBox.stroke = '#eab308';
+      guideBox.stroke = '#d97706';
       guideBox.linewidth = 1.5;
 
       two.makeText('탐구 가이드 · 좌표평면 격자점을 클릭하여 점을 찍거나 하단 칩으로 곡선을 연결해 보세요!', width / 2, 399, {
@@ -19314,7 +19490,7 @@
       const b2 = two.makeRoundedRectangle(cardX, cardY + 6, cardW - 16, 54, 8);
       b2.fill = curTab === 1 ? '#eff6ff' : '#f8fafc';
       b2.stroke = curTab === 1 ? '#60a5fa' : '#cbd5e1';
-      two.makeText('❶ a > 0일 때 (예: y = 2/x)', cardX, cardY - 5, {
+      two.makeText('① a > 0일 때 (예: y = 2/x)', cardX, cardY - 5, {
         size: 10.8, weight: '800', fill: '#1d4ed8', family: 'Pretendard, sans-serif'
       });
       const q13Str = state.inv57Solved ? '점 (1, a) · 제1, 3사분면' : '점 (1, a) · 제[ ? ], [ ? ]사분면';
@@ -19325,7 +19501,7 @@
       const b3 = two.makeRoundedRectangle(cardX, cardY + 70, cardW - 16, 54, 8);
       b3.fill = curTab === 2 ? '#fef2f2' : '#f8fafc';
       b3.stroke = curTab === 2 ? '#f87171' : '#cbd5e1';
-      two.makeText('❷ a < 0일 때 (예: y = -2/x)', cardX, cardY + 59, {
+      two.makeText('② a < 0일 때 (예: y = -2/x)', cardX, cardY + 59, {
         size: 10.8, weight: '800', fill: '#b91c1c', family: 'Pretendard, sans-serif'
       });
       const q24Str = state.inv57Solved ? '점 (1, a) · 제2, 4사분면' : '점 (1, a) · 제[ ? ], [ ? ]사분면';
@@ -19457,7 +19633,7 @@
       // 5. 하단 가이드 박스 (Y=406)
       const guideBox = two.makeRoundedRectangle(cx, 406, width - 28, 44, 8);
       guideBox.fill = '#fefce8';
-      guideBox.stroke = '#fde047';
+      guideBox.stroke = '#fde68a';
       guideBox.linewidth = 1.5;
       two.makeText('탐구 가이드 · 상단 탭과 하단 |a| 칩을 클릭해', cx, 398, {
         size: 10.8, weight: '800', fill: '#854d0e', family: 'Pretendard, sans-serif'
@@ -19683,7 +19859,7 @@
       // 5. 하단 가이드 박스 (Y=406)
       const guideBox = two.makeRoundedRectangle(cx, 406, width - 28, 44, 8);
       guideBox.fill = '#fefce8';
-      guideBox.stroke = '#fde047';
+      guideBox.stroke = '#fde68a';
       guideBox.linewidth = 1.5;
       two.makeText('탐구 가이드 · 우측 그래프에서 곡선이 정확히 지나는 격자 교차점을 클릭하세요!', cx, 398, {
         size: 10.8, weight: '800', fill: '#854d0e', family: 'Pretendard, sans-serif'
@@ -19886,7 +20062,7 @@
       // 5. 하단 가이드 박스 (Y=406)
       const guideBox = two.makeRoundedRectangle(cx, 406, width - 28, 44, 8);
       guideBox.fill = '#fefce8';
-      guideBox.stroke = '#fde047';
+      guideBox.stroke = '#fde68a';
       guideBox.linewidth = 1.5;
       two.makeText('탐구 가이드 · 표의 각 열이나 상단/하단 버튼을 클릭해 보세요!', cx, 398, {
         size: 10.8, weight: '800', fill: '#854d0e', family: 'Pretendard, sans-serif'
@@ -20070,7 +20246,7 @@
         barBg.fill = '#ecfdf5';
         barBg.stroke = '#10b981';
         barBg.linewidth = 2;
-        two.makeText('📘 전체 책 분량: 400쪽', leftCardX, cardY - 66, { size: 11, weight: '800', fill: '#065f46' });
+        two.makeText('전체 책 분량: 400쪽', leftCardX, cardY - 66, { size: 11, weight: '800', fill: '#065f46' });
         two.makeText(`매일 x = ${curX}쪽씩 읽기`, leftCardX, cardY - 30, { size: 11, weight: '800', fill: '#047857' });
         two.makeText(showVal ? `걸리는 날수 y = ${curY}일` : '걸리는 날수 y = ? 일', leftCardX, cardY + 14, { size: 11.5, weight: '800', fill: '#059669' });
       } else {
@@ -20177,7 +20353,7 @@
       // 5. 하단 가이드 박스 (Y=406)
       const guideBox = two.makeRoundedRectangle(cx, 406, width - 28, 44, 8);
       guideBox.fill = '#fefce8';
-      guideBox.stroke = '#fde047';
+      guideBox.stroke = '#fde68a';
       guideBox.linewidth = 1.5;
       two.makeText('탐구 가이드 · 상단 탭 (1), (2), (3)과 하단 x값 버튼을 클릭해 보세요!', cx, 398, {
         size: 10.8, weight: '800', fill: '#854d0e', family: 'Pretendard, sans-serif'
@@ -20392,7 +20568,7 @@
       const chipY = 354;
       const chipW = Math.min(148, (width - 44) / 3.2);
       const chipGap = chipW + 8;
-      const chipLabels = ['❶ 1단계: a 구하기', '❷ 2단계: b 구하기', '❸ 3단계: a + b 구하기'];
+      const chipLabels = ['① 1단계: a 구하기', '② 2단계: b 구하기', '③ 3단계: a + b 구하기'];
       chipLabels.forEach((lbl, idx) => {
         const sVal = idx + 1;
         const cx = width / 2 + (idx - 1) * chipGap;
@@ -20408,7 +20584,7 @@
 
       const guideBox = two.makeRoundedRectangle(width / 2, 406, width - 28, 44, 8);
       guideBox.fill = '#fefce8';
-      guideBox.stroke = '#fde047';
+      guideBox.stroke = '#fde68a';
       guideBox.linewidth = 1.5;
       two.makeText('탐구 가이드 · 우측 좌표평면을 클릭하여 점을 찍어 보세요!', width / 2, 398, {
         size: 11, weight: '800', fill: '#854d0e', family: 'Pretendard, sans-serif'
@@ -20639,7 +20815,7 @@
 
       const guideBox = two.makeRoundedRectangle(width / 2, 406, width - 28, 44, 8);
       guideBox.fill = '#fefce8';
-      guideBox.stroke = '#fde047';
+      guideBox.stroke = '#fde68a';
       guideBox.linewidth = 1.5;
       two.makeText('탐구 가이드 · 보기 ㄱ~ㄹ을 읽고 우측 좌표평면에 점을 찍어 확인하세요!', width / 2, 398, {
         size: 10.8, weight: '800', fill: '#854d0e', family: 'Pretendard, sans-serif'
@@ -20882,7 +21058,7 @@
 
       const guideBox = two.makeRoundedRectangle(width / 2, 406, width - 28, 44, 8);
       guideBox.fill = '#fefce8';
-      guideBox.stroke = '#fde047';
+      guideBox.stroke = '#fde68a';
       guideBox.linewidth = 1.5;
       two.makeText('탐구 가이드 · 도판의 점 A, 점 C, 직사각형을 클릭해 보세요!', width / 2, 398, {
         size: 10.8, weight: '800', fill: '#854d0e', family: 'Pretendard, sans-serif'
@@ -21104,18 +21280,18 @@
         size: 11, weight: '800', fill: '#0284c7', family: 'Pretendard, sans-serif'
       });
 
-      // 좌측 카드 하단 요약 배지 (Y=304)
+      // 좌측 카드 하단 요약 배지 (Y=304, 에디토리얼 톤)
       const summaryBadge = two.makeRoundedRectangle(leftX, 304, leftW - 14, 42, 7);
-      summaryBadge.fill = isSolved ? '#ecfdf5' : '#fefce8';
-      summaryBadge.stroke = isSolved ? '#10b981' : '#facc15';
+      summaryBadge.fill = isSolved ? '#ecfdf5' : '#f8fafc';
+      summaryBadge.stroke = isSolved ? '#a7f3d0' : '#cbd5e1';
       summaryBadge.linewidth = 1.2;
       two.makeText(`순서쌍 (${curPt.x}, ${curPt.y})`, leftX, 296, {
-        size: 11, weight: '800', fill: '#1e293b', family: 'Pretendard, sans-serif'
+        size: 11, weight: '800', fill: '#0f172a', family: CanvasKit.FONT_SANS
       });
       two.makeText(
         isSolved ? `곱 x×y = ${curPt.x}×${curPt.y} = 60` : `x×y = ${curPt.x} × ${curPt.y} = ?`,
         leftX, 313, {
-          size: 11, weight: '800', fill: isSolved ? '#047857' : '#b45309', family: 'Pretendard, sans-serif'
+          size: 11, weight: '800', fill: isSolved ? '#047857' : '#2563eb', family: CanvasKit.FONT_SANS
         }
       );
 
@@ -21258,16 +21434,13 @@
         });
       });
 
-      // 6. 하단 2줄 탐구 가이드 박스 (Y=406, H=44)
-      const guideBox = two.makeRoundedRectangle(width / 2, 406, width - 20, 44, 8);
-      guideBox.fill = '#fef9c3';
-      guideBox.stroke = '#facc15';
-      guideBox.linewidth = 1.5;
-      two.makeText('탐구 가이드 · 압력 x가 2배, 3배가 될 때 부피 y는 1/2배, 1/3배가 됩니다.', width / 2, 397, {
-        size: 11, weight: '800', fill: '#854d0e', family: 'Pretendard, sans-serif'
-      });
-      two.makeText('하단 6개 압력 칩과 상단 [③ 매끄러운 곡선 연결] 탭을 클릭하여 제1사분면 반비례 곡선을 확인하세요!', width / 2, 415, {
-        size: 10.5, weight: '700', fill: '#a16207', family: 'Pretendard, sans-serif'
+      // 6. 하단 간결한 탐구 가이드 (Y=408, 스포일러 문구 제거 & 에디토리얼 v2 톤)
+      const guideBox = two.makeRoundedRectangle(width / 2, 408, width - 24, 38, 8);
+      guideBox.fill = '#f8fafc';
+      guideBox.stroke = '#e2e8f0';
+      guideBox.linewidth = 1;
+      two.makeText('하단 6개 압력 칩과 상단 [③ 매끄러운 곡선 연결] 탭을 눌러 압력(x)과 부피(y)의 변화를 관찰해 보세요.', width / 2, 408.5, {
+        size: 10.8, weight: '600', fill: '#475569', family: CanvasKit.FONT_SANS
       });
 
       two.update();
@@ -21477,8 +21650,8 @@
         });
 
         const c2 = two.makeRectangle(cx, tblTop + rowH * 1.5, colW, rowH);
-        c2.fill = isSel ? '#fef9c3' : '#ffffff';
-        c2.stroke = isSel ? '#eab308' : '#cbd5e1';
+        c2.fill = isSel ? '#fffbeb' : '#ffffff';
+        c2.stroke = isSel ? '#d97706' : '#cbd5e1';
         c2.linewidth = isSel ? 1.6 : 1;
 
         // 스포일러 방지: 미해결 시 빈칸 열 숨김
@@ -21495,7 +21668,7 @@
       // (C) 식으로 나타내기 배지 (Y=282)
       const eqBox = two.makeRoundedRectangle(leftX, 282, leftW - 14, 72, 8);
       eqBox.fill = isSolved ? '#ecfdf5' : '#fefce8';
-      eqBox.stroke = isSolved ? '#10b981' : '#facc15';
+      eqBox.stroke = isSolved ? '#10b981' : '#fcd34d';
       eqBox.linewidth = 1.3;
       two.makeText('[식으로 나타내기]', leftX, 260, {
         size: 11, weight: '800', fill: '#1e293b', family: 'Pretendard, sans-serif'
@@ -21680,8 +21853,8 @@
 
       // 6. 하단 2줄 탐구 가이드 박스 (Y=406, H=44)
       const guideBox = two.makeRoundedRectangle(width / 2, 406, width - 20, 44, 8);
-      guideBox.fill = '#fef9c3';
-      guideBox.stroke = '#facc15';
+      guideBox.fill = '#fffbeb';
+      guideBox.stroke = '#fcd34d';
       guideBox.linewidth = 1.5;
       two.makeText('탐구 가이드 · 실생활 속 두 양의 관계를 언어·표·식·그래프로 나타내 보세요.', width / 2, 397, {
         size: 10.8, weight: '800', fill: '#854d0e', family: 'Pretendard, sans-serif'
@@ -21812,68 +21985,68 @@
       const rightW = 320;
       const rightCX = baseX + leftW + 10 + rightW / 2;
 
-      // 좌측 마인드맵 허브 카드
-      const hubCard = two.makeRoundedRectangle(leftCX, 232, leftW, 316, 12);
+      // 좌측 마인드맵 허브 카드 (하단 가이드와 겹치지 않도록 높이 296px로 정밀 배치: Y=74 ~ 370)
+      const hubCard = two.makeRoundedRectangle(leftCX, 222, leftW, 296, 12);
       hubCard.fill = '#ffffff';
       hubCard.stroke = '#e2e8f0';
       hubCard.linewidth = 1.5;
 
       // 루트 배지
-      const rootBadge = two.makeRoundedRectangle(leftCX, 98, leftW - 24, 30, 8);
-      rootBadge.fill = '#1e293b';
+      const rootBadge = two.makeRoundedRectangle(leftCX, 95, leftW - 24, 28, 8);
+      rootBadge.fill = '#0f172a';
       rootBadge.noStroke();
-      two.makeText('4. 좌표평면과 그래프 마인드맵', leftCX, 98, {
-        size: 12, weight: 800, fill: '#ffffff', family: 'Pretendard, sans-serif'
+      two.makeText('4. 좌표평면과 그래프 마인드맵', leftCX, 95.5, {
+        size: 11.8, weight: 800, fill: '#ffffff', family: CanvasKit.FONT_SANS
       });
 
-      // 4개 마인드맵 노드 버튼 (Y = 148, 204, 260, 316)
+      // 4개 마인드맵 노드 버튼 (Y = 140, 192, 244, 296)
       const mmNodes = [
-        { y: 146, title: '4.1 순서쌍과 좌표', sub: isSolved ? 'P(a, b): a는 x좌표, b는 [① y]좌표' : 'P(a, b): a는 x좌표, b는 [ ① ? ]좌표', color: '#2563eb', bg: '#eff6ff' },
-        { y: 202, title: '4.2 사분면의 부호', sub: isSolved ? '제3사분면 부호: ( [② -], - )' : '제3사분면 부호: ( [ ② ? ], - )', color: '#059669', bg: '#ecfdf5' },
-        { y: 258, title: '4.4 정비례 y = ax (a≠0)', sub: isSolved ? '[③ 원점]을 지나는 직선' : '[ ③ ? ]을 지나는 직선', color: '#7c3aed', bg: '#f5f3ff' },
-        { y: 314, title: '4.5 반비례 y = a/x (a≠0)', sub: isSolved ? '한 쌍의 매끄러운 [④ 곡선]' : '한 쌍의 매끄러운 [ ④ ? ]', color: '#d97706', bg: '#fffbeb' }
+        { y: 140, title: '4.1 순서쌍과 좌표', sub: isSolved ? 'P(a, b): a는 x좌표, b는 [① y]좌표' : 'P(a, b): a는 x좌표, b는 [ ① ? ]좌표', color: '#2563eb', bg: '#eff6ff' },
+        { y: 192, title: '4.2 사분면의 부호', sub: isSolved ? '제3사분면 부호: ( [② −], − )' : '제3사분면 부호: ( [ ② ? ], − )', color: '#059669', bg: '#ecfdf5' },
+        { y: 244, title: '4.4 정비례 y = ax (a≠0)', sub: isSolved ? '[③ 원점]을 지나는 직선' : '[ ③ ? ]을 지나는 직선', color: '#7c3aed', bg: '#f5f3ff' },
+        { y: 296, title: '4.5 반비례 y = a/x (a≠0)', sub: isSolved ? '한 쌍의 매끄러운 [④ 곡선]' : '한 쌍의 매끄러운 [ ④ ? ]', color: '#d97706', bg: '#fffbeb' }
       ];
 
       mmNodes.forEach((nd, idx) => {
         const isSel = (nodeIdx === idx);
-        const box = two.makeRoundedRectangle(leftCX, nd.y, leftW - 20, 46, 8);
+        const box = two.makeRoundedRectangle(leftCX, nd.y, leftW - 20, 44, 8);
         box.fill = isSel ? nd.bg : '#f8fafc';
         box.stroke = isSel ? nd.color : '#cbd5e1';
-        box.linewidth = isSel ? 2.5 : 1.2;
+        box.linewidth = isSel ? 2.2 : 1.2;
 
-        two.makeText(`${isSel ? '▶ ' : ''}${nd.title}`, leftCX, nd.y - 9, {
-          size: 11.5, weight: 800, fill: isSel ? nd.color : '#334155', family: 'Pretendard, sans-serif'
+        two.makeText(`${isSel ? '▶ ' : ''}${nd.title}`, leftCX, nd.y - 8, {
+          size: 11.2, weight: 800, fill: isSel ? nd.color : '#334155', family: CanvasKit.FONT_SANS
         });
         two.makeText(nd.sub, leftCX, nd.y + 10, {
-          size: 11, weight: 700, fill: isSel ? '#0f172a' : '#64748b', family: 'Pretendard, sans-serif'
+          size: 10.8, weight: 700, fill: isSel ? '#0f172a' : '#64748b', family: CanvasKit.FONT_SANS
         });
       });
 
       // 하단 4.3 그래프 요약 캡션
-      two.makeText('• 4.3 그래프: 변화·상태를 나타낸 점·직선·곡선', leftCX, 362, {
-        size: 10, weight: 700, fill: '#475569', family: 'Pretendard, sans-serif'
+      two.makeText('• 4.3 그래프: 변화·상태를 나타낸 점·직선·곡선', leftCX, 344, {
+        size: 10, weight: 700, fill: '#475569', family: CanvasKit.FONT_SANS
       });
 
-      // 우측 선택된 노드 상세 시각화 카드
-      const detailCard = two.makeRoundedRectangle(rightCX, 232, rightW, 316, 12);
+      // 우측 선택된 노드 상세 시각화 카드 (좌측과 동일 Y=74 ~ 370)
+      const detailCard = two.makeRoundedRectangle(rightCX, 222, rightW, 296, 12);
       detailCard.fill = '#ffffff';
       detailCard.stroke = mmNodes[nodeIdx].color;
-      detailCard.linewidth = 2;
+      detailCard.linewidth = 1.8;
 
       // 우측 상단 헤더
-      const dHeader = two.makeRoundedRectangle(rightCX, 98, rightW - 24, 30, 8);
+      const dHeader = two.makeRoundedRectangle(rightCX, 95, rightW - 24, 28, 8);
       dHeader.fill = mmNodes[nodeIdx].bg;
       dHeader.stroke = mmNodes[nodeIdx].color;
       dHeader.linewidth = 1.2;
-      two.makeText(`상세 탐구: ${mmNodes[nodeIdx].title}`, rightCX, 98, {
-        size: 12.5, weight: 800, fill: mmNodes[nodeIdx].color, family: 'Pretendard, sans-serif'
+      two.makeText(`상세 탐구: ${mmNodes[nodeIdx].title}`, rightCX, 95.5, {
+        size: 12, weight: 800, fill: mmNodes[nodeIdx].color, family: CanvasKit.FONT_SANS
       });
 
-      // 우측 미니 좌표평면 (중심: rightCX, 212, 크기: 240x156)
+      // 우측 미니 좌표평면 (중심: rightCX, 204, 크기: 240x150)
       const ox = rightCX;
-      const oy = 212;
+      const oy = 204;
       const pW = 240;
-      const pH = 156;
+      const pH = 150;
       const pBg = two.makeRoundedRectangle(ox, oy, pW, pH, 8);
       pBg.fill = '#f8fafc';
       pBg.stroke = '#e2e8f0';
@@ -21925,17 +22098,17 @@
         two.makeText('a (x좌표)', px, oy + 16, { size: 11, weight: 800, fill: '#2563eb', family: 'Pretendard, sans-serif' });
 
         const yTag = two.makeRoundedRectangle(ox - 46, py, 78, 22, 5);
-        yTag.fill = '#fef08a';
-        yTag.stroke = '#eab308';
+        yTag.fill = '#fffbeb';
+        yTag.stroke = '#d97706';
         yTag.linewidth = 1.5;
         two.makeText(isSolved ? 'b (① y좌표)' : 'b (① ? 좌표)', ox - 46, py, {
           size: 11, weight: 800, fill: '#854d0e', family: 'Pretendard, sans-serif'
         });
 
-        two.makeText('• 수직선 위의 점 P의 좌표 ➔ P(a)', rightCX, 314, {
+        two.makeText('• 수직선 위의 점 P의 좌표 → P(a)', rightCX, 314, {
           size: 10.5, weight: 700, fill: '#334155', family: 'Pretendard, sans-serif'
         });
-        two.makeText('• 점 P(a, b) ➔ a는 x좌표, b는 [ ① ]좌표!', rightCX, 336, {
+        two.makeText('• 점 P(a, b) → a는 x좌표, b는 [ ① ]좌표!', rightCX, 336, {
           size: 11, weight: 800, fill: '#1d4ed8', family: 'Pretendard, sans-serif'
         });
         two.makeText('• 원점 O의 좌표는 (0, 0)입니다.', rightCX, 358, {
@@ -21950,8 +22123,8 @@
         two.makeText('(-, +)', ox - 54, oy - 24, { size: 12, weight: 800, fill: '#047857', family: 'Pretendard, sans-serif' });
 
         const q3Box = two.makeRoundedRectangle(ox - 54, oy + 34, 92, 42, 6);
-        q3Box.fill = '#fef08a';
-        q3Box.stroke = '#eab308';
+        q3Box.fill = '#fffbeb';
+        q3Box.stroke = '#d97706';
         q3Box.linewidth = 1.8;
         two.makeText('제3사분면', ox - 54, oy + 24, { size: 11, weight: 800, fill: '#854d0e', family: 'Pretendard, sans-serif' });
         two.makeText(isSolved ? '(② -, -)' : '(② ?, -)', ox - 54, oy + 42, { size: 12, weight: 800, fill: '#b45309', family: 'Pretendard, sans-serif' });
@@ -21981,13 +22154,13 @@
         two.makeText('a < 0 (제2,4)', ox - 62, oy - 54, { size: 10, weight: 800, fill: '#dc2626', family: 'Pretendard, sans-serif' });
 
         const oRing = two.makeCircle(ox, oy, 7);
-        oRing.fill = '#fef08a';
+        oRing.fill = '#fffbeb';
         oRing.stroke = '#d97706';
         oRing.linewidth = 2.2;
 
         const oTag = two.makeRoundedRectangle(ox + 54, oy + 22, 88, 22, 5);
-        oTag.fill = '#fef08a';
-        oTag.stroke = '#eab308';
+        oTag.fill = '#fffbeb';
+        oTag.stroke = '#d97706';
         oTag.linewidth = 1.5;
         two.makeText(isSolved ? '③ 원점 (0, 0)' : '③ [ ? ] 통과', ox + 54, oy + 22, {
           size: 11, weight: 800, fill: '#854d0e', family: 'Pretendard, sans-serif'
@@ -22029,8 +22202,8 @@
         two.makeText('a < 0 (제2,4)', ox - 64, oy - 48, { size: 10, weight: 800, fill: '#dc2626', family: 'Pretendard, sans-serif' });
 
         const cTag = two.makeRoundedRectangle(ox, oy + 52, 144, 22, 5);
-        cTag.fill = '#fef08a';
-        cTag.stroke = '#eab308';
+        cTag.fill = '#fffbeb';
+        cTag.stroke = '#d97706';
         cTag.linewidth = 1.5;
         two.makeText(isSolved ? '한 쌍의 매끄러운 ④ 곡선' : '한 쌍의 매끄러운 ④ [ ? ]', ox, oy + 52, {
           size: 11, weight: 800, fill: '#854d0e', family: 'Pretendard, sans-serif'
@@ -22047,17 +22220,14 @@
         });
       }
 
-      // 하단 2줄 탐구 가이드 배너 (Y=406, H=44)
-      const guideBox = two.makeRoundedRectangle(width / 2, 406, Math.min(width - 20, 584), 44, 8);
-      guideBox.fill = '#eff6ff';
-      guideBox.stroke = '#93c5fd';
-      guideBox.linewidth = 1.5;
+      // 하단 깔끔한 1줄 탐구 가이드 배너 (Y=406, H=36 -> 위 카드 하단 Y=370과 18px 여유!)
+      const guideBox = two.makeRoundedRectangle(width / 2, 406, Math.min(width - 20, 584), 36, 8);
+      guideBox.fill = '#f8fafc';
+      guideBox.stroke = '#e2e8f0';
+      guideBox.linewidth = 1.2;
 
-      two.makeText('탐구 가이드 · ', width / 2, 396, {
-        size: 11.5, weight: 800, fill: '#1e40af', family: 'Pretendard, sans-serif'
-      });
-      two.makeText('상단 탭이나 마인드맵 노드(①~④)를 클릭하여 4단원 핵심 개념을 점검하고 우측 빈칸을 채워 보세요!', width / 2, 415, {
-        size: 11, weight: 700, fill: '#1e3a8a', family: 'Pretendard, sans-serif'
+      two.makeText('상단 탭이나 좌측 마인드맵 노드(①~④)를 클릭하여 4단원 핵심 개념을 점검하고 우측 빈칸을 채워 보세요.', width / 2, 406.5, {
+        size: 10.8, weight: 600, fill: '#475569', family: CanvasKit.FONT_SANS
       });
 
       two.update();
@@ -22410,7 +22580,7 @@
       const tagY = state.wp63Probe.y >= 0 ? py - 16 : py + 16;
       const tagX = Math.max(ox - 95, Math.min(ox + 95, px));
       const tag = two.makeRoundedRectangle(tagX, tagY, 72, 20, 5);
-      tag.fill = '#fef08a'; tag.stroke = '#eab308'; tag.linewidth = 1.2;
+      tag.fill = '#fffbeb'; tag.stroke = '#d97706'; tag.linewidth = 1.2;
       two.makeText(`(${state.wp63Probe.x}, ${state.wp63Probe.y})`, tagX, tagY, {
         size: 10.5, weight: '800', fill: '#854d0e', family: 'Pretendard, sans-serif'
       });
@@ -23210,86 +23380,68 @@
       const idx = state.wp69Idx;
 
       const presets = [
-        { label: '① 문제 조건 (A: 20개, 10회전)', xTeeth: 'x', yTurns: 'y', drawTeethB: 16, rB: 58 },
-        { label: '② B의 톱니 x = 10개일 때', xTeeth: 10, yTurns: 20, drawTeethB: 10, rB: 42 },
-        { label: '③ B의 톱니 x = 20개일 때', xTeeth: 20, yTurns: 10, drawTeethB: 16, rB: 58 },
-        { label: '④ B의 톱니 x = 40개일 때', xTeeth: 40, yTurns: 5, drawTeethB: 24, rB: 76 }
+        { label: '① 문제 조건', xTeeth: 'x', yTurns: 'y', drawTeethB: 16, rB: 54 },
+        { label: '② B 톱니 x = 10', xTeeth: 10, yTurns: 20, drawTeethB: 10, rB: 40 },
+        { label: '③ B 톱니 x = 20', xTeeth: 20, yTurns: 10, drawTeethB: 16, rB: 54 },
+        { label: '④ B 톱니 x = 40', xTeeth: 40, yTurns: 5, drawTeethB: 24, rB: 70 }
       ];
       const cur = presets[idx];
 
-      const tabW = 142, tabH = 28, tabY = 22, gap = 6;
-      const totalTabW = 4 * tabW + 3 * gap;
-      const startTabX = (width - totalTabW) / 2 + tabW / 2;
-
-      presets.forEach((p, i) => {
-        const tx = startTabX + i * (tabW + gap);
-        const active = (i === idx);
-        const r = two.makeRoundedRectangle(tx, tabY, tabW, tabH, 7);
-        r.fill = active ? '#2563eb' : '#ffffff';
-        r.stroke = active ? '#1e40af' : '#cbd5e1';
-        r.linewidth = active ? 2 : 1.2;
-        two.makeText(p.label, tx, tabY + 1, {
-          size: 10.5, weight: '800', fill: active ? '#ffffff' : '#475569', family: 'Pretendard, sans-serif'
-        });
+      // 넘침 없는 에디토리얼 세그먼트 탭 바
+      const tabY = 22, tabH = 28;
+      const tabHits = CanvasKit.drawSegmentTabs(two, presets.map(p => p.label), {
+        width, y: tabY, h: tabH, gap: 8, padX: 20,
+        activeIdx: idx,
+        activeColor: '#2563eb',
+        fontSize: 11
       });
 
-      two.makeText('마무리 08 · 서로 맞물려 도는 두 톱니바퀴 A, B 탐구 랩 (교과서 p.131)', width / 2, 52, {
-        size: 13.2, weight: '800', fill: '#1e293b', family: 'Pretendard, sans-serif'
+      two.makeText('마무리 08 · 서로 맞물려 도는 두 톱니바퀴 A, B (교과서 p.131)', width / 2, 54, {
+        size: 12.8, weight: '800', fill: '#0f172a', family: CanvasKit.FONT_SANS
       });
 
-      const gCard = two.makeRoundedRectangle(width / 2, 226, width - 50, 294, 12);
-      gCard.fill = '#ffffff'; gCard.stroke = '#e2e8f0'; gCard.linewidth = 1.5;
+      const gCard = two.makeRoundedRectangle(width / 2, 224, width - 40, 294, 12);
+      gCard.fill = '#ffffff'; gCard.stroke = '#e2e8f0'; gCard.linewidth = 1.4;
 
-      const drawGear = (cx, cy, rOuter, teethCount, colFill, colStroke, angleOffset) => {
-        for (let k = 0; k < teethCount; k++) {
-          const ang = angleOffset + (k * 2 * Math.PI) / teethCount;
-          const tx = cx + (rOuter + 5) * Math.cos(ang);
-          const ty = cy + (rOuter + 5) * Math.sin(ang);
-          const tooth = two.makeCircle(tx, ty, 5.5);
-          tooth.fill = colStroke;
-          tooth.noStroke();
-        }
-        const body = two.makeCircle(cx, cy, rOuter);
-        body.fill = colFill;
-        body.stroke = colStroke;
-        body.linewidth = 3;
-        const hub = two.makeCircle(cx, cy, rOuter * 0.28);
-        hub.fill = '#ffffff';
-        hub.stroke = colStroke;
-        hub.linewidth = 2;
-      };
-
-      const rA = 58;
+      // 실제 사다리꼴 치차가 맞물리는 정밀 톱니바퀴 (CanvasKit.drawGear)
+      const rA = 54;
       const rB = cur.rB;
-      const cxA = width / 2 - (rA + rB) / 2 - 4;
-      const cxB = cxA + rA + rB + 8;
-      const cyG = 205;
+      const meshDist = rA + rB + 5.5; // 치차 끝과 홈이 깔끔하게 맞물리는 중심 거리
+      const cxA = width / 2 - meshDist / 2;
+      const cxB = cxA + meshDist;
+      const cyG = 204;
+      const angA = idx * 0.42;
+      const angB = Math.PI - angA * (16 / cur.drawTeethB) + (Math.PI / cur.drawTeethB) * 0.5;
 
-      drawGear(cxA, cyG, rA, 16, '#dbeafe', '#2563eb', idx * 0.35);
-      drawGear(cxB, cyG, rB, cur.drawTeethB, '#fce7f3', '#db2777', -idx * 0.35);
-
-      two.makeText('A', cxA, cyG + 1, { size: 15, weight: '800', fill: '#1e3a8a', family: 'Pretendard, sans-serif' });
-      two.makeText('B', cxB, cyG + 1, { size: 15, weight: '800', fill: '#9d174d', family: 'Pretendard, sans-serif' });
-
-      const tagA = two.makeRoundedRectangle(width / 2 - 135, 326, 220, 44, 8);
-      tagA.fill = '#eff6ff'; tagA.stroke = '#93c5fd'; tagA.linewidth = 1.4;
-      two.makeText('톱니바퀴 A: 톱니 20개 / 10번 회전', width / 2 - 135, 327, {
-        size: 11.2, weight: '800', fill: '#1d4ed8', family: 'Pretendard, sans-serif'
+      CanvasKit.drawGear(two, cxA, cyG, rA, 16, {
+        fill: '#eff6ff', stroke: '#2563eb', angleOffset: angA, toothDepth: 8
+      });
+      CanvasKit.drawGear(two, cxB, cyG, rB, cur.drawTeethB, {
+        fill: '#fff1f2', stroke: '#e11d48', angleOffset: angB, toothDepth: 8
       });
 
-      const tagB = two.makeRoundedRectangle(width / 2 + 135, 326, 220, 44, 8);
-      tagB.fill = '#fdf2f8'; tagB.stroke = '#f9a8d4'; tagB.linewidth = 1.4;
+      two.makeText('A', cxA, cyG + 1, { size: 15, weight: '800', fill: '#1e3a8a', family: CanvasKit.FONT_SANS });
+      two.makeText('B', cxB, cyG + 1, { size: 15, weight: '800', fill: '#be123c', family: CanvasKit.FONT_SANS });
+
+      const tagA = two.makeRoundedRectangle(width / 2 - 135, 326, 226, 42, 8);
+      tagA.fill = '#eff6ff'; tagA.stroke = '#bfdbfe'; tagA.linewidth = 1.3;
+      two.makeText('톱니바퀴 A: 톱니 20개 / 10번 회전', width / 2 - 135, 327, {
+        size: 11.2, weight: '700', fill: '#1d4ed8', family: CanvasKit.FONT_SANS
+      });
+
+      const tagB = two.makeRoundedRectangle(width / 2 + 135, 326, 226, 42, 8);
+      tagB.fill = '#fff1f2'; tagB.stroke = '#fecdd3'; tagB.linewidth = 1.3;
       const bText = isSolved && idx > 0
         ? `톱니바퀴 B: 톱니 ${cur.xTeeth}개 / ${cur.yTurns}번 회전`
         : `톱니바퀴 B: 톱니 ${cur.xTeeth}개 / y번 회전`;
       two.makeText(bText, width / 2 + 135, 327, {
-        size: 11.2, weight: '800', fill: '#be185d', family: 'Pretendard, sans-serif'
+        size: 11.2, weight: '700', fill: '#be123c', family: CanvasKit.FONT_SANS
       });
 
-      const guideRect = two.makeRoundedRectangle(width / 2, 408, width - 24, 38, 8);
+      const guideRect = two.makeRoundedRectangle(width / 2, 406, width - 40, 36, 8);
       guideRect.fill = '#f8fafc'; guideRect.stroke = '#e2e8f0'; guideRect.linewidth = 1;
-      two.makeText('탐구 가이드 · 맞물려 도는 두 톱니바퀴에서 (톱니 수) × (회전수)가 같음을 이용해 관계식을 구하세요!', width / 2, 409, {
-        size: 10.8, weight: '700', fill: '#334155', family: 'Pretendard, sans-serif'
+      two.makeText('맞물려 도는 두 톱니바퀴의 톱니 수와 회전수 사이의 관계를 생각해 보세요.', width / 2, 406.5, {
+        size: 10.8, weight: '600', fill: '#475569', family: CanvasKit.FONT_SANS
       });
 
       two.update();
@@ -23302,13 +23454,10 @@
           const mx = (e.clientX - rect.left) * (width / rect.width);
           const my = (e.clientY - rect.top) * (height / rect.height);
 
-          if (Math.abs(my - tabY) <= tabH / 2 + 6) {
-            for (let i = 0; i < presets.length; i++) {
-              const tx = startTabX + i * (tabW + gap);
-              if (Math.abs(mx - tx) <= tabW / 2 + 3) {
-                selectWp69Div(i);
-                return;
-              }
+          for (const h of tabHits) {
+            if (Math.abs(my - h.y) <= h.h / 2 + 6 && Math.abs(mx - h.x) <= h.w / 2 + 3) {
+              selectWp69Div(h.index);
+              return;
             }
           }
           if (my >= 75 && my <= 375) {
@@ -23786,8 +23935,8 @@
       const isSolved = !!(state.wp613Solved || (state.completedSubSteps && state.completedSubSteps.includes('6-13')));
 
       const tabs = [
-        { step: 1, label: '❶ 직선 y = (3/2)x 와 점 A' },
-        { step: 2, label: '❷ 곡선 y = a/x 와 교점 A' }
+        { step: 1, label: '① 직선 y = (3/2)x 와 점 A' },
+        { step: 2, label: '② 곡선 y = a/x 와 교점 A' }
       ];
       const tabW = 240, tabH = 26, gap = 12;
       const totalTabW = tabs.length * tabW + (tabs.length - 1) * gap;
@@ -23875,7 +24024,7 @@
 
       const guideRect = two.makeRoundedRectangle(width / 2, 408, width - 24, 38, 8);
       guideRect.fill = '#f8fafc'; guideRect.stroke = '#e2e8f0'; guideRect.linewidth = 1;
-      two.makeText('탐구 가이드 · 교점 A의 x좌표가 4임을 이용해 우측 서술형 ❶, ❷단계를 차례대로 완성하세요!', width / 2, 409, {
+      two.makeText('탐구 가이드 · 교점 A의 x좌표가 4임을 이용해 우측 서술형 ①, ②단계를 차례대로 완성하세요!', width / 2, 409, {
         size: 11, weight: '700', fill: '#334155', family: 'Pretendard, sans-serif'
       });
 
