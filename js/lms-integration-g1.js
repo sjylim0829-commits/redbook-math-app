@@ -18,12 +18,109 @@
   const LOCAL_CACHE_USER_KEY_LEGACY = 'redbook_g1_current_user';
   const LOCAL_CACHE_PROGRESS_PREFIX = 'redbook_progress_';
 
+  const DEFAULT_FETCH_TIMEOUT_MS = 6000;
+  const AUTH_RETRY_DELAYS_MS = [350, 900];
+  const AUTH_RETRY_BUDGET_MS = 9500;
+
   let supabaseClient = null;
 
-  function getSupabase() {
-    if (!supabaseClient && typeof window.supabase !== 'undefined') {
+  function createTimeoutFetch(timeoutMs = DEFAULT_FETCH_TIMEOUT_MS) {
+    return async (input, init = {}) => {
+      const controller = new AbortController();
+      const externalSignal = init && init.signal;
+      let onExternalAbort = null;
+      if (externalSignal) {
+        if (externalSignal.aborted) {
+          controller.abort();
+        } else {
+          onExternalAbort = () => controller.abort();
+          externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+        }
+      }
+      const timerId = setTimeout(() => controller.abort(), timeoutMs);
       try {
-        supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+        return await fetch(input, { ...init, signal: controller.signal });
+      } finally {
+        clearTimeout(timerId);
+        if (externalSignal && onExternalAbort) {
+          externalSignal.removeEventListener('abort', onExternalAbort);
+        }
+      }
+    };
+  }
+
+  function withTimeout(promise, timeoutMs, fallbackValue) {
+    let timerId = null;
+    const timeoutPromise = new Promise((resolve) => {
+      timerId = setTimeout(() => resolve({ __timedOut: true, value: fallbackValue }), timeoutMs);
+    });
+    return Promise.race([
+      Promise.resolve(promise).then((v) => ({ __timedOut: false, value: v })),
+      timeoutPromise
+    ]).finally(() => {
+      if (timerId) clearTimeout(timerId);
+    });
+  }
+
+  async function directRestSelect(tableAndQuery, timeoutMs = DEFAULT_FETCH_TIMEOUT_MS) {
+    const fetcher = createTimeoutFetch(timeoutMs);
+    const resp = await fetcher(`${SUPABASE_URL}/rest/v1/${tableAndQuery}`, {
+      method: 'GET',
+      headers: {
+        apikey: SUPABASE_ANON_KEY,
+        Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
+        Accept: 'application/json'
+      }
+    });
+    if (!resp.ok) {
+      const errText = await resp.text().catch(() => '');
+      const err = new Error(`HTTP ${resp.status}: ${errText.slice(0, 160)}`);
+      err.status = resp.status;
+      throw err;
+    }
+    return await resp.json();
+  }
+
+  function isTransientError(err) {
+    if (!err) return false;
+    const status = Number(err.status || err.statusCode || err.code || 0);
+    if (status >= 500 || status === 429 || status === 408) return true;
+    const msg = String(err.message || err || '').toLowerCase();
+    return (
+      err.name === 'AbortError' ||
+      msg.includes('abort') ||
+      msg.includes('timeout') ||
+      msg.includes('network') ||
+      msg.includes('failed to fetch') ||
+      msg.includes('load failed') ||
+      msg.includes('internal server error') ||
+      msg.includes('bad gateway') ||
+      msg.includes('service unavailable') ||
+      msg.includes('gateway timeout') ||
+      msg.includes('lock') ||
+      msg.includes('500') ||
+      msg.includes('502') ||
+      msg.includes('503') ||
+      msg.includes('504')
+    );
+  }
+
+  function getSupabase() {
+    if (!supabaseClient && typeof window.supabase !== 'undefined' && typeof window.supabase.createClient === 'function') {
+      try {
+        // Disable Supabase Auth session persistence/locks (this app queries PostgreSQL tables directly with anon key).
+        // Prevents intermittent cross-tab / background-tab navigator.locks deadlocks in @supabase/supabase-js v2.
+        supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+          auth: {
+            persistSession: false,
+            autoRefreshToken: false,
+            detectSessionInUrl: false,
+            storageKey: 'redbook-g1-no-auth'
+          },
+          global: {
+            fetch: createTimeoutFetch(DEFAULT_FETCH_TIMEOUT_MS)
+          }
+        });
       } catch (err) {
         console.warn('⚠️ [LMSIntegration-G1] Supabase init warning:', err);
       }
@@ -103,6 +200,7 @@
 
     logout() {
       this.stopTeacherCommandSync();
+      this.stopUnlockBoundarySync();
       this.setCurrentUser(null);
     },
 
@@ -128,37 +226,71 @@
         return { success: true, user: masterUser, message: '선생님 마스터 비밀번호로 인증되었습니다.' };
       }
 
-      // Supabase Direct Query
-      const sb = getSupabase();
-      if (sb) {
-        try {
-          const { data, error } = await sb
+      // Supabase Direct Query with automatic transient-error retry + REST fallback (if CDN blocked/slow)
+      let dbError = null;
+      let studentRow = null;
+      let dbResponded = false;
+
+      const queryStudentOnce = async () => {
+        const sb = getSupabase();
+        if (sb) {
+          const { data, error, status } = await sb
             .from('students')
-            .select('*')
+            .select('id, name, password, grade, class_num')
             .eq('id', cleanId)
             .maybeSingle();
-
-          if (!error && data) {
-            if (String(data.password).trim() === cleanPw) {
-              const userObj = {
-                id: String(data.id).trim(),
-                name: String(data.name || `학생 ${cleanId}`).trim(),
-                grade: String(data.grade || '1'),
-                classNum: String(data.class_num || cleanId.slice(2, 3) || '1'),
-                role: 'student'
-              };
-              this.setCurrentUser(userObj);
-              return { success: true, user: userObj, message: `환영합니다, ${userObj.name}님!` };
-            } else {
-              return { success: false, message: '비밀번호가 일치하지 않습니다.' };
-            }
+          if (error) {
+            if (status && !error.status) error.status = status;
+            throw error;
           }
+          return data || null;
+        }
+        // Fallback to native fetch REST query if jsDelivr @supabase/supabase-js CDN failed to load
+        const rows = await directRestSelect(
+          `students?select=id,name,password,grade,class_num&id=eq.${encodeURIComponent(cleanId)}&limit=1`,
+          DEFAULT_FETCH_TIMEOUT_MS
+        );
+        return (Array.isArray(rows) && rows.length > 0) ? rows[0] : null;
+      };
+
+      const loginStartedAt = Date.now();
+      for (let attempt = 0; attempt <= AUTH_RETRY_DELAYS_MS.length; attempt++) {
+        try {
+          studentRow = await queryStudentOnce();
+          dbResponded = true;
+          dbError = null;
+          break;
         } catch (err) {
-          console.warn('[LMSIntegration-G1] Supabase login error:', err);
+          dbError = err;
+          console.warn(`[LMSIntegration-G1] Supabase login attempt ${attempt + 1} failed:`, err);
+          const withinBudget = (Date.now() - loginStartedAt) < AUTH_RETRY_BUDGET_MS;
+          if (attempt < AUTH_RETRY_DELAYS_MS.length && withinBudget && isTransientError(err)) {
+            await new Promise((r) => setTimeout(r, AUTH_RETRY_DELAYS_MS[attempt]));
+            continue;
+          }
+          break;
         }
       }
 
-      // Fallback cache check
+      if (dbResponded) {
+        if (studentRow) {
+          if (String(studentRow.password).trim() === cleanPw) {
+            const userObj = {
+              id: String(studentRow.id).trim(),
+              name: String(studentRow.name || `학생 ${cleanId}`).trim(),
+              grade: String(studentRow.grade || '1'),
+              classNum: String(studentRow.class_num || cleanId.slice(2, 3) || '1'),
+              role: 'student'
+            };
+            this.setCurrentUser(userObj);
+            return { success: true, user: userObj, message: `환영합니다, ${userObj.name}님!` };
+          } else {
+            return { success: false, errorType: 'invalid_password', message: '비밀번호가 일치하지 않습니다.' };
+          }
+        }
+      }
+
+      // Fallback cache check (only if pre-populated mathlab_students_cache exists)
       try {
         const cachedStudentsRaw = localStorage.getItem('mathlab_students_cache');
         if (cachedStudentsRaw) {
@@ -178,7 +310,15 @@
         }
       } catch (e) {}
 
-      return { success: false, message: '영서중 수학 LMS DB에 등록되지 않은 학번이거나 비밀번호가 올바르지 않습니다.' };
+      if (dbError && !dbResponded) {
+        return {
+          success: false,
+          errorType: 'network',
+          message: '서버 응답이 지연되고 있습니다. 와이파이 연결을 확인한 뒤 잠시 후 다시 로그인해 주세요.'
+        };
+      }
+
+      return { success: false, errorType: 'not_found', message: '영서중 수학 LMS DB에 등록되지 않은 학번이거나 비밀번호가 올바르지 않습니다.' };
     },
 
     /**
@@ -199,17 +339,19 @@
       let dbLatestAnyStep = null;
       let dbUpdatedAt = localProg.updatedAt || '';
 
-      // Query Supabase Activity Submissions
+      // Query Supabase Activity Submissions (narrow projection + PK order + 6s hard fallback so login never stalls)
       const sb = getSupabase();
       if (sb) {
         try {
-          const { data, error } = await sb
+          const queryPromise = sb
             .from('activity_submissions')
-            .select('*')
+            .select('id, activity_title, answer_text, score, submitted_at')
             .eq('student_id', cleanId)
             .eq('grade', 1)
-            .order('submitted_at', { ascending: false })
-            .limit(300);
+            .order('id', { ascending: false })
+            .limit(200);
+          const race = await withTimeout(queryPromise, 6000, { data: null, error: { message: 'timeout' } });
+          const { data, error } = race.__timedOut ? { data: null, error: { message: 'timeout' } } : (race.value || {});
 
           if (!error && Array.isArray(data) && data.length > 0) {
             data.forEach((sub) => {
@@ -433,6 +575,11 @@
       const cleanStep = String(stepCode || '0-1').trim();
       const sysKey = `SYS_UNLOCK_G1_${uId.toUpperCase()}`;
 
+      this._cachedUnlockStep = cleanStep;
+      this._cachedUnlockFetchedAt = Date.now();
+      this._cachedUnlockUnit = uId;
+      this.lastKnownUnlockStep = cleanStep;
+
       try {
         localStorage.setItem(`redbook_g1_${uId}_global_unlock_step`, cleanStep);
       } catch (e) {}
@@ -476,45 +623,67 @@
     /**
      * Teacher Global Unlock: Loads unit-specific unlock boundary from Supabase DB
      */
-    async loadGlobalUnlockStep(targetUnitId) {
+    _cachedUnlockStep: null,
+    _cachedUnlockFetchedAt: 0,
+    _cachedUnlockUnit: null,
+
+    async loadGlobalUnlockStep(targetUnitId, options = {}) {
       const uId = String(targetUnitId || this.unitId || 'u1').toLowerCase();
       const sysKey = `SYS_UNLOCK_G1_${uId.toUpperCase()}`;
+      const forceRefresh = !!(options && options.force);
 
       let localSaved = '0-1';
       try {
         localSaved = localStorage.getItem(`redbook_g1_${uId}_global_unlock_step`) || '0-1';
       } catch (e) {}
 
+      // Reuse fresh in-memory unlock boundary within 10s unless force-refreshed (avoids duplicate login round-trip)
+      if (!forceRefresh && this._cachedUnlockStep && this._cachedUnlockUnit === uId && (Date.now() - this._cachedUnlockFetchedAt) < 10000) {
+        return this._cachedUnlockStep;
+      }
+
       const sb = getSupabase();
       if (sb) {
         try {
-          const { data, error } = await sb
+          const q1 = sb
             .from('activity_submissions')
-            .select('*')
+            .select('answer_text')
             .eq('student_id', sysKey)
             .order('id', { ascending: false })
             .limit(1);
+          const race1 = await withTimeout(q1, 5000, { data: null, error: { message: 'timeout' } });
+          const { data, error } = race1.__timedOut ? { data: null, error: { message: 'timeout' } } : (race1.value || {});
 
           if (!error && Array.isArray(data) && data.length > 0 && data[0].answer_text) {
             const dbStep = String(data[0].answer_text).trim();
             if (dbStep) {
+              this._cachedUnlockStep = dbStep;
+              this._cachedUnlockFetchedAt = Date.now();
+              this._cachedUnlockUnit = uId;
               try { localStorage.setItem(`redbook_g1_${uId}_global_unlock_step`, dbStep); } catch (e) {}
               return dbStep;
             }
           }
 
-          // Fallback for coordinate unit u4 to SYS_UNLOCK_G1
-          if (uId === 'u4') {
-            const { data: legacyData, error: legacyErr } = await sb
+          // Fallback for coordinate unit u4 to SYS_UNLOCK_G1 (only when primary query succeeded with 0 rows)
+          if (!error && uId === 'u4') {
+            const q2 = sb
               .from('activity_submissions')
-              .select('*')
+              .select('answer_text')
               .eq('student_id', 'SYS_UNLOCK_G1')
               .order('id', { ascending: false })
               .limit(1);
+            const race2 = await withTimeout(q2, 4000, { data: null, error: { message: 'timeout' } });
+            const { data: legacyData, error: legacyErr } = race2.__timedOut ? { data: null, error: { message: 'timeout' } } : (race2.value || {});
 
             if (!legacyErr && Array.isArray(legacyData) && legacyData.length > 0 && legacyData[0].answer_text) {
               const legacyStep = String(legacyData[0].answer_text).trim();
-              if (legacyStep) return legacyStep;
+              if (legacyStep) {
+                this._cachedUnlockStep = legacyStep;
+                this._cachedUnlockFetchedAt = Date.now();
+                this._cachedUnlockUnit = uId;
+                return legacyStep;
+              }
             }
           }
         } catch (e) {
@@ -527,21 +696,37 @@
 
     lastKnownUnlockStep: null,
     unlockSyncIntervalId: null,
+    unlockSyncInFlight: false,
 
-    startUnlockBoundarySync(onUpdateCallback, intervalMs = 5000, targetUnitId) {
+    stopUnlockBoundarySync() {
+      if (this.unlockSyncIntervalId) {
+        clearInterval(this.unlockSyncIntervalId);
+        this.unlockSyncIntervalId = null;
+      }
+      this.unlockSyncInFlight = false;
+    },
+
+    startUnlockBoundarySync(onUpdateCallback, intervalMs = 15000, targetUnitId) {
       const uId = String(targetUnitId || this.unitId || 'u1').toLowerCase();
-      if (this.unlockSyncIntervalId) clearInterval(this.unlockSyncIntervalId);
+      const safeInterval = Math.max(12000, Number(intervalMs) || 15000);
+      this.stopUnlockBoundarySync();
       this.unlockSyncIntervalId = setInterval(async () => {
+        if (this.unlockSyncInFlight) return;
+        if (typeof document !== 'undefined' && document.hidden) return;
+        this.unlockSyncInFlight = true;
         try {
-          const latestStep = await this.loadGlobalUnlockStep(uId);
+          const latestStep = await this.loadGlobalUnlockStep(uId, { force: true });
           if (latestStep && latestStep !== this.lastKnownUnlockStep) {
             this.lastKnownUnlockStep = latestStep;
             if (typeof onUpdateCallback === 'function') {
               onUpdateCallback(latestStep);
             }
           }
-        } catch (e) {}
-      }, intervalMs);
+        } catch (e) {
+        } finally {
+          this.unlockSyncInFlight = false;
+        }
+      }, safeInterval);
     },
 
     autoSaveIntervalId: null,
@@ -632,6 +817,9 @@
       return true;
     },
 
+    _cachedRosterG1: null,
+    _cachedRosterG1At: 0,
+
     /**
      * Teacher 5x5 Live Monitoring: Fetch real registered students + live activity_submissions from Supabase DB
      */
@@ -643,18 +831,26 @@
       }
 
       try {
-        const [stuRes, subRes] = await Promise.all([
-          sb.from('students')
-            .select('id, name, grade, class_num')
-            .eq('grade', 1)
-            .order('id', { ascending: true })
-            .limit(500),
-          sb.from('activity_submissions')
-            .select('*')
-            .eq('grade', 1)
-            .order('id', { ascending: false })
-            .limit(1200)
-        ]);
+        const rosterFresh = Array.isArray(this._cachedRosterG1) && (Date.now() - this._cachedRosterG1At) < 60000;
+        const stuPromise = rosterFresh
+          ? Promise.resolve({ data: this._cachedRosterG1, error: null })
+          : sb.from('students')
+              .select('id, name, grade, class_num')
+              .eq('grade', 1)
+              .order('id', { ascending: true })
+              .limit(500);
+
+        const subPromise = sb.from('activity_submissions')
+          .select('id, student_id, student_name, class_num, activity_title, answer_text, score, submitted_at')
+          .eq('grade', 1)
+          .order('id', { ascending: false })
+          .limit(800);
+
+        const [stuRes, subRes] = await Promise.all([stuPromise, subPromise]);
+        if (!rosterFresh && !stuRes.error && Array.isArray(stuRes.data)) {
+          this._cachedRosterG1 = stuRes.data;
+          this._cachedRosterG1At = Date.now();
+        }
 
         const rosterMap = new Map();
         const registeredIds = new Set();
@@ -905,18 +1101,21 @@
     },
 
     teacherCommandIntervalId: null,
+    teacherCommandInFlight: false,
 
     stopTeacherCommandSync() {
       if (this.teacherCommandIntervalId) {
         clearInterval(this.teacherCommandIntervalId);
         this.teacherCommandIntervalId = null;
       }
+      this.teacherCommandInFlight = false;
     },
 
     /**
      * Student-side Poller: Listen for real-time Teacher Remote Hints & Remote Passes
+     * Uses a single combined IN query + in-flight guard + visibility pause to halve classroom DB load.
      */
-    startTeacherCommandSync(studentId, handlers = {}, intervalMs = 4000, targetUnitId) {
+    startTeacherCommandSync(studentId, handlers = {}, intervalMs = 8000, targetUnitId) {
       const cleanId = String(studentId || '').trim();
       if (!cleanId || cleanId === '260523' || cleanId === '260831') return;
       const uId = String(targetUnitId || this.unitId || 'u4').toLowerCase();
@@ -924,58 +1123,61 @@
       const passKey = `SYS_PASS_${uId.toUpperCase()}_${cleanId}`;
       const seenHintStorage = `redbook_seen_hint_${uId}_${cleanId}`;
       const seenPassStorage = `redbook_seen_pass_${uId}_${cleanId}`;
+      const safeInterval = Math.max(6000, Number(intervalMs) || 8000);
 
       this.stopTeacherCommandSync();
 
       const pollOnce = async () => {
+        if (this.teacherCommandInFlight) return;
+        if (typeof document !== 'undefined' && document.hidden) return;
         const sb = getSupabase();
         if (!sb) return;
+        this.teacherCommandInFlight = true;
         try {
-          const [hintRes, passRes] = await Promise.all([
-            sb.from('activity_submissions')
-              .select('id, answer_text, submitted_at')
-              .eq('student_id', hintKey)
-              .order('id', { ascending: false })
-              .limit(1),
-            sb.from('activity_submissions')
-              .select('id, answer_text, submitted_at')
-              .eq('student_id', passKey)
-              .order('id', { ascending: false })
-              .limit(1)
-          ]);
+          const { data, error } = await sb
+            .from('activity_submissions')
+            .select('id, student_id, answer_text, submitted_at')
+            .in('student_id', [hintKey, passKey])
+            .order('id', { ascending: false })
+            .limit(6);
 
-          if (!hintRes.error && Array.isArray(hintRes.data) && hintRes.data.length > 0) {
-            const latest = hintRes.data[0];
-            const lastSeen = parseInt(localStorage.getItem(seenHintStorage) || '0', 10) || 0;
-            const ageMs = latest.submitted_at ? (Date.now() - new Date(latest.submitted_at).getTime()) : 0;
-            if (latest.id > lastSeen && ageMs < 30 * 60 * 1000) {
-              localStorage.setItem(seenHintStorage, String(latest.id));
-              if (typeof handlers.onHint === 'function') {
-                handlers.onHint(String(latest.answer_text || ''), latest);
+          if (!error && Array.isArray(data) && data.length > 0) {
+            const latestHint = data.find((r) => r.student_id === hintKey);
+            if (latestHint) {
+              const lastSeen = parseInt(localStorage.getItem(seenHintStorage) || '0', 10) || 0;
+              const ageMs = latestHint.submitted_at ? (Date.now() - new Date(latestHint.submitted_at).getTime()) : 0;
+              if (latestHint.id > lastSeen && ageMs < 30 * 60 * 1000) {
+                localStorage.setItem(seenHintStorage, String(latestHint.id));
+                if (typeof handlers.onHint === 'function') {
+                  handlers.onHint(String(latestHint.answer_text || ''), latestHint);
+                }
+              } else if (latestHint.id > lastSeen) {
+                localStorage.setItem(seenHintStorage, String(latestHint.id));
               }
-            } else if (latest.id > lastSeen) {
-              localStorage.setItem(seenHintStorage, String(latest.id));
+            }
+
+            const latestPass = data.find((r) => r.student_id === passKey);
+            if (latestPass) {
+              const lastSeen = parseInt(localStorage.getItem(seenPassStorage) || '0', 10) || 0;
+              const ageMs = latestPass.submitted_at ? (Date.now() - new Date(latestPass.submitted_at).getTime()) : 0;
+              if (latestPass.id > lastSeen && ageMs < 30 * 60 * 1000) {
+                localStorage.setItem(seenPassStorage, String(latestPass.id));
+                if (typeof handlers.onPass === 'function') {
+                  handlers.onPass(String(latestPass.answer_text || '').trim(), latestPass);
+                }
+              } else if (latestPass.id > lastSeen) {
+                localStorage.setItem(seenPassStorage, String(latestPass.id));
+              }
             }
           }
-
-          if (!passRes.error && Array.isArray(passRes.data) && passRes.data.length > 0) {
-            const latest = passRes.data[0];
-            const lastSeen = parseInt(localStorage.getItem(seenPassStorage) || '0', 10) || 0;
-            const ageMs = latest.submitted_at ? (Date.now() - new Date(latest.submitted_at).getTime()) : 0;
-            if (latest.id > lastSeen && ageMs < 30 * 60 * 1000) {
-              localStorage.setItem(seenPassStorage, String(latest.id));
-              if (typeof handlers.onPass === 'function') {
-                handlers.onPass(String(latest.answer_text || '').trim(), latest);
-              }
-            } else if (latest.id > lastSeen) {
-              localStorage.setItem(seenPassStorage, String(latest.id));
-            }
-          }
-        } catch (e) {}
+        } catch (e) {
+        } finally {
+          this.teacherCommandInFlight = false;
+        }
       };
 
       pollOnce();
-      this.teacherCommandIntervalId = setInterval(pollOnce, intervalMs);
+      this.teacherCommandIntervalId = setInterval(pollOnce, safeInterval);
     }
   };
 
