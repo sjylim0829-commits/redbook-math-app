@@ -1,19 +1,33 @@
 /**
- * Redbook Math App - 영서중 수학 1학년 통합 LMS DB Integration SDK
- * Connects directly with Supabase Cloud DB Engine (PostgreSQL)
- * Features:
- *  - 100% Supabase Cloud DB Single Source of Truth (Zero reliance on expired mock APIs)
- *  - Unit-specific progress and unlock isolation (u1, u2, u4)
- *  - Cross-unit unified session sharing
- *  - Teacher master authentication (260523, 260831)
+ * Redbook Math App - 영서중 수학 통합 LMS DB Integration SDK (v3.0 Dual-Backend)
+ * - Grade 1 (중1 1~5단원 + 포털 1학년): Firebase Cloud Firestore (redbook-math-lms, Seoul asia-northeast3)
+ *   * Compressed per-student/per-unit documents (g1_students, g1_roster, g1_progress, g1_config, g1_commands)
+ *   * Native real-time onSnapshot push (0.2s unlock, remote hints, remote pass, live 5x5 monitoring)
+ *   * Official Modular Firebase Web SDK v11.10.0 + Firestore REST fallback + auto-detected long-polling
+ * - Grade 2 (중2 1~8단원 + 포털 2학년): Supabase PostgreSQL (100% preserved)
+ * - Teacher Master Authentication (260523, 260831, 661227)
  */
 
-(function(window) {
+(function (window) {
   'use strict';
 
+  // --- Firebase Configuration (Grade 1 Primary Backend: Seoul asia-northeast3) ---
+  const FIREBASE_SDK_VERSION = '11.10.0';
+  const FIREBASE_CONFIG = {
+    projectId: 'redbook-math-lms',
+    appId: '1:557576541350:web:25d190ae170d72121c1067',
+    storageBucket: 'redbook-math-lms.firebasestorage.app',
+    apiKey: 'AIzaSyCLhCUB-EUswYmdOlMetGBtN3L1wqXpZBY',
+    authDomain: 'redbook-math-lms.firebaseapp.com',
+    messagingSenderId: '557576541350'
+  };
+  const FIRESTORE_REST_BASE = `https://firestore.googleapis.com/v1/projects/${FIREBASE_CONFIG.projectId}/databases/(default)/documents`;
+
+  // --- Supabase Configuration (Grade 2 Preserved Backend) ---
   const SUPABASE_URL = 'https://agcmetuneycqzhvshmoe.supabase.co';
   const SUPABASE_ANON_KEY = 'sb_publishable_r_0ZhunAe99ftol-JqL5qg_ADZ1BH_X';
 
+  // --- Local Cache & Timeout Constants ---
   const LOCAL_CACHE_USER_KEY = 'redbook_current_user';
   const LOCAL_CACHE_USER_KEY_LEGACY = 'redbook_g1_current_user';
   const LOCAL_CACHE_PROGRESS_PREFIX = 'redbook_progress_';
@@ -22,7 +36,45 @@
   const AUTH_RETRY_DELAYS_MS = [350, 900];
   const AUTH_RETRY_BUDGET_MS = 9500;
 
+  let firebaseBundlePromise = null;
+  let firebaseBundle = null;
   let supabaseClient = null;
+
+  // --- Utility Helpers ---
+  function normalizeUnitId(targetUnitId, fallback) {
+    const raw = String(targetUnitId || fallback || 'u1').trim().toLowerCase();
+    const m = raw.match(/(?:unit|u)(\d)/);
+    if (m && m[1]) {
+      const n = parseInt(m[1], 10);
+      if (n >= 1 && n <= 8) return `u${n}`;
+    }
+    if (/^u[1-8]$/.test(raw)) return raw;
+    return 'u1';
+  }
+
+  function normalizeGrade1StudentId(rawId) {
+    const s = String(rawId || '').trim();
+    if (/^1[0-9]{4}$/.test(s)) return s;
+    // Seamlessly rescue legacy non-standard Grade 1 IDs like "10707김창현" -> "10707"
+    const m = s.match(/^(1[0-9]{4})/);
+    if (m && m[1]) return m[1];
+    return null;
+  }
+
+  function isTeacherMasterCredential(id, pw) {
+    const a = String(id || '').trim();
+    const b = String(pw || '').trim();
+    return (
+      b === '260523' || b === '260831' || b === '661227' ||
+      a === '260523' || a === '260831' || a === '661227'
+    );
+  }
+
+  function clampInt(val, min, max, fallback) {
+    const n = parseInt(val, 10);
+    if (isNaN(n)) return fallback;
+    return Math.max(min, Math.min(max, n));
+  }
 
   function createTimeoutFetch(timeoutMs = DEFAULT_FETCH_TIMEOUT_MS) {
     return async (input, init = {}) => {
@@ -62,7 +114,128 @@
     });
   }
 
-  async function directRestSelect(tableAndQuery, timeoutMs = DEFAULT_FETCH_TIMEOUT_MS) {
+  function isTransientError(err) {
+    if (!err) return false;
+    const status = Number(err.status || err.statusCode || err.code || 0);
+    if (status >= 500 || status === 429 || status === 408) return true;
+    const codeStr = String(err.code || '').toLowerCase();
+    if (codeStr === 'unavailable' || codeStr === 'deadline-exceeded' || codeStr === 'aborted' || codeStr === 'resource-exhausted') {
+      return true;
+    }
+    const msg = String(err.message || err || '').toLowerCase();
+    return (
+      err.name === 'AbortError' ||
+      msg.includes('abort') ||
+      msg.includes('timeout') ||
+      msg.includes('network') ||
+      msg.includes('offline') ||
+      msg.includes('unavailable') ||
+      msg.includes('failed to fetch') ||
+      msg.includes('load failed') ||
+      msg.includes('internal server error') ||
+      msg.includes('bad gateway') ||
+      msg.includes('service unavailable') ||
+      msg.includes('gateway timeout') ||
+      msg.includes('lock') ||
+      msg.includes('500') ||
+      msg.includes('502') ||
+      msg.includes('503') ||
+      msg.includes('504')
+    );
+  }
+
+  // --- Firestore REST Value Decoder & Single-Doc Fallback (if gstatic CDN is slow/blocked) ---
+  function decodeFirestoreValue(v) {
+    if (!v || typeof v !== 'object') return null;
+    if ('stringValue' in v) return v.stringValue;
+    if ('integerValue' in v) return parseInt(v.integerValue, 10);
+    if ('doubleValue' in v) return Number(v.doubleValue);
+    if ('booleanValue' in v) return Boolean(v.booleanValue);
+    if ('nullValue' in v) return null;
+    if ('timestampValue' in v) return v.timestampValue;
+    if ('arrayValue' in v) {
+      const arr = (v.arrayValue && Array.isArray(v.arrayValue.values)) ? v.arrayValue.values : [];
+      return arr.map(decodeFirestoreValue);
+    }
+    if ('mapValue' in v) {
+      const out = {};
+      const fields = (v.mapValue && v.mapValue.fields) ? v.mapValue.fields : {};
+      Object.keys(fields).forEach((k) => {
+        out[k] = decodeFirestoreValue(fields[k]);
+      });
+      return out;
+    }
+    return null;
+  }
+
+  function decodeFirestoreDoc(rawDoc) {
+    if (!rawDoc || !rawDoc.fields) return null;
+    const out = {};
+    Object.keys(rawDoc.fields).forEach((k) => {
+      out[k] = decodeFirestoreValue(rawDoc.fields[k]);
+    });
+    return out;
+  }
+
+  async function firestoreRestGet(collectionName, docId, timeoutMs = DEFAULT_FETCH_TIMEOUT_MS) {
+    const fetcher = createTimeoutFetch(timeoutMs);
+    const url = `${FIRESTORE_REST_BASE}/${encodeURIComponent(collectionName)}/${encodeURIComponent(docId)}?key=${encodeURIComponent(FIREBASE_CONFIG.apiKey)}`;
+    const resp = await fetcher(url, {
+      method: 'GET',
+      headers: { Accept: 'application/json' }
+    });
+    if (resp.status === 404) {
+      return null;
+    }
+    if (!resp.ok) {
+      const errText = await resp.text().catch(() => '');
+      const err = new Error(`Firestore REST HTTP ${resp.status}: ${errText.slice(0, 160)}`);
+      err.status = resp.status;
+      throw err;
+    }
+    const raw = await resp.json();
+    return decodeFirestoreDoc(raw);
+  }
+
+  // --- Official Firebase Modular Web SDK Loader (Lazy, Single Instance) ---
+  async function getFirebase() {
+    if (firebaseBundle) return firebaseBundle;
+    if (!firebaseBundlePromise) {
+      firebaseBundlePromise = (async () => {
+        try {
+          const [appMod, fsMod] = await Promise.all([
+            import(`https://www.gstatic.com/firebasejs/${FIREBASE_SDK_VERSION}/firebase-app.js`),
+            import(`https://www.gstatic.com/firebasejs/${FIREBASE_SDK_VERSION}/firebase-firestore.js`)
+          ]);
+
+          const existingApps = typeof appMod.getApps === 'function' ? appMod.getApps() : [];
+          const app = existingApps.find((a) => a.name === 'redbook-g1') || appMod.initializeApp(FIREBASE_CONFIG, 'redbook-g1');
+
+          let db;
+          try {
+            // Auto-detect long-polling for school Wi-Fi proxies that interrupt HTTP/2 WebChannel streams
+            db = fsMod.initializeFirestore(app, {
+              experimentalAutoDetectLongPolling: true
+            });
+          } catch (initErr) {
+            db = fsMod.getFirestore(app);
+          }
+
+          firebaseBundle = { app, db, fs: fsMod };
+          return firebaseBundle;
+        } catch (err) {
+          console.warn('⚠️ [LMSIntegration] Firebase Modular SDK load failed (REST fallback active):', err);
+          firebaseBundlePromise = null;
+          return null;
+        }
+      })();
+    }
+    const raced = await withTimeout(firebaseBundlePromise, 5500, null);
+    return raced.__timedOut ? null : raced.value;
+  }
+
+  // --- Supabase Client Loader (Preserved for Grade 2) ---
+  async function directSupabaseRestSelect(tableAndQuery, timeoutMs = DEFAULT_FETCH_TIMEOUT_MS) {
     const fetcher = createTimeoutFetch(timeoutMs);
     const resp = await fetcher(`${SUPABASE_URL}/rest/v1/${tableAndQuery}`, {
       method: 'GET',
@@ -81,35 +254,9 @@
     return await resp.json();
   }
 
-  function isTransientError(err) {
-    if (!err) return false;
-    const status = Number(err.status || err.statusCode || err.code || 0);
-    if (status >= 500 || status === 429 || status === 408) return true;
-    const msg = String(err.message || err || '').toLowerCase();
-    return (
-      err.name === 'AbortError' ||
-      msg.includes('abort') ||
-      msg.includes('timeout') ||
-      msg.includes('network') ||
-      msg.includes('failed to fetch') ||
-      msg.includes('load failed') ||
-      msg.includes('internal server error') ||
-      msg.includes('bad gateway') ||
-      msg.includes('service unavailable') ||
-      msg.includes('gateway timeout') ||
-      msg.includes('lock') ||
-      msg.includes('500') ||
-      msg.includes('502') ||
-      msg.includes('503') ||
-      msg.includes('504')
-    );
-  }
-
   function getSupabase() {
     if (!supabaseClient && typeof window.supabase !== 'undefined' && typeof window.supabase.createClient === 'function') {
       try {
-        // Disable Supabase Auth session persistence/locks (this app queries PostgreSQL tables directly with anon key).
-        // Prevents intermittent cross-tab / background-tab navigator.locks deadlocks in @supabase/supabase-js v2.
         supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
           auth: {
             persistSession: false,
@@ -122,21 +269,58 @@
           }
         });
       } catch (err) {
-        console.warn('⚠️ [LMSIntegration-G1] Supabase init warning:', err);
+        console.warn('⚠️ [LMSIntegration] Supabase init warning:', err);
       }
     }
     return supabaseClient;
   }
 
+  // =========================================================================
+  // LMSIntegration Public Singleton (100% Backwards-Compatible API)
+  // =========================================================================
   const LMSIntegration = {
     unitId: 'u1',
     currentUser: null,
     onStudentLoadedCallback: null,
 
+    // In-memory caches & real-time unsubscribe handles
+    _cloudCompletedMap: {},
+    _cachedUnlockStep: null,
+    _cachedUnlockFetchedAt: 0,
+    _cachedUnlockUnit: null,
+    _cachedRosterG1: null,
+    _cachedRosterG1At: 0,
+    _liveProgressCache: {},
+    _monitorUnsubs: {},
+
+    lastKnownUnlockStep: null,
+    unlockSyncIntervalId: null,
+    unlockSyncUnsub: null,
+    unlockSyncInFlight: false,
+
+    autoSaveIntervalId: null,
+    lastAutoSaveSig: '',
+    lastSavedRemoteSig: '',
+    lastSavedRemoteTime: 0,
+
+    teacherCommandIntervalId: null,
+    teacherCommandUnsub: null,
+    teacherCommandInFlight: false,
+
+    getBackendInfo() {
+      return {
+        grade1: 'firebase-firestore',
+        projectId: FIREBASE_CONFIG.projectId,
+        region: 'asia-northeast3',
+        sdkVersion: FIREBASE_SDK_VERSION,
+        grade2: 'supabase'
+      };
+    },
+
     init(options) {
       options = options || {};
       if (options.unitId) {
-        this.unitId = String(options.unitId).toLowerCase();
+        this.unitId = normalizeUnitId(options.unitId, 'u1');
       }
       if (typeof options.onStudentLoaded === 'function') {
         this.onStudentLoadedCallback = options.onStudentLoaded;
@@ -147,23 +331,33 @@
         this.currentUser = cached;
       }
 
+      // Pre-warm Firebase SDK asynchronously on Grade 1 pages without blocking render
+      const isG1Page = (typeof window.location !== 'undefined' && /g1_|portal\.html/i.test(window.location.pathname || ''));
+      if (isG1Page) {
+        getFirebase().catch(() => {});
+      }
+
       // Handle iframe postMessage handshake
-      window.addEventListener('message', (event) => {
-        if (!event.data || typeof event.data !== 'object') return;
-        if (event.data.type === 'MATH_LMS_INIT_STUDENT' && event.data.student) {
-          const st = event.data.student;
-          this.setCurrentUser({
-            id: String(st.id || '').trim(),
-            name: String(st.name || '').trim(),
-            grade: String(st.grade || '1').trim(),
-            classNum: String(st.classNum || st.class_num || '1').trim(),
-            role: st.role || 'student'
-          });
-          if (this.onStudentLoadedCallback) {
-            this.onStudentLoadedCallback(this.currentUser);
+      if (!this._messageListenerBound) {
+        this._messageListenerBound = true;
+        window.addEventListener('message', (event) => {
+          if (!event.data || typeof event.data !== 'object') return;
+          if (event.data.type === 'MATH_LMS_INIT_STUDENT' && event.data.student) {
+            const st = event.data.student;
+            const normId = normalizeGrade1StudentId(st.id) || String(st.id || '').trim();
+            this.setCurrentUser({
+              id: normId,
+              name: String(st.name || '').trim(),
+              grade: String(st.grade || '1').trim(),
+              classNum: String(st.classNum || st.class_num || '1').trim(),
+              role: st.role || 'student'
+            });
+            if (this.onStudentLoadedCallback) {
+              this.onStudentLoadedCallback(this.currentUser);
+            }
           }
-        }
-      });
+        });
+      }
 
       if (window.parent && window.parent !== window) {
         try {
@@ -173,7 +367,7 @@
     },
 
     setUnitId(unitId) {
-      if (unitId) this.unitId = String(unitId).toLowerCase();
+      if (unitId) this.unitId = normalizeUnitId(unitId, this.unitId);
     },
 
     getCurrentUserFromCache() {
@@ -201,9 +395,13 @@
     logout() {
       this.stopTeacherCommandSync();
       this.stopUnlockBoundarySync();
+      this.stopClassMonitoringSync();
       this.setCurrentUser(null);
     },
 
+    // =========================================================================
+    // 1. Dual-Backend Authentication (Grade 1 -> Firebase Firestore, Grade 2 -> Supabase)
+    // =========================================================================
     async loginStudent(studentId, password) {
       const cleanId = String(studentId || '').trim();
       const cleanPw = String(password || '').trim();
@@ -213,8 +411,7 @@
       }
 
       // Teacher Master Passwords
-      if (cleanPw === '260523' || cleanPw === '260831' || cleanPw === '661227' ||
-          cleanId === '260523' || cleanId === '260831' || cleanId === '661227') {
+      if (isTeacherMasterCredential(cleanId, cleanPw)) {
         const masterUser = {
           id: '260523',
           name: '임종윤 선생님',
@@ -226,7 +423,96 @@
         return { success: true, user: masterUser, message: '선생님 마스터 비밀번호로 인증되었습니다.' };
       }
 
-      // Supabase Direct Query with automatic transient-error retry + REST fallback (if CDN blocked/slow)
+      const normG1Id = normalizeGrade1StudentId(cleanId);
+      if (normG1Id) {
+        return await this._loginGrade1Firebase(normG1Id, cleanPw);
+      }
+
+      // Non-Grade-1 (e.g. Grade 2 2xxxx): preserve Supabase authentication untouched
+      return await this._loginGrade2Supabase(cleanId, cleanPw);
+    },
+
+    async _loginGrade1Firebase(normId, cleanPw) {
+      let dbError = null;
+      let studentRow = null;
+      let dbResponded = false;
+
+      const queryOnce = async () => {
+        // Fast path: direct Firestore REST single-doc GET (no SDK bootstrap wait on cold login!)
+        // or Modular SDK if already warm. Both hit the exact same Seoul asia-northeast3 endpoint.
+        if (firebaseBundle && firebaseBundle.db) {
+          const { db, fs } = firebaseBundle;
+          const raced = await withTimeout(fs.getDoc(fs.doc(db, 'g1_students', normId)), DEFAULT_FETCH_TIMEOUT_MS, { __err: new Error('Firestore timeout') });
+          if (raced.__timedOut) {
+            const e = new Error('Firestore request timeout');
+            e.name = 'AbortError';
+            throw e;
+          }
+          const snap = raced.value;
+          return snap && snap.exists() ? snap.data() : null;
+        }
+        return await firestoreRestGet('g1_students', normId, DEFAULT_FETCH_TIMEOUT_MS);
+      };
+
+      const startedAt = Date.now();
+      for (let attempt = 0; attempt <= AUTH_RETRY_DELAYS_MS.length; attempt++) {
+        try {
+          studentRow = await queryOnce();
+          dbResponded = true;
+          dbError = null;
+          break;
+        } catch (err) {
+          dbError = err;
+          console.warn(`[LMSIntegration-Firebase] Login attempt ${attempt + 1} failed:`, err);
+          const withinBudget = (Date.now() - startedAt) < AUTH_RETRY_BUDGET_MS;
+          if (attempt < AUTH_RETRY_DELAYS_MS.length && withinBudget && isTransientError(err)) {
+            await new Promise((r) => setTimeout(r, AUTH_RETRY_DELAYS_MS[attempt]));
+            continue;
+          }
+          break;
+        }
+      }
+
+      if (dbResponded) {
+        if (studentRow) {
+          if (String(studentRow.password || '').trim() === cleanPw) {
+            const userObj = {
+              id: String(studentRow.id || normId).trim(),
+              name: String(studentRow.name || `학생 ${normId}`).trim(),
+              grade: '1',
+              classNum: String(studentRow.class_num || normId.slice(2, 3) || '1'),
+              role: 'student'
+            };
+            this.setCurrentUser(userObj);
+            // Warm up Firebase Modular SDK in background for real-time onSnapshot listeners
+            getFirebase().catch(() => {});
+            return { success: true, user: userObj, message: `환영합니다, ${userObj.name}님!` };
+          }
+          return { success: false, errorType: 'invalid_password', message: '비밀번호가 일치하지 않습니다.' };
+        }
+        return {
+          success: false,
+          errorType: 'not_found',
+          message: '영서중 수학 LMS DB에 등록되지 않은 학번이거나 비밀번호가 올바르지 않습니다.'
+        };
+      }
+
+      if (dbError) {
+        return {
+          success: false,
+          errorType: 'network',
+          message: '서버 응답이 지연되고 있습니다. 와이파이 연결을 확인한 뒤 잠시 후 다시 로그인해 주세요.'
+        };
+      }
+
+      return {
+        success: false,
+        errorType: 'not_found',
+        message: '영서중 수학 LMS DB에 등록되지 않은 학번이거나 비밀번호가 올바르지 않습니다.'
+      };
+    },
+
+    async _loginGrade2Supabase(cleanId, cleanPw) {
       let dbError = null;
       let studentRow = null;
       let dbResponded = false;
@@ -245,15 +531,14 @@
           }
           return data || null;
         }
-        // Fallback to native fetch REST query if jsDelivr @supabase/supabase-js CDN failed to load
-        const rows = await directRestSelect(
+        const rows = await directSupabaseRestSelect(
           `students?select=id,name,password,grade,class_num&id=eq.${encodeURIComponent(cleanId)}&limit=1`,
           DEFAULT_FETCH_TIMEOUT_MS
         );
         return (Array.isArray(rows) && rows.length > 0) ? rows[0] : null;
       };
 
-      const loginStartedAt = Date.now();
+      const startedAt = Date.now();
       for (let attempt = 0; attempt <= AUTH_RETRY_DELAYS_MS.length; attempt++) {
         try {
           studentRow = await queryStudentOnce();
@@ -262,8 +547,8 @@
           break;
         } catch (err) {
           dbError = err;
-          console.warn(`[LMSIntegration-G1] Supabase login attempt ${attempt + 1} failed:`, err);
-          const withinBudget = (Date.now() - loginStartedAt) < AUTH_RETRY_BUDGET_MS;
+          console.warn(`[LMSIntegration-Supabase] Grade 2 login attempt ${attempt + 1} failed:`, err);
+          const withinBudget = (Date.now() - startedAt) < AUTH_RETRY_BUDGET_MS;
           if (attempt < AUTH_RETRY_DELAYS_MS.length && withinBudget && isTransientError(err)) {
             await new Promise((r) => setTimeout(r, AUTH_RETRY_DELAYS_MS[attempt]));
             continue;
@@ -272,35 +557,32 @@
         }
       }
 
-      if (dbResponded) {
-        if (studentRow) {
-          if (String(studentRow.password).trim() === cleanPw) {
-            const userObj = {
-              id: String(studentRow.id).trim(),
-              name: String(studentRow.name || `학생 ${cleanId}`).trim(),
-              grade: String(studentRow.grade || '1'),
-              classNum: String(studentRow.class_num || cleanId.slice(2, 3) || '1'),
-              role: 'student'
-            };
-            this.setCurrentUser(userObj);
-            return { success: true, user: userObj, message: `환영합니다, ${userObj.name}님!` };
-          } else {
-            return { success: false, errorType: 'invalid_password', message: '비밀번호가 일치하지 않습니다.' };
-          }
+      if (dbResponded && studentRow) {
+        if (String(studentRow.password || '').trim() === cleanPw) {
+          const userObj = {
+            id: String(studentRow.id).trim(),
+            name: String(studentRow.name || `학생 ${cleanId}`).trim(),
+            grade: String(studentRow.grade || '2'),
+            classNum: String(studentRow.class_num || cleanId.slice(2, 3) || '1'),
+            role: 'student'
+          };
+          this.setCurrentUser(userObj);
+          return { success: true, user: userObj, message: `환영합니다, ${userObj.name}님!` };
         }
+        return { success: false, errorType: 'invalid_password', message: '비밀번호가 일치하지 않습니다.' };
       }
 
-      // Fallback cache check (only if pre-populated mathlab_students_cache exists)
+      // Fallback cache check (if mathlab_students_cache exists)
       try {
         const cachedStudentsRaw = localStorage.getItem('mathlab_students_cache');
         if (cachedStudentsRaw) {
           const cachedStudents = JSON.parse(cachedStudentsRaw);
-          const matched = cachedStudents.find(s => String(s.id).trim() === cleanId);
+          const matched = cachedStudents.find((s) => String(s.id).trim() === cleanId);
           if (matched && String(matched.password).trim() === cleanPw) {
             const userObj = {
               id: matched.id,
               name: matched.name,
-              grade: String(matched.grade || '1'),
+              grade: String(matched.grade || '2'),
               classNum: String(matched.classNum || cleanId.slice(2, 3) || '1'),
               role: 'student'
             };
@@ -318,16 +600,20 @@
         };
       }
 
-      return { success: false, errorType: 'not_found', message: '영서중 수학 LMS DB에 등록되지 않은 학번이거나 비밀번호가 올바르지 않습니다.' };
+      return {
+        success: false,
+        errorType: 'not_found',
+        message: '영서중 수학 LMS DB에 등록되지 않은 학번이거나 비밀번호가 올바르지 않습니다.'
+      };
     },
 
-    /**
-     * Load student's saved progress from Supabase DB + localStorage, isolated by unitId (u1, u2, u3, u4, u5)
-     */
+    // =========================================================================
+    // 2. Grade 1 Student Progress Load & Upsert (Firebase Firestore: 1 doc per unit+student)
+    // =========================================================================
     async loadStudentProgress(studentId, targetUnitId) {
       if (!studentId) return { lastSubStep: '0-1', completedSteps: [], visitedSteps: [] };
-      const cleanId = String(studentId).trim();
-      const uId = String(targetUnitId || this.unitId || 'u1').toLowerCase();
+      const uId = normalizeUnitId(targetUnitId, this.unitId);
+      const cleanId = normalizeGrade1StudentId(studentId) || String(studentId).trim();
       const localCacheKey = `${LOCAL_CACHE_PROGRESS_PREFIX}${uId}_${cleanId}`;
       const localProg = this.getProgressFromLocal(localCacheKey) || { lastSubStep: '0-1', completedSteps: [], visitedSteps: [] };
 
@@ -335,88 +621,56 @@
       const visitedSet = new Set(Array.isArray(localProg.visitedSteps) ? localProg.visitedSteps : []);
       if (localProg.lastSubStep) visitedSet.add(localProg.lastSubStep);
 
-      let dbLatestCompletedStep = null;
-      let dbLatestAnyStep = null;
-      let dbUpdatedAt = localProg.updatedAt || '';
+      let dbLastStep = null;
+      let dbUpdatedAt = null;
+      const docId = `${uId}_${cleanId}`;
 
-      // Query Supabase Activity Submissions (narrow projection + PK order + 6s hard fallback so login never stalls)
-      const sb = getSupabase();
-      if (sb) {
+      if (/^1[0-9]{4}$/.test(cleanId)) {
         try {
-          const queryPromise = sb
-            .from('activity_submissions')
-            .select('id, activity_title, answer_text, score, submitted_at')
-            .eq('student_id', cleanId)
-            .eq('grade', 1)
-            .order('id', { ascending: false })
-            .limit(200);
-          const race = await withTimeout(queryPromise, 6000, { data: null, error: { message: 'timeout' } });
-          const { data, error } = race.__timedOut ? { data: null, error: { message: 'timeout' } } : (race.value || {});
+          let docData = null;
+          if (firebaseBundle && firebaseBundle.db) {
+            const { db, fs } = firebaseBundle;
+            const raced = await withTimeout(fs.getDoc(fs.doc(db, 'g1_progress', docId)), 5500, null);
+            if (!raced.__timedOut && raced.value && raced.value.exists()) {
+              docData = raced.value.data();
+            }
+          } else {
+            docData = await firestoreRestGet('g1_progress', docId, 5500);
+          }
 
-          if (!error && Array.isArray(data) && data.length > 0) {
-            data.forEach((sub) => {
-              const title = String(sub.activity_title || '');
-              const ansTxt = String(sub.answer_text || '');
-              const scoreNum = Number(sub.score || 0);
-
-              // Unit Matching Check
-              let isMatch = false;
-              if (uId === 'u1' || uId === 'unit1') {
-                isMatch = title.includes('소인수분해') || title.includes('[중1-1') || title.includes('u1');
-              } else if (uId === 'u2' || uId === 'unit2') {
-                isMatch = title.includes('정수와 유리수') || title.includes('[중1-2') || title.includes('u2');
-              } else if (uId === 'u3' || uId === 'unit3') {
-                isMatch = title.includes('문자와 식') || title.includes('[중1-3') || title.includes('u3');
-              } else if (uId === 'u4' || uId === 'unit4') {
-                isMatch = title.includes('좌표평면') || title.includes('[중1-4') || title.includes('u4') ||
-                          (!title.includes('소인수분해') && !title.includes('정수와 유리수') && !title.includes('문자와 식') && !title.includes('도형의 기초') && !title.includes('[중1-1') && !title.includes('[중1-2') && !title.includes('[중1-3') && !title.includes('[중1-5'));
-              } else if (uId === 'u5' || uId === 'unit5') {
-                isMatch = title.includes('도형의 기초') || title.includes('[중1-5') || title.includes('u5');
-              }
-
-              if (isMatch) {
-                const isHintOrCmd = title.includes('원격 힌트') || title.includes('원격 패스 명령');
-                if (isHintOrCmd) return;
-                const s = this.extractSubStepFromTitle(title);
-                if (s) {
-                  visitedSet.add(s);
-                  if (!dbLatestAnyStep) dbLatestAnyStep = s;
-                  if (scoreNum >= 100 || title.includes('교사 패스') || title.includes('원격 패스')) {
-                    completedSet.add(s);
-                    if (!dbLatestCompletedStep) dbLatestCompletedStep = s;
-                  }
+          if (docData) {
+            if (Array.isArray(docData.completedSteps)) {
+              docData.completedSteps.forEach((c) => {
+                if (typeof c === 'string' && c.trim()) {
+                  completedSet.add(c.trim());
+                  visitedSet.add(c.trim());
                 }
-                // Parse embedded progress tag [진도:0-1,0-2,...] if present in answer_text
-                const progTagMatch = ansTxt.match(/\[진도:([0-9,\-\s]+)\]/);
-                if (progTagMatch && progTagMatch[1]) {
-                  progTagMatch[1].split(',').map(x => x.trim()).filter(Boolean).forEach(code => {
-                    completedSet.add(code);
-                    visitedSet.add(code);
-                  });
-                }
-              }
-            });
-
-            if (data[0] && data[0].submitted_at) {
-              dbUpdatedAt = data[0].submitted_at;
+              });
+              this._cloudCompletedMap[docId] = new Set(docData.completedSteps.filter((c) => typeof c === 'string' && c.trim()));
+            }
+            if (typeof docData.lastSubStep === 'string' && docData.lastSubStep.trim()) {
+              dbLastStep = docData.lastSubStep.trim();
+              visitedSet.add(dbLastStep);
+            }
+            if (docData.updatedAt) {
+              dbUpdatedAt = String(docData.updatedAt);
             }
           }
-        } catch (sbErr) {
-          console.warn('[Supabase DB] Error loading student progress:', sbErr);
+        } catch (err) {
+          console.warn('[Firebase DB] Error loading student progress:', err);
         }
       }
 
       const mergedCompleted = Array.from(completedSet);
       const mergedVisited = Array.from(visitedSet);
 
-      // Determine best lastSubStep: prefer non-'0-1' local lastSubStep, or dbLatestCompletedStep, or dbLatestAnyStep
       let resolvedLastStep = '0-1';
-      if (localProg.lastSubStep && localProg.lastSubStep !== '0-1') {
+      if (dbLastStep && dbLastStep !== '0-1') {
+        resolvedLastStep = dbLastStep;
+      } else if (localProg.lastSubStep && localProg.lastSubStep !== '0-1') {
         resolvedLastStep = localProg.lastSubStep;
-      } else if (dbLatestCompletedStep) {
-        resolvedLastStep = dbLatestCompletedStep;
-      } else if (dbLatestAnyStep && dbLatestAnyStep !== '0-1') {
-        resolvedLastStep = dbLatestAnyStep;
+      } else if (dbLastStep) {
+        resolvedLastStep = dbLastStep;
       } else if (localProg.lastSubStep) {
         resolvedLastStep = localProg.lastSubStep;
       }
@@ -428,88 +682,108 @@
         updatedAt: dbUpdatedAt || new Date().toISOString()
       };
       this.saveProgressToLocal(localCacheKey, progressObj);
-      console.log(`🌐 [LMSIntegration] Loaded progress for ${cleanId} (${uId}):`, progressObj);
+      console.log(`🔥 [Firebase LMS] Loaded progress for ${cleanId} (${uId}): ${mergedCompleted.length} completed, last=${resolvedLastStep}`);
       return progressObj;
     },
 
-    lastSavedRemoteSig: '',
-    lastSavedRemoteTime: 0,
-
-    /**
-     * Save student progress to Supabase DB + localStorage, isolated by unitId (u1, u2, u3, u4, u5)
-     */
     async saveStudentProgress(subStepCode, data = {}, targetUnitId) {
-      const uId = String(targetUnitId || this.unitId || 'u1').toLowerCase();
-      let cleanId = '10101';
+      const uId = normalizeUnitId(targetUnitId, this.unitId);
+      let rawId = '10101';
       let studentName = '학생';
       let classNum = 1;
 
       const activeUser = this.currentUser || this.getCurrentUserFromCache();
       if (data.studentId) {
-        cleanId = String(data.studentId).trim();
-        studentName = data.studentName || ((activeUser && String(activeUser.id) === cleanId) ? activeUser.name : `학생 ${cleanId}`);
-        classNum = parseInt(data.classNum || cleanId.slice(2, 3)) || 1;
+        rawId = String(data.studentId).trim();
+        studentName = data.studentName || ((activeUser && String(activeUser.id) === rawId) ? activeUser.name : `학생 ${rawId}`);
+        classNum = clampInt(data.classNum || rawId.slice(2, 3), 1, 15, 1);
       } else if (activeUser && activeUser.id) {
-        cleanId = String(activeUser.id).trim();
-        studentName = activeUser.name || `학생 ${cleanId}`;
-        classNum = parseInt(activeUser.classNum || cleanId.slice(2, 3)) || 1;
+        rawId = String(activeUser.id).trim();
+        studentName = activeUser.name || `학생 ${rawId}`;
+        classNum = clampInt(activeUser.classNum || rawId.slice(2, 3), 1, 15, 1);
       }
 
-      if (cleanId === '260523' || cleanId === '260831' || cleanId === '661227') {
+      if (isTeacherMasterCredential(rawId, '')) {
         return { lastSubStep: subStepCode || '0-1', completedSteps: Array.isArray(data.completedSteps) ? data.completedSteps : [], visitedSteps: [] };
       }
 
+      const cleanId = normalizeGrade1StudentId(rawId) || rawId;
+      const docId = `${uId}_${cleanId}`;
       const localCacheKey = `${LOCAL_CACHE_PROGRESS_PREFIX}${uId}_${cleanId}`;
       const existing = this.getProgressFromLocal(localCacheKey) || { lastSubStep: '0-1', completedSteps: [], visitedSteps: [] };
       const completedSet = new Set(Array.isArray(existing.completedSteps) ? existing.completedSteps : []);
       const visitedSet = new Set(Array.isArray(existing.visitedSteps) ? existing.visitedSteps : []);
 
+      // Merge cloud-known completed steps so completedSteps is always monotonic
+      const cloudSet = this._cloudCompletedMap[docId];
+      if (cloudSet) {
+        cloudSet.forEach((c) => completedSet.add(c));
+      }
+
       if (Array.isArray(data.completedSteps)) {
-        data.completedSteps.forEach(c => { if (c) { completedSet.add(c); visitedSet.add(c); } });
-      }
-      if (subStepCode) {
-        visitedSet.add(subStepCode);
+        data.completedSteps.forEach((c) => {
+          const s = String(c || '').trim();
+          if (s && s.length <= 24) {
+            completedSet.add(s);
+            visitedSet.add(s);
+          }
+        });
       }
 
-      const score = typeof data.score === 'number' ? data.score : 0;
+      const safeStep = String(subStepCode || existing.lastSubStep || '0-1').trim().slice(0, 24) || '0-1';
+      visitedSet.add(safeStep);
+
+      const score = clampInt(typeof data.score === 'number' ? Math.round(data.score) : 0, 0, 100, 0);
       const isCompletedSubmission = (score >= 100 || data.completed === true);
-      if (subStepCode && isCompletedSubmission) {
-        completedSet.add(subStepCode);
+      if (isCompletedSubmission) {
+        completedSet.add(safeStep);
       }
 
-      const updatedCompleted = Array.from(completedSet);
+      const updatedCompleted = Array.from(completedSet).filter((c) => typeof c === 'string' && c.length >= 1 && c.length <= 24).slice(0, 150);
       const updatedVisited = Array.from(visitedSet);
+      const nowIso = new Date().toISOString();
 
       const progressObj = {
-        lastSubStep: subStepCode || existing.lastSubStep || '0-1',
+        lastSubStep: safeStep,
         completedSteps: updatedCompleted,
         visitedSteps: updatedVisited,
-        updatedAt: new Date().toISOString()
+        updatedAt: nowIso
       };
 
-      // 1. Always save to local cache immediately
+      // 1. Always save locally first
       this.saveProgressToLocal(localCacheKey, progressObj);
+      this._cloudCompletedMap[docId] = new Set(updatedCompleted);
 
-      // If navigation-only or skipRemote flag is set, do not insert score=0 rows into Supabase
       if (data.skipRemote || data.isNavigationOnly) {
         return progressObj;
       }
 
-      // 2. Unit Title Formatting
-      let unitPrefix = '[중1-1 소인수분해]';
-      if (uId === 'u2' || uId === 'unit2') unitPrefix = '[중1-2 정수와 유리수]';
-      else if (uId === 'u3' || uId === 'unit3') unitPrefix = '[중1-3 문자와 식]';
-      else if (uId === 'u4' || uId === 'unit4') unitPrefix = '[중1-4 좌표평면]';
-      else if (uId === 'u5' || uId === 'unit5') unitPrefix = '[중1-5 도형의 기초]';
-
-      const activityTitle = data.activityTitle || `${unitPrefix} [단계: ${subStepCode || '0-1'}]`;
-      let answerText = data.answerText || '';
-      if (updatedCompleted.length > 0 && !answerText.includes('[진도:')) {
-        answerText = `${answerText ? answerText + ' ' : (isCompletedSubmission ? '100점 완료 ' : '')}[진도:${updatedCompleted.join(',')}]`;
+      // Only valid 5-digit Grade 1 student IDs write to Firestore g1_progress
+      if (!/^1[0-9]{4}$/.test(cleanId)) {
+        return progressObj;
       }
 
-      // Deduplicate identical remote saves within 3 seconds
-      const remoteSig = `${cleanId}|${uId}|${subStepCode}|${score}|${answerText}`;
+      // Clean answer text (strip legacy [진도:...] suffix to keep Firestore docs ultra-compact)
+      const cleanAnswer = String(data.answerText || '').replace(/\s*\[진도:[^\]]*\]/g, '').trim().slice(0, 3500);
+      let unitPrefix = '[중1-1 소인수분해]';
+      if (uId === 'u2') unitPrefix = '[중1-2 정수와 유리수]';
+      else if (uId === 'u3') unitPrefix = '[중1-3 문자와 식]';
+      else if (uId === 'u4') unitPrefix = '[중1-4 좌표평면]';
+      else if (uId === 'u5') unitPrefix = '[중1-5 도형의 기초]';
+
+      const activityTitle = String(data.activityTitle || `${unitPrefix} [단계: ${safeStep}]`).trim().slice(0, 180);
+
+      let eventType = 'visit';
+      if (isCompletedSubmission || activityTitle.includes('교사 패스') || activityTitle.includes('원격 패스')) {
+        eventType = 'pass';
+      } else if (score === 5 || activityTitle.includes('오답') || cleanAnswer.includes('오답')) {
+        eventType = 'wrong';
+      } else if (score === 30 || activityTitle.includes('작성 중') || activityTitle.includes('자동저장')) {
+        eventType = 'draft';
+      }
+
+      // Deduplicate identical remote writes within 3 seconds
+      const remoteSig = `${cleanId}|${uId}|${safeStep}|${score}|${eventType}|${cleanAnswer}|${updatedCompleted.length}`;
       const nowMs = Date.now();
       if (remoteSig === this.lastSavedRemoteSig && (nowMs - this.lastSavedRemoteTime) < 3000) {
         return progressObj;
@@ -517,39 +791,55 @@
       this.lastSavedRemoteSig = remoteSig;
       this.lastSavedRemoteTime = nowMs;
 
-      const payload = {
-        student_id: cleanId,
-        student_name: studentName,
-        grade: 1,
-        class_num: classNum,
-        activity_title: activityTitle,
-        answer_text: answerText,
-        score: score,
-        submitted_at: new Date().toISOString()
-      };
+      const safeName = String(studentName || `학생 ${cleanId}`).trim().slice(0, 40) || `학생 ${cleanId}`;
 
-      // 3. Save to Supabase
-      const sb = getSupabase();
-      if (sb) {
-        try {
-          await sb.from('activity_submissions').insert(payload);
-          console.log(`🏛️ [Supabase DB] Saved activity for ${cleanId} (${uId}):`, subStepCode, `score=${score}`);
-        } catch (e) {
-          console.warn('[Supabase DB] Save activity error:', e);
+      try {
+        const fb = await getFirebase();
+        if (fb && fb.db) {
+          const { db, fs } = fb;
+          const docRef = fs.doc(db, 'g1_progress', docId);
+          // Use atomic arrayUnion(...) so completedSteps is ALWAYS monotonic across devices/tabs
+          const completedField = updatedCompleted.length > 0 ? fs.arrayUnion(...updatedCompleted) : [];
+          const payload = {
+            unitId: uId,
+            studentId: cleanId,
+            studentName: safeName,
+            grade: 1,
+            classNum: classNum,
+            lastSubStep: safeStep,
+            completedSteps: completedField,
+            latestAnswer: cleanAnswer,
+            latestScore: score,
+            latestEventType: eventType,
+            latestTitle: activityTitle,
+            updatedAt: nowIso
+          };
+
+          if (isCompletedSubmission && cleanAnswer && !safeStep.includes('.')) {
+            payload.passedAnswers = {
+              [safeStep]: cleanAnswer.slice(0, 200)
+            };
+          }
+
+          await fs.setDoc(docRef, payload, { merge: true });
+          console.log(`🔥 [Firebase DB] Upserted g1_progress/${docId}: step=${safeStep}, score=${score}, event=${eventType}`);
         }
+      } catch (e) {
+        console.warn('[Firebase DB] Save progress error:', e);
       }
 
       if (window.parent && window.parent !== window) {
         try {
           window.parent.postMessage({
             type: 'MATH_LMS_SUBMIT',
-            activityTitle: payload.activity_title,
-            answerText: payload.answer_text,
-            score: payload.score,
-            submittedAt: payload.submitted_at
+            activityTitle: activityTitle,
+            answerText: cleanAnswer,
+            score: score,
+            submittedAt: nowIso
           }, '*');
         } catch (e) {}
       }
+
       return progressObj;
     },
 
@@ -567,13 +857,13 @@
       } catch (e) {}
     },
 
-    /**
-     * Teacher Global Unlock: Saves unit-specific unlock boundary to Supabase DB
-     */
+    // =========================================================================
+    // 3. Teacher Global Unlock Boundary (Firebase Firestore + Real-Time onSnapshot)
+    // =========================================================================
     async saveGlobalUnlockStep(stepCode, targetUnitId) {
-      const uId = String(targetUnitId || this.unitId || 'u1').toLowerCase();
-      const cleanStep = String(stepCode || '0-1').trim();
-      const sysKey = `SYS_UNLOCK_G1_${uId.toUpperCase()}`;
+      const uId = normalizeUnitId(targetUnitId, this.unitId);
+      const cleanStep = String(stepCode || '0-1').trim().slice(0, 24) || '0-1';
+      const nowIso = new Date().toISOString();
 
       this._cachedUnlockStep = cleanStep;
       this._cachedUnlockFetchedAt = Date.now();
@@ -584,52 +874,29 @@
         localStorage.setItem(`redbook_g1_${uId}_global_unlock_step`, cleanStep);
       } catch (e) {}
 
-      const sb = getSupabase();
-      if (sb) {
-        try {
-          // Save primary isolated key
-          await sb.from('activity_submissions').insert({
-            student_id: sysKey,
-            student_name: '교사 관리자',
-            grade: 1,
-            class_num: 0,
-            activity_title: sysKey,
-            answer_text: cleanStep,
-            score: 100,
-            submitted_at: new Date().toISOString()
-          });
-
-          // If u4, also update SYS_UNLOCK_G1 for backwards compatibility
-          if (uId === 'u4') {
-            await sb.from('activity_submissions').insert({
-              student_id: 'SYS_UNLOCK_G1',
-              student_name: '교사 관리자',
-              grade: 1,
-              class_num: 0,
-              activity_title: 'SYS_UNLOCK_G1',
-              answer_text: cleanStep,
-              score: 100,
-              submitted_at: new Date().toISOString()
-            });
-          }
-
-          console.log(`🏛️ [Supabase DB] Saved unlock boundary for ${uId} (${sysKey}):`, cleanStep);
-        } catch (e) {
-          console.warn('[Supabase DB] Save unlock step error:', e);
+      try {
+        const fb = await getFirebase();
+        if (fb && fb.db) {
+          const { db, fs } = fb;
+          await fs.setDoc(
+            fs.doc(db, 'g1_config', `unlock_${uId}`),
+            {
+              unitId: uId,
+              stepCode: cleanStep,
+              updatedAt: nowIso,
+              updatedBy: 'teacher'
+            },
+            { merge: true }
+          );
+          console.log(`🔥 [Firebase DB] Saved unlock boundary g1_config/unlock_${uId}:`, cleanStep);
         }
+      } catch (e) {
+        console.warn('[Firebase DB] Save unlock step error:', e);
       }
     },
 
-    /**
-     * Teacher Global Unlock: Loads unit-specific unlock boundary from Supabase DB
-     */
-    _cachedUnlockStep: null,
-    _cachedUnlockFetchedAt: 0,
-    _cachedUnlockUnit: null,
-
     async loadGlobalUnlockStep(targetUnitId, options = {}) {
-      const uId = String(targetUnitId || this.unitId || 'u1').toLowerCase();
-      const sysKey = `SYS_UNLOCK_G1_${uId.toUpperCase()}`;
+      const uId = normalizeUnitId(targetUnitId, this.unitId);
       const forceRefresh = !!(options && options.force);
 
       let localSaved = '0-1';
@@ -637,68 +904,42 @@
         localSaved = localStorage.getItem(`redbook_g1_${uId}_global_unlock_step`) || '0-1';
       } catch (e) {}
 
-      // Reuse fresh in-memory unlock boundary within 10s unless force-refreshed (avoids duplicate login round-trip)
       if (!forceRefresh && this._cachedUnlockStep && this._cachedUnlockUnit === uId && (Date.now() - this._cachedUnlockFetchedAt) < 10000) {
         return this._cachedUnlockStep;
       }
 
-      const sb = getSupabase();
-      if (sb) {
-        try {
-          const q1 = sb
-            .from('activity_submissions')
-            .select('answer_text')
-            .eq('student_id', sysKey)
-            .order('id', { ascending: false })
-            .limit(1);
-          const race1 = await withTimeout(q1, 5000, { data: null, error: { message: 'timeout' } });
-          const { data, error } = race1.__timedOut ? { data: null, error: { message: 'timeout' } } : (race1.value || {});
-
-          if (!error && Array.isArray(data) && data.length > 0 && data[0].answer_text) {
-            const dbStep = String(data[0].answer_text).trim();
-            if (dbStep) {
-              this._cachedUnlockStep = dbStep;
-              this._cachedUnlockFetchedAt = Date.now();
-              this._cachedUnlockUnit = uId;
-              try { localStorage.setItem(`redbook_g1_${uId}_global_unlock_step`, dbStep); } catch (e) {}
-              return dbStep;
-            }
+      try {
+        let docData = null;
+        if (firebaseBundle && firebaseBundle.db) {
+          const { db, fs } = firebaseBundle;
+          const raced = await withTimeout(fs.getDoc(fs.doc(db, 'g1_config', `unlock_${uId}`)), 5000, null);
+          if (!raced.__timedOut && raced.value && raced.value.exists()) {
+            docData = raced.value.data();
           }
-
-          // Fallback for coordinate unit u4 to SYS_UNLOCK_G1 (only when primary query succeeded with 0 rows)
-          if (!error && uId === 'u4') {
-            const q2 = sb
-              .from('activity_submissions')
-              .select('answer_text')
-              .eq('student_id', 'SYS_UNLOCK_G1')
-              .order('id', { ascending: false })
-              .limit(1);
-            const race2 = await withTimeout(q2, 4000, { data: null, error: { message: 'timeout' } });
-            const { data: legacyData, error: legacyErr } = race2.__timedOut ? { data: null, error: { message: 'timeout' } } : (race2.value || {});
-
-            if (!legacyErr && Array.isArray(legacyData) && legacyData.length > 0 && legacyData[0].answer_text) {
-              const legacyStep = String(legacyData[0].answer_text).trim();
-              if (legacyStep) {
-                this._cachedUnlockStep = legacyStep;
-                this._cachedUnlockFetchedAt = Date.now();
-                this._cachedUnlockUnit = uId;
-                return legacyStep;
-              }
-            }
-          }
-        } catch (e) {
-          console.warn('[Supabase DB] Load unlock step error:', e);
+        } else {
+          docData = await firestoreRestGet('g1_config', `unlock_${uId}`, 5000);
         }
+
+        if (docData && typeof docData.stepCode === 'string' && docData.stepCode.trim()) {
+          const dbStep = docData.stepCode.trim();
+          this._cachedUnlockStep = dbStep;
+          this._cachedUnlockFetchedAt = Date.now();
+          this._cachedUnlockUnit = uId;
+          try { localStorage.setItem(`redbook_g1_${uId}_global_unlock_step`, dbStep); } catch (e) {}
+          return dbStep;
+        }
+      } catch (e) {
+        console.warn('[Firebase DB] Load unlock step error:', e);
       }
 
       return localSaved;
     },
 
-    lastKnownUnlockStep: null,
-    unlockSyncIntervalId: null,
-    unlockSyncInFlight: false,
-
     stopUnlockBoundarySync() {
+      if (this.unlockSyncUnsub) {
+        try { this.unlockSyncUnsub(); } catch (e) {}
+        this.unlockSyncUnsub = null;
+      }
       if (this.unlockSyncIntervalId) {
         clearInterval(this.unlockSyncIntervalId);
         this.unlockSyncIntervalId = null;
@@ -707,33 +948,66 @@
     },
 
     startUnlockBoundarySync(onUpdateCallback, intervalMs = 15000, targetUnitId) {
-      const uId = String(targetUnitId || this.unitId || 'u1').toLowerCase();
-      const safeInterval = Math.max(12000, Number(intervalMs) || 15000);
+      const uId = normalizeUnitId(targetUnitId, this.unitId);
       this.stopUnlockBoundarySync();
-      this.unlockSyncIntervalId = setInterval(async () => {
-        if (this.unlockSyncInFlight) return;
-        if (typeof document !== 'undefined' && document.hidden) return;
-        this.unlockSyncInFlight = true;
-        try {
-          const latestStep = await this.loadGlobalUnlockStep(uId, { force: true });
-          if (latestStep && latestStep !== this.lastKnownUnlockStep) {
-            this.lastKnownUnlockStep = latestStep;
-            if (typeof onUpdateCallback === 'function') {
-              onUpdateCallback(latestStep);
+
+      // Primary: True real-time Firestore onSnapshot listener (0.2s instant push, zero polling!)
+      const startRealtime = async () => {
+        const fb = await getFirebase();
+        if (fb && fb.db) {
+          const { db, fs } = fb;
+          const ref = fs.doc(db, 'g1_config', `unlock_${uId}`);
+          this.unlockSyncUnsub = fs.onSnapshot(
+            ref,
+            (snap) => {
+              if (!snap.exists()) return;
+              const d = snap.data();
+              const latestStep = d && typeof d.stepCode === 'string' ? d.stepCode.trim() : '';
+              if (!latestStep) return;
+
+              this._cachedUnlockStep = latestStep;
+              this._cachedUnlockFetchedAt = Date.now();
+              this._cachedUnlockUnit = uId;
+              try { localStorage.setItem(`redbook_g1_${uId}_global_unlock_step`, latestStep); } catch (e) {}
+
+              if (latestStep !== this.lastKnownUnlockStep) {
+                this.lastKnownUnlockStep = latestStep;
+                if (typeof onUpdateCallback === 'function') {
+                  onUpdateCallback(latestStep);
+                }
+              }
+            },
+            (err) => {
+              console.warn('[Firebase DB] unlock onSnapshot warning:', err);
             }
-          }
-        } catch (e) {
-        } finally {
-          this.unlockSyncInFlight = false;
+          );
+          return;
         }
-      }, safeInterval);
+
+        // Fallback if CDN blocked: lightweight REST polling
+        const safeInterval = Math.max(15000, Number(intervalMs) || 15000);
+        this.unlockSyncIntervalId = setInterval(async () => {
+          if (this.unlockSyncInFlight) return;
+          if (typeof document !== 'undefined' && document.hidden) return;
+          this.unlockSyncInFlight = true;
+          try {
+            const latestStep = await this.loadGlobalUnlockStep(uId, { force: true });
+            if (latestStep && latestStep !== this.lastKnownUnlockStep) {
+              this.lastKnownUnlockStep = latestStep;
+              if (typeof onUpdateCallback === 'function') onUpdateCallback(latestStep);
+            }
+          } catch (e) {
+          } finally {
+            this.unlockSyncInFlight = false;
+          }
+        }, safeInterval);
+      };
+
+      startRealtime();
     },
 
-    autoSaveIntervalId: null,
-    lastAutoSaveSig: '',
-
     startPeriodicAutoSave(getFormStateFn, intervalMs = 15000, targetUnitId) {
-      const uId = String(targetUnitId || this.unitId || 'u1').toLowerCase();
+      const uId = normalizeUnitId(targetUnitId, this.unitId);
       if (this.autoSaveIntervalId) {
         clearInterval(this.autoSaveIntervalId);
       }
@@ -761,9 +1035,9 @@
       }, intervalMs);
     },
 
-    /**
-     * Format ISO timestamp into Korean relative time label
-     */
+    // =========================================================================
+    // 4. Helper Formatters (Preserved for Full Compatibility)
+    // =========================================================================
     formatRelativeTime(isoStr) {
       if (!isoStr) return '미접속';
       const ts = new Date(isoStr).getTime();
@@ -778,230 +1052,196 @@
       return `${diffDay}일 전`;
     },
 
-    /**
-     * Helper: Extract substep code (e.g. '3-12', '5-7') from activity_title across current & legacy formats
-     */
     extractSubStepFromTitle(title) {
       const stripped = String(title || '').replace(/\[중\d-\d[^\]]*\]/g, '').trim();
       const labeled = stripped.match(/(?:단계|작성 중|활동 중|오답 시도|교사 패스|교사 원격 패스)\]?[:\s]+(?:단계\s*)?([0-9]+-[0-9]+)/);
       if (labeled && labeled[1]) return labeled[1];
       const hyphen = stripped.match(/\b([0-9]-[0-9]{1,2})\b/);
       if (hyphen && hyphen[1]) return hyphen[1];
-      // Legacy textbook section format: "4.5 7. [개념 3 ...]" -> "5-7"
       const legacySec = stripped.match(/^\d\.([1-6])\s+(\d{1,2})\./);
       if (legacySec && legacySec[1] && legacySec[2]) return `${legacySec[1]}-${legacySec[2]}`;
-      // Legacy Tab 0 format: "0. 되짚어보기 2 ..." -> "0-2"
       const legacyZero = stripped.match(/^0\.\s*되짚어\s*보기\s*(\d)/);
       if (legacyZero && legacyZero[1]) return `0-${legacyZero[1]}`;
       return null;
     },
 
-    /**
-     * Helper: Does an activity_title belong to targetUnitId?
-     */
     matchesUnitTitle(title, uId) {
+      const normU = normalizeUnitId(uId, 'u4');
       const t = String(title || '');
-      if (uId === 'u1' || uId === 'unit1') {
-        return t.includes('소인수분해') || t.includes('[중1-1') || t.includes('u1');
-      } else if (uId === 'u2' || uId === 'unit2') {
-        return t.includes('정수와 유리수') || t.includes('[중1-2') || t.includes('u2');
-      } else if (uId === 'u3' || uId === 'unit3') {
-        return t.includes('문자와 식') || t.includes('[중1-3') || t.includes('u3');
-      } else if (uId === 'u4' || uId === 'unit4') {
-        return t.includes('좌표평면') || t.includes('[중1-4') || t.includes('u4') ||
-          (!t.includes('소인수분해') && !t.includes('정수와 유리수') && !t.includes('문자와 식') && !t.includes('도형의 기초') &&
-           !t.includes('[중1-1') && !t.includes('[중1-2') && !t.includes('[중1-3') && !t.includes('[중1-5'));
-      } else if (uId === 'u5' || uId === 'unit5') {
-        return t.includes('도형의 기초') || t.includes('[중1-5') || t.includes('u5');
-      }
-      return true;
+      if (normU === 'u1') return t.includes('소인수분해') || t.includes('[중1-1') || t.includes('u1');
+      if (normU === 'u2') return t.includes('정수와 유리수') || t.includes('[중1-2') || t.includes('u2');
+      if (normU === 'u3') return t.includes('문자와 식') || t.includes('[중1-3') || t.includes('u3');
+      if (normU === 'u5') return t.includes('도형의 기초') || t.includes('[중1-5') || t.includes('u5');
+      return t.includes('좌표평면') || t.includes('[중1-4') || t.includes('u4') ||
+        (!t.includes('소인수분해') && !t.includes('정수와 유리수') && !t.includes('문자와 식') && !t.includes('도형의 기초') &&
+         !t.includes('[중1-1') && !t.includes('[중1-2') && !t.includes('[중1-3') && !t.includes('[중1-5'));
     },
 
-    _cachedRosterG1: null,
-    _cachedRosterG1At: 0,
+    // =========================================================================
+    // 5. Teacher 5x5 Live Monitoring (Firestore Roster + Real-Time onSnapshot Cache)
+    // =========================================================================
+    stopClassMonitoringSync() {
+      Object.keys(this._monitorUnsubs).forEach((k) => {
+        try { this._monitorUnsubs[k](); } catch (e) {}
+      });
+      this._monitorUnsubs = {};
+      this._liveProgressCache = {};
+    },
 
-    /**
-     * Teacher 5x5 Live Monitoring: Fetch real registered students + live activity_submissions from Supabase DB
-     */
-    async loadClassMonitoringData(targetUnitId, totalStepsCount = 81) {
-      const uId = String(targetUnitId || this.unitId || 'u4').toLowerCase();
-      const sb = getSupabase();
-      if (!sb) {
-        return { students: [], fetchedAt: new Date().toISOString(), isCloudConnected: false };
+    async _ensureMonitoringStream(uId) {
+      if (this._monitorUnsubs[uId] && this._liveProgressCache[uId]) {
+        return this._liveProgressCache[uId];
       }
+      const fb = await getFirebase();
+      if (!fb || !fb.db) return null;
+      const { db, fs } = fb;
+
+      return await new Promise((resolve) => {
+        let settled = false;
+        const map = new Map();
+        const q = fs.query(fs.collection(db, 'g1_progress'), fs.where('unitId', '==', uId));
+
+        const timer = setTimeout(() => {
+          if (!settled) {
+            settled = true;
+            resolve(map);
+          }
+        }, 6000);
+
+        const unsub = fs.onSnapshot(
+          q,
+          (snap) => {
+            snap.docChanges().forEach((change) => {
+              const d = change.doc.data();
+              const sid = String(d && d.studentId ? d.studentId : '').trim();
+              if (!sid) return;
+              if (change.type === 'removed') {
+                map.delete(sid);
+              } else {
+                map.set(sid, d);
+              }
+            });
+            this._liveProgressCache[uId] = map;
+            const isFromCache = !!(snap.metadata && snap.metadata.fromCache);
+            if (!settled && !isFromCache) {
+              settled = true;
+              clearTimeout(timer);
+              resolve(map);
+            }
+          },
+          (err) => {
+            console.warn('[Firebase DB] monitoring onSnapshot error:', err);
+            if (!settled) {
+              settled = true;
+              clearTimeout(timer);
+              resolve(null);
+            }
+          }
+        );
+
+        this._monitorUnsubs[uId] = unsub;
+      });
+    },
+
+    async loadClassMonitoringData(targetUnitId, totalStepsCount = 81) {
+      const uId = normalizeUnitId(targetUnitId, this.unitId || 'u4');
 
       try {
-        const rosterFresh = Array.isArray(this._cachedRosterG1) && (Date.now() - this._cachedRosterG1At) < 60000;
-        const stuPromise = rosterFresh
-          ? Promise.resolve({ data: this._cachedRosterG1, error: null })
-          : sb.from('students')
-              .select('id, name, grade, class_num')
-              .eq('grade', 1)
-              .order('id', { ascending: true })
-              .limit(500);
+        // 1. Load password-free Grade 1 roster (cached 5 minutes -> 1 doc read per session!)
+        const rosterFresh = Array.isArray(this._cachedRosterG1) && (Date.now() - this._cachedRosterG1At) < 300000;
+        const rosterPromise = rosterFresh
+          ? Promise.resolve(this._cachedRosterG1)
+          : (async () => {
+              const fb = await getFirebase();
+              let rosterDoc = null;
+              if (fb && fb.db) {
+                const snap = await fb.fs.getDoc(fb.fs.doc(fb.db, 'g1_roster', 'grade1'));
+                if (snap.exists()) rosterDoc = snap.data();
+              } else {
+                rosterDoc = await firestoreRestGet('g1_roster', 'grade1', 5000);
+              }
+              const list = (rosterDoc && Array.isArray(rosterDoc.students)) ? rosterDoc.students : [];
+              if (list.length > 0) {
+                this._cachedRosterG1 = list;
+                this._cachedRosterG1At = Date.now();
+              }
+              return list;
+            })();
 
-        const subPromise = sb.from('activity_submissions')
-          .select('id, student_id, student_name, class_num, activity_title, answer_text, score, submitted_at')
-          .eq('grade', 1)
-          .order('id', { ascending: false })
-          .limit(800);
+        // 2. Attach (or reuse) real-time onSnapshot progress cache for unitId -> 0 extra reads on tick!
+        const progressMapPromise = this._ensureMonitoringStream(uId);
 
-        const [stuRes, subRes] = await Promise.all([stuPromise, subPromise]);
-        if (!rosterFresh && !stuRes.error && Array.isArray(stuRes.data)) {
-          this._cachedRosterG1 = stuRes.data;
-          this._cachedRosterG1At = Date.now();
+        const [rosterList, progressMap] = await Promise.all([rosterPromise, progressMapPromise]);
+        if (!progressMap && (!rosterList || rosterList.length === 0)) {
+          return { students: [], fetchedAt: new Date().toISOString(), isCloudConnected: false };
         }
 
         const rosterMap = new Map();
-        const registeredIds = new Set();
-        const isExcludedMonitorId = (sid, isRegistered) => {
-          const s = String(sid || '').trim();
-          const low = s.toLowerCase();
-          if (!s || s.startsWith('SYS_') || s === '260523' || s === '260831' || s === '661227' || low === 'sjylim') return true;
-          // Exclude synthetic QA/verification IDs (95xxx-99xxx) unless explicitly registered in students table
-          if (!isRegistered && /^9[5-9]\d{3}$/.test(s)) return true;
-          return false;
-        };
+        (rosterList || []).forEach((st) => {
+          const sid = String(st.id || '').trim();
+          if (!/^1[0-9]{4}$/.test(sid)) return;
+          const cNum = clampInt(st.class_num || sid.charAt(2), 1, 15, 1);
+          rosterMap.set(sid, {
+            id: sid,
+            name: String(st.name || `학생 ${sid}`).trim(),
+            classNum: cNum,
+            step: '0-1',
+            status: 'inactive',
+            hasActivity: false,
+            completedSteps: [],
+            completedCount: 0,
+            score: 0,
+            wrongCount: 0,
+            ans: '아직 접속 기록 없음',
+            lastSubmittedAt: null,
+            lastActive: '미접속',
+            point: null
+          });
+        });
 
-        // 1. Seed real registered students from Supabase `students` table
-        if (!stuRes.error && Array.isArray(stuRes.data)) {
-          stuRes.data.forEach((st) => {
-            const sid = String(st.id || '').trim();
-            if (isExcludedMonitorId(sid, true)) return;
-            registeredIds.add(sid);
-            const cNum = parseInt(st.class_num || (sid.length >= 3 ? sid.charAt(2) : '1'), 10) || 1;
+        if (progressMap) {
+          progressMap.forEach((doc, sid) => {
+            if (!/^1[0-9]{4}$/.test(sid)) return;
+            const completedSteps = Array.isArray(doc.completedSteps) ? doc.completedSteps : [];
+            const completedSet = new Set(completedSteps);
+            const completedCount = completedSteps.length;
+            const step = String(doc.lastSubStep || '0-1').trim();
+            const progressPct = Math.min(100, Math.round((completedCount / Math.max(1, totalStepsCount)) * 100));
+            const evt = String(doc.latestEventType || 'visit');
+            const isPass = (completedSet.has(step) || evt === 'pass' || Number(doc.latestScore || 0) >= 100);
+            const isWrong = (evt === 'wrong');
+
+            let status = 'active';
+            if (isPass) status = 'submitted';
+            else if (isWrong) status = 'stuck';
+
+            const base = rosterMap.get(sid) || {
+              id: sid,
+              name: String(doc.studentName || `학생 ${sid}`).trim(),
+              classNum: clampInt(doc.classNum || sid.charAt(2), 1, 15, 1)
+            };
+
+            const cleanAns = String(doc.latestAnswer || '').trim();
             rosterMap.set(sid, {
               id: sid,
-              name: String(st.name || `학생 ${sid}`).trim(),
-              classNum: cNum,
-              step: '0-1',
-              stepResolved: false,
-              status: 'inactive',
-              hasActivity: false,
-              completedStepsSet: new Set(),
-              wrongCount: 0,
-              latestEventType: null,
-              ans: '',
-              lastSubmittedAt: null,
-              lastActive: '미접속',
-              score: 0,
-              completedCount: 0,
+              name: base.name || String(doc.studentName || `학생 ${sid}`).trim(),
+              classNum: base.classNum || clampInt(doc.classNum || sid.charAt(2), 1, 15, 1),
+              step: step,
+              status: status,
+              hasActivity: true,
+              completedSteps: completedSteps,
+              completedCount: completedCount,
+              score: progressPct,
+              wrongCount: isWrong ? 1 : 0,
+              ans: cleanAns || '현재 단계 탐색 중',
+              lastSubmittedAt: doc.updatedAt || null,
+              lastActive: this.formatRelativeTime(doc.updatedAt),
               point: null
             });
           });
         }
 
-        // 2. Aggregate live activity_submissions (newest-first)
-        if (!subRes.error && Array.isArray(subRes.data)) {
-          subRes.data.forEach((row) => {
-            const sid = String(row.student_id || '').trim();
-            if (isExcludedMonitorId(sid, registeredIds.has(sid))) return;
-            const title = String(row.activity_title || '');
-            if (!this.matchesUnitTitle(title, uId)) return;
-            if (title.includes('원격 힌트') || title.includes('원격 패스 명령')) return;
-
-            let st = rosterMap.get(sid);
-            if (!st) {
-              const cNum = parseInt(row.class_num || (sid.length >= 3 ? sid.charAt(2) : '1'), 10) || 1;
-              st = {
-                id: sid,
-                name: String(row.student_name || `학생 ${sid}`).trim(),
-                classNum: cNum,
-                step: '0-1',
-                stepResolved: false,
-                status: 'active',
-                hasActivity: false,
-                completedStepsSet: new Set(),
-                wrongCount: 0,
-                latestEventType: null,
-                ans: '',
-                lastSubmittedAt: null,
-                lastActive: '미접속',
-                score: 0,
-                completedCount: 0,
-                point: null
-              };
-              rosterMap.set(sid, st);
-            } else if (row.student_name && (!st.name || st.name.startsWith('학생'))) {
-              st.name = String(row.student_name).trim();
-            }
-
-            const rawAns = String(row.answer_text || '');
-            const cleanAns = rawAns.replace(/\s*\[진도:[^\]]*\]/g, '').trim();
-            const scoreNum = Number(row.score || 0);
-            const stepCode = this.extractSubStepFromTitle(title);
-            const isPass = (scoreNum >= 100 || title.includes('교사 패스') || title.includes('원격 패스'));
-            const isWrong = (title.includes('오답 시도') || scoreNum === 5);
-
-            // First matching row (newest) determines latest timestamp; step resolves from newest row with a valid stepCode
-            if (!st.hasActivity) {
-              st.hasActivity = true;
-              st.lastSubmittedAt = row.submitted_at || null;
-              st.lastActive = this.formatRelativeTime(row.submitted_at);
-              st.latestEventType = isPass ? 'pass' : (isWrong ? 'wrong' : 'active');
-            }
-            if (!st.stepResolved && stepCode) {
-              st.step = stepCode;
-              st.stepResolved = true;
-            }
-
-            // Capture latest meaningful non-placeholder answer text for current step
-            if (!st.ans && cleanAns && cleanAns !== '현재 탐구 진행 중') {
-              st.ans = cleanAns;
-            }
-
-            // Track completed steps from score >= 100 or embedded [진도:...] tag
-            if (isPass && stepCode) {
-              st.completedStepsSet.add(stepCode);
-            }
-            const progTagMatch = rawAns.match(/\[진도:([0-9,\-\s]+)\]/);
-            if (progTagMatch && progTagMatch[1]) {
-              progTagMatch[1].split(',').map(x => x.trim()).filter(Boolean).forEach(c => st.completedStepsSet.add(c));
-            }
-
-            // Count wrong attempts on the student's current active step
-            if (isWrong && stepCode && stepCode === st.step) {
-              st.wrongCount += 1;
-            }
-          });
-        }
-
-        // 3. Finalize computed fields (progress %, status)
-        const list = Array.from(rosterMap.values()).map((st) => {
-          const completedSteps = Array.from(st.completedStepsSet);
-          const completedCount = completedSteps.length;
-          const progressPct = Math.min(100, Math.round((completedCount / Math.max(1, totalStepsCount)) * 100));
-
-          let status = 'inactive';
-          if (st.hasActivity) {
-            if (st.completedStepsSet.has(st.step) || st.latestEventType === 'pass') {
-              status = 'submitted';
-            } else if (st.wrongCount >= 2 || st.latestEventType === 'wrong') {
-              status = 'stuck';
-            } else {
-              status = 'active';
-            }
-          }
-
-          return {
-            id: st.id,
-            name: st.name,
-            classNum: st.classNum,
-            step: st.step,
-            status: status,
-            hasActivity: st.hasActivity,
-            completedSteps: completedSteps,
-            completedCount: completedCount,
-            score: progressPct,
-            wrongCount: st.wrongCount,
-            ans: st.ans || (st.hasActivity ? '현재 단계 탐색 중' : '아직 접속 기록 없음'),
-            lastSubmittedAt: st.lastSubmittedAt,
-            lastActive: st.lastActive,
-            point: st.point
-          };
-        });
-
-        // Sort: active/stuck/submitted students first by latest timestamp desc, then inactive by student ID asc
+        const list = Array.from(rosterMap.values());
         list.sort((a, b) => {
           if (a.hasActivity !== b.hasActivity) return a.hasActivity ? -1 : 1;
           if (a.hasActivity && b.hasActivity) {
@@ -1014,96 +1254,106 @@
 
         return { students: list, fetchedAt: new Date().toISOString(), isCloudConnected: true };
       } catch (err) {
-        console.warn('[LMSIntegration] loadClassMonitoringData error:', err);
+        console.warn('[Firebase DB] loadClassMonitoringData error:', err);
         return { students: [], fetchedAt: new Date().toISOString(), isCloudConnected: false };
       }
     },
 
-    /**
-     * Teacher -> Student: Send a real-time hint message via Supabase DB
-     */
+    // =========================================================================
+    // 6. Teacher -> Student Real-Time Commands (Hints & Remote Pass via onSnapshot)
+    // =========================================================================
     async sendRemoteHint(studentId, hintText, targetUnitId) {
-      const cleanId = String(studentId || '').trim();
-      const cleanHint = String(hintText || '').trim();
+      const cleanId = normalizeGrade1StudentId(studentId);
+      const cleanHint = String(hintText || '').trim().slice(0, 1000);
       if (!cleanId || !cleanHint) return { success: false };
-      const uId = String(targetUnitId || this.unitId || 'u4').toLowerCase();
-      const cmdKey = `SYS_HINT_${uId.toUpperCase()}_${cleanId}`;
-      const sb = getSupabase();
-      if (!sb) return { success: false };
-
-      try {
-        const { error } = await sb.from('activity_submissions').insert({
-          student_id: cmdKey,
-          student_name: '교사 관리자',
-          grade: 1,
-          class_num: 0,
-          activity_title: `[중1-4 좌표평면] [교사 원격 힌트]`,
-          answer_text: cleanHint,
-          score: 100,
-          submitted_at: new Date().toISOString()
-        });
-        if (error) throw error;
-        console.log(`📨 [Supabase DB] Sent remote hint to ${cleanId}:`, cleanHint);
-        return { success: true };
-      } catch (e) {
-        console.warn('[Supabase DB] sendRemoteHint error:', e);
-        return { success: false, error: e };
-      }
-    },
-
-    /**
-     * Teacher -> Student: Remote pass a student's current step via Supabase DB
-     */
-    async sendRemotePass(studentId, stepCode, studentName, targetUnitId) {
-      const cleanId = String(studentId || '').trim();
-      const cleanStep = String(stepCode || '0-1').trim();
-      if (!cleanId || !cleanStep) return { success: false };
-      const uId = String(targetUnitId || this.unitId || 'u4').toLowerCase();
-      const cmdKey = `SYS_PASS_${uId.toUpperCase()}_${cleanId}`;
-      const classNum = parseInt(cleanId.length >= 3 ? cleanId.charAt(2) : '1', 10) || 1;
-      const sb = getSupabase();
-      if (!sb) return { success: false };
-
+      const uId = normalizeUnitId(targetUnitId, this.unitId || 'u4');
       const nowIso = new Date().toISOString();
+
       try {
-        const [r1, r2] = await Promise.all([
-          // 1) Permanent completion row for student progress restoration
-          sb.from('activity_submissions').insert({
-            student_id: cleanId,
-            student_name: studentName || `학생 ${cleanId}`,
-            grade: 1,
-            class_num: classNum,
-            activity_title: `[중1-4 좌표평면] [교사 원격 패스: ${cleanStep}]`,
-            answer_text: '교사 원격 패스 승인 완료',
-            score: 100,
-            submitted_at: nowIso
-          }),
-          // 2) Live command notification row for student's active browser
-          sb.from('activity_submissions').insert({
-            student_id: cmdKey,
-            student_name: '교사 관리자',
-            grade: 1,
-            class_num: 0,
-            activity_title: `[중1-4 좌표평면] [원격 패스 명령]`,
-            answer_text: cleanStep,
-            score: 100,
-            submitted_at: nowIso
-          })
-        ]);
-        if (r1.error) throw r1.error;
-        if (r2.error) throw r2.error;
-        console.log(`✅ [Supabase DB] Sent remote pass to ${cleanId} for step ${cleanStep}`);
+        const fb = await getFirebase();
+        if (!fb || !fb.db) return { success: false };
+        const { db, fs } = fb;
+        await fs.setDoc(
+          fs.doc(db, 'g1_commands', `${uId}_${cleanId}`),
+          {
+            unitId: uId,
+            studentId: cleanId,
+            hintText: cleanHint,
+            hintAt: nowIso,
+            hintId: Date.now(),
+            updatedAt: nowIso
+          },
+          { merge: true }
+        );
+        console.log(`📨 [Firebase DB] Sent remote hint to ${cleanId} (${uId}):`, cleanHint);
         return { success: true };
       } catch (e) {
-        console.warn('[Supabase DB] sendRemotePass error:', e);
+        console.warn('[Firebase DB] sendRemoteHint error:', e);
         return { success: false, error: e };
       }
     },
 
-    teacherCommandIntervalId: null,
-    teacherCommandInFlight: false,
+    async sendRemotePass(studentId, stepCode, studentName, targetUnitId) {
+      const cleanId = normalizeGrade1StudentId(studentId);
+      const cleanStep = String(stepCode || '0-1').trim().slice(0, 24) || '0-1';
+      if (!cleanId || !cleanStep) return { success: false };
+      const uId = normalizeUnitId(targetUnitId, this.unitId || 'u4');
+      const classNum = clampInt(cleanId.charAt(2), 1, 15, 1);
+      const safeName = String(studentName || `학생 ${cleanId}`).trim().slice(0, 40) || `학생 ${cleanId}`;
+      const nowIso = new Date().toISOString();
+
+      try {
+        const fb = await getFirebase();
+        if (!fb || !fb.db) return { success: false };
+        const { db, fs } = fb;
+        const docId = `${uId}_${cleanId}`;
+
+        const progPayload = {
+          unitId: uId,
+          studentId: cleanId,
+          studentName: safeName,
+          grade: 1,
+          classNum: classNum,
+          lastSubStep: cleanStep,
+          completedSteps: fs.arrayUnion(cleanStep),
+          latestAnswer: '교사 원격 패스 승인 완료',
+          latestScore: 100,
+          latestEventType: 'pass',
+          latestTitle: `[교사 원격 패스: ${cleanStep}]`,
+          updatedAt: nowIso
+        };
+        if (!cleanStep.includes('.')) {
+          progPayload.passedAnswers = { [cleanStep]: '교사 원격 패스 승인 완료' };
+        }
+
+        await Promise.all([
+          fs.setDoc(fs.doc(db, 'g1_progress', docId), progPayload, { merge: true }),
+          fs.setDoc(
+            fs.doc(db, 'g1_commands', docId),
+            {
+              unitId: uId,
+              studentId: cleanId,
+              passStep: cleanStep,
+              passAt: nowIso,
+              passId: Date.now(),
+              updatedAt: nowIso
+            },
+            { merge: true }
+          )
+        ]);
+        console.log(`✅ [Firebase DB] Sent remote pass to ${cleanId} (${uId}) for step ${cleanStep}`);
+        return { success: true };
+      } catch (e) {
+        console.warn('[Firebase DB] sendRemotePass error:', e);
+        return { success: false, error: e };
+      }
+    },
 
     stopTeacherCommandSync() {
+      if (this.teacherCommandUnsub) {
+        try { this.teacherCommandUnsub(); } catch (e) {}
+        this.teacherCommandUnsub = null;
+      }
       if (this.teacherCommandIntervalId) {
         clearInterval(this.teacherCommandIntervalId);
         this.teacherCommandIntervalId = null;
@@ -1111,73 +1361,84 @@
       this.teacherCommandInFlight = false;
     },
 
-    /**
-     * Student-side Poller: Listen for real-time Teacher Remote Hints & Remote Passes
-     * Uses a single combined IN query + in-flight guard + visibility pause to halve classroom DB load.
-     */
     startTeacherCommandSync(studentId, handlers = {}, intervalMs = 8000, targetUnitId) {
-      const cleanId = String(studentId || '').trim();
-      if (!cleanId || cleanId === '260523' || cleanId === '260831') return;
-      const uId = String(targetUnitId || this.unitId || 'u4').toLowerCase();
-      const hintKey = `SYS_HINT_${uId.toUpperCase()}_${cleanId}`;
-      const passKey = `SYS_PASS_${uId.toUpperCase()}_${cleanId}`;
+      const cleanId = normalizeGrade1StudentId(studentId);
+      if (!cleanId || isTeacherMasterCredential(studentId, '')) return;
+      const uId = normalizeUnitId(targetUnitId, this.unitId || 'u4');
       const seenHintStorage = `redbook_seen_hint_${uId}_${cleanId}`;
       const seenPassStorage = `redbook_seen_pass_${uId}_${cleanId}`;
-      const safeInterval = Math.max(6000, Number(intervalMs) || 8000);
 
       this.stopTeacherCommandSync();
 
-      const pollOnce = async () => {
-        if (this.teacherCommandInFlight) return;
-        if (typeof document !== 'undefined' && document.hidden) return;
-        const sb = getSupabase();
-        if (!sb) return;
-        this.teacherCommandInFlight = true;
-        try {
-          const { data, error } = await sb
-            .from('activity_submissions')
-            .select('id, student_id, answer_text, submitted_at')
-            .in('student_id', [hintKey, passKey])
-            .order('id', { ascending: false })
-            .limit(6);
-
-          if (!error && Array.isArray(data) && data.length > 0) {
-            const latestHint = data.find((r) => r.student_id === hintKey);
-            if (latestHint) {
-              const lastSeen = parseInt(localStorage.getItem(seenHintStorage) || '0', 10) || 0;
-              const ageMs = latestHint.submitted_at ? (Date.now() - new Date(latestHint.submitted_at).getTime()) : 0;
-              if (latestHint.id > lastSeen && ageMs < 30 * 60 * 1000) {
-                localStorage.setItem(seenHintStorage, String(latestHint.id));
-                if (typeof handlers.onHint === 'function') {
-                  handlers.onHint(String(latestHint.answer_text || ''), latestHint);
-                }
-              } else if (latestHint.id > lastSeen) {
-                localStorage.setItem(seenHintStorage, String(latestHint.id));
-              }
+      const processCommandDoc = (d) => {
+        if (!d || typeof d !== 'object') return;
+        if (d.hintId && d.hintText) {
+          const lastSeen = parseInt(localStorage.getItem(seenHintStorage) || '0', 10) || 0;
+          const hintId = Number(d.hintId) || 0;
+          const ageMs = d.hintAt ? (Date.now() - new Date(d.hintAt).getTime()) : 0;
+          if (hintId > lastSeen && ageMs < 30 * 60 * 1000) {
+            localStorage.setItem(seenHintStorage, String(hintId));
+            if (typeof handlers.onHint === 'function') {
+              handlers.onHint(String(d.hintText || ''), d);
             }
-
-            const latestPass = data.find((r) => r.student_id === passKey);
-            if (latestPass) {
-              const lastSeen = parseInt(localStorage.getItem(seenPassStorage) || '0', 10) || 0;
-              const ageMs = latestPass.submitted_at ? (Date.now() - new Date(latestPass.submitted_at).getTime()) : 0;
-              if (latestPass.id > lastSeen && ageMs < 30 * 60 * 1000) {
-                localStorage.setItem(seenPassStorage, String(latestPass.id));
-                if (typeof handlers.onPass === 'function') {
-                  handlers.onPass(String(latestPass.answer_text || '').trim(), latestPass);
-                }
-              } else if (latestPass.id > lastSeen) {
-                localStorage.setItem(seenPassStorage, String(latestPass.id));
-              }
-            }
+          } else if (hintId > lastSeen) {
+            localStorage.setItem(seenHintStorage, String(hintId));
           }
-        } catch (e) {
-        } finally {
-          this.teacherCommandInFlight = false;
+        }
+
+        if (d.passId && d.passStep) {
+          const lastSeen = parseInt(localStorage.getItem(seenPassStorage) || '0', 10) || 0;
+          const passId = Number(d.passId) || 0;
+          const ageMs = d.passAt ? (Date.now() - new Date(d.passAt).getTime()) : 0;
+          if (passId > lastSeen && ageMs < 30 * 60 * 1000) {
+            localStorage.setItem(seenPassStorage, String(passId));
+            if (typeof handlers.onPass === 'function') {
+              handlers.onPass(String(d.passStep || '').trim(), d);
+            }
+          } else if (passId > lastSeen) {
+            localStorage.setItem(seenPassStorage, String(passId));
+          }
         }
       };
 
-      pollOnce();
-      this.teacherCommandIntervalId = setInterval(pollOnce, safeInterval);
+      // Primary: True real-time Firestore onSnapshot listener (0.2s instant toast, zero polling!)
+      const startRealtime = async () => {
+        const fb = await getFirebase();
+        if (fb && fb.db) {
+          const { db, fs } = fb;
+          this.teacherCommandUnsub = fs.onSnapshot(
+            fs.doc(db, 'g1_commands', `${uId}_${cleanId}`),
+            (snap) => {
+              if (snap.exists()) {
+                processCommandDoc(snap.data());
+              }
+            },
+            (err) => {
+              console.warn('[Firebase DB] command onSnapshot warning:', err);
+            }
+          );
+          return;
+        }
+
+        // Fallback if CDN blocked: single-doc REST poll
+        const safeInterval = Math.max(8000, Number(intervalMs) || 8000);
+        const pollOnce = async () => {
+          if (this.teacherCommandInFlight) return;
+          if (typeof document !== 'undefined' && document.hidden) return;
+          this.teacherCommandInFlight = true;
+          try {
+            const d = await firestoreRestGet('g1_commands', `${uId}_${cleanId}`, 5000);
+            if (d) processCommandDoc(d);
+          } catch (e) {
+          } finally {
+            this.teacherCommandInFlight = false;
+          }
+        };
+        pollOnce();
+        this.teacherCommandIntervalId = setInterval(pollOnce, safeInterval);
+      };
+
+      startRealtime();
     }
   };
 
