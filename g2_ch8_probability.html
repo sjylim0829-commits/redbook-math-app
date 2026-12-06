@@ -267,7 +267,6 @@
 
     /* Activity Panel (3-Tier Frame) */
     #view-activity {
-      display: flex;
       flex-direction: row;
       height: 100%;
       width: 100%;
@@ -387,7 +386,7 @@
         <form onsubmit="handleLMSLogin(event)">
           <div style="margin-bottom:14px; text-align:left;">
             <label style="font-size:0.82rem; font-weight:700; color:#475569; display:block; margin-bottom:4px;">학번 (5자리)</label>
-            <input type="text" id="student-id" class="form-control" placeholder="LMS 가입 학번 5자리" value="10101" required>
+            <input type="text" id="student-id" class="form-control" placeholder="LMS 가입 학번 5자리" required>
           </div>
           <div style="margin-bottom:20px; text-align:left;">
             <label style="font-size:0.82rem; font-weight:700; color:#475569; display:block; margin-bottom:4px;">비밀번호</label>
@@ -1156,49 +1155,96 @@
           state.unlockedSubSteps.push(nextCode);
         }
       }
+
+      // Persist Grade 2/All-Grade progress to Seoul Firebase Firestore
+      if (typeof LMSIntegration !== 'undefined' && LMSIntegration.saveStudentProgress && state.studentId && !state.isTeacherLoggedIn) {
+        LMSIntegration.saveStudentProgress(code, {
+          studentId: state.studentId,
+          studentName: state.studentName,
+          completed: true,
+          score: 100,
+          completedSteps: state.completedSubSteps
+        }, G2_UNIT_ID).catch(() => {});
+      }
     }
 
     // ==========================================
-    // 5. Authentication & Teacher Pass
+    // 5. Authentication & Teacher Pass (Firebase Auth Custom Claims)
     // ==========================================
+    const G2_UNIT_ID = 'u8';
+
     async function handleLMSLogin(e) {
       e.preventDefault();
       const id = document.getElementById('student-id').value.trim();
       const pwd = document.getElementById('student-name').value.trim();
       const errBox = document.getElementById('login-error-notice');
+      const submitBtn = e.target && e.target.querySelector ? e.target.querySelector('button[type="submit"]') : null;
 
-      if (['260523', '260831', '661227'].includes(pwd)) {
-        // Master Teacher Pass
-        state.isTeacherLoggedIn = true;
-        state.studentId = id;
-        state.studentName = '임종윤 선생님';
-        applyLoginSuccess('👨‍🏫 임종윤 선생님 (교사 관리자)');
+      if (errBox) errBox.style.display = 'none';
+
+      if (!id || !pwd) {
+        if (errBox) {
+          errBox.style.display = 'block';
+          errBox.innerText = '학번 5자리 및 비밀번호를 모두 입력해 주세요.';
+        }
         return;
       }
 
-      if (typeof LMSIntegration !== 'undefined' && LMSIntegration.loginStudent) {
-        try {
+      const origBtnText = submitBtn ? submitBtn.innerText : '';
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.innerText = '인증 중...';
+      }
+
+      try {
+        if (typeof LMSIntegration !== 'undefined' && LMSIntegration.loginStudent) {
           const res = await LMSIntegration.loginStudent(id, pwd);
-          if (res && res.success) {
-            state.studentId = id;
-            state.studentName = res.student ? res.student.name : id;
+          if (res && res.success && res.user) {
+            const u = res.user;
+            if (u.role === 'teacher') {
+              state.isTeacherLoggedIn = true;
+              state.studentId = u.id;
+              state.studentName = u.name || '임종윤 선생님';
+              applyLoginSuccess('👨‍🏫 ' + state.studentName + ' (교사 관리자)');
+              return;
+            }
+            state.isTeacherLoggedIn = false;
+            state.studentId = u.id;
+            state.studentName = u.name || u.id;
+            if (typeof LMSIntegration.loadStudentProgress === 'function') {
+              try {
+                const prog = await LMSIntegration.loadStudentProgress(u.id, G2_UNIT_ID);
+                if (prog && Array.isArray(prog.completedSteps)) {
+                  prog.completedSteps.forEach((c) => {
+                    if (!state.completedSubSteps.includes(c)) state.completedSubSteps.push(c);
+                    if (!state.unlockedSubSteps.includes(c)) state.unlockedSubSteps.push(c);
+                  });
+                }
+              } catch (progErr) {}
+            }
             applyLoginSuccess(`🧑‍🎓 ${state.studentName} 학생`);
             return;
           }
-        } catch (err) {
-          console.warn("LMS Auth fallback:", err);
+          if (errBox) {
+            errBox.style.display = 'block';
+            errBox.innerText = (res && res.message) || '학번 또는 비밀번호가 올바르지 않습니다.';
+          }
+          return;
         }
-      }
-
-      // Standard Login Fallback for 5-digit ID
-      if (id.length === 5) {
-        state.studentId = id;
-        state.studentName = id + ' 학생';
-        applyLoginSuccess(`🧑‍🎓 ${id} 학생`);
-      } else {
         if (errBox) {
           errBox.style.display = 'block';
-          errBox.innerText = '학번 5자리 및 비밀번호를 올바르게 입력해 주세요.';
+          errBox.innerText = '인증 모듈을 불러오지 못했습니다. 페이지를 새로고침해 주세요.';
+        }
+      } catch (err) {
+        console.warn('LMS Auth error:', err);
+        if (errBox) {
+          errBox.style.display = 'block';
+          errBox.innerText = '서버 연결 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.';
+        }
+      } finally {
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.innerText = origBtnText || '🚀 학습 시작하기';
         }
       }
     }
@@ -1221,6 +1267,9 @@
     }
 
     function handleLogout() {
+      if (typeof LMSIntegration !== 'undefined' && LMSIntegration.logout) {
+        LMSIntegration.logout();
+      }
       state.studentId = null;
       state.studentName = null;
       state.isTeacherLoggedIn = false;
@@ -1241,20 +1290,34 @@
       if (m) m.style.display = 'none';
     }
 
-    function handleSecurePasswordSubmit(e) {
+    async function handleSecurePasswordSubmit(e) {
       e.preventDefault();
-      const pwd = document.getElementById('secure-admin-password').value.trim();
-      if (['260523', '260831', '661227'].includes(pwd)) {
-        state.isTeacherLoggedIn = true;
-        closeSecurePasswordModal();
-        applyLoginSuccess('👨‍🏫 임종윤 선생님 (교사 관리자)');
-      } else {
-        alert("비밀번호가 일치하지 않습니다.");
+      const pwdInput = document.getElementById('secure-admin-password');
+      const pwd = pwdInput ? pwdInput.value.trim() : '';
+      if (!pwd) return;
+      try {
+        const res = (typeof LMSIntegration !== 'undefined' && LMSIntegration.loginTeacher)
+          ? await LMSIntegration.loginTeacher(pwd)
+          : { success: false, message: '인증 모듈을 불러오지 못했습니다.' };
+        if (res && res.success) {
+          state.isTeacherLoggedIn = true;
+          state.studentId = (res.user && res.user.id) || '260523';
+          state.studentName = (res.user && res.user.name) || '임종윤 선생님';
+          closeSecurePasswordModal();
+          applyLoginSuccess('👨‍🏫 ' + state.studentName + ' (교사 관리자)');
+        } else {
+          alert((res && res.message) || '비밀번호가 일치하지 않습니다.');
+        }
+      } catch (err) {
+        alert('교사 인증 서버 연결 중 오류가 발생했습니다.');
       }
     }
 
     // Auto-init on page load
     window.addEventListener('DOMContentLoaded', () => {
+      if (typeof LMSIntegration !== 'undefined' && LMSIntegration.init) {
+        LMSIntegration.init({ unitId: G2_UNIT_ID });
+      }
       populateSubstepDropdown();
     });
   </script>
