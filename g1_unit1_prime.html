@@ -35049,52 +35049,41 @@
       const stId = stIdInput ? stIdInput.value.trim() : '';
       const stPw = stPwInput ? stPwInput.value.trim() : '';
 
-      if (!stId) { alert("학번을 입력해 주세요."); return false; }
+      if (!stId || !stPw) { alert("학번과 비밀번호를 모두 입력해 주세요."); return false; }
 
-      // Master password bypass
-      if (stPw === '260523' || stPw === '260831' || stPw === '661227') {
-        state.isTeacherLoggedIn = true;
-        state.studentId = stId;
-        state.studentName = '임종윤 선생님';
-        state.unlockedTabs = [0, 1, 2, 3, 4, 5, 6];
-        state.unlockedSubSteps = [...ALL_G1_U1_SUBSTEPS];
-
-        document.getElementById('current-user-info').innerText = '👨‍🏫 임종윤 선생님 (교사 관리자)';
-        document.getElementById('btn-header-unlock-boundary').style.display = 'inline-flex';
-        document.getElementById('btn-header-teacher-dashboard').style.display = 'inline-flex';
-
-        document.querySelectorAll('.tab-btn').forEach(btn => {
-          btn.classList.remove('locked');
-        });
-
-        switchView('activity');
-        loadSubStep('0-1');
-        return false;
-      }
-
-      // Normal student login via Supabase LMSIntegration
       try {
         if (typeof LMSIntegration !== 'undefined' && LMSIntegration.loginStudent) {
           const res = await LMSIntegration.loginStudent(stId, stPw);
           if (res && res.success) {
-            state.studentId = stId;
-            state.studentName = res.student ? res.student.name : '학생';
-            document.getElementById('current-user-info').innerText = `👤 ${state.studentName} (${stId})`;
+            const u = res.user || res.student || {};
+            if (u.role === 'teacher') {
+              state.isTeacherLoggedIn = true;
+              state.studentId = u.id || '260523';
+              state.studentName = u.name || '임종윤 선생님';
+              state.unlockedTabs = [0, 1, 2, 3, 4, 5, 6];
+              state.unlockedSubSteps = [...ALL_G1_U1_SUBSTEPS];
+              document.getElementById('current-user-info').innerText = '👨‍🏫 임종윤 선생님 (교사 관리자)';
+              document.getElementById('btn-header-unlock-boundary').style.display = 'inline-flex';
+              document.getElementById('btn-header-teacher-dashboard').style.display = 'inline-flex';
+              document.querySelectorAll('.tab-btn').forEach(btn => btn.classList.remove('locked'));
+              switchView('activity');
+              loadSubStep('0-1');
+              return false;
+            }
+            state.studentId = u.id || stId;
+            state.studentName = u.name || '학생';
+            document.getElementById('current-user-info').innerText = `👤 ${state.studentName} (${state.studentId})`;
             switchView('activity');
             loadSubStep('0-1');
             return false;
           }
+          alert((res && res.message) ? res.message : '학번 또는 비밀번호가 올바르지 않습니다.');
+          return false;
         }
       } catch (err) {
-        console.warn('LMS login exception, falling back to local session:', err);
+        console.warn('LMS login exception:', err);
+        alert('LMS 서버 연결 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.');
       }
-
-      // Fallback local session if offline
-      state.studentId = stId;
-      state.studentName = '학생';
-      document.getElementById('current-user-info').innerText = `👤 학생 (${stId})`;
-      switchView('activity');
-      loadSubStep('0-1');
       return false;
     }
 
@@ -35130,12 +35119,15 @@
       if (modal) modal.style.display = 'none';
     }
 
-    function handleSecurePasswordSubmit(e) {
+    async function handleSecurePasswordSubmit(e) {
       if (e && e.preventDefault) e.preventDefault();
       const pwInput = document.getElementById('secure-modal-input');
       const pw = pwInput ? pwInput.value.trim() : '';
+      const res = (typeof LMSIntegration !== 'undefined' && LMSIntegration.loginTeacher)
+        ? await LMSIntegration.loginTeacher(pw)
+        : { success: false };
 
-      if (pw === '260523' || pw === '260831' || pw === '661227') {
+      if (res && res.success) {
         state.isTeacherLoggedIn = true;
         state.unlockedTabs = [0, 1, 2, 3, 4, 5, 6];
         state.unlockedSubSteps = [...ALL_G1_U1_SUBSTEPS];
@@ -35146,7 +35138,7 @@
         switchView('activity');
         loadSubStep(state.subStep || '0-1');
       } else {
-        alert("❌ 비밀번호가 올바르지 않습니다.");
+        alert((res && res.message) ? res.message : "❌ 비밀번호가 올바르지 않습니다.");
       }
       return false;
     }

@@ -1,11 +1,11 @@
 /**
- * Redbook Math App - 영서중 수학 통합 LMS DB Integration SDK (v3.0 Dual-Backend)
- * - Grade 1 (중1 1~5단원 + 포털 1학년): Firebase Cloud Firestore (redbook-math-lms, Seoul asia-northeast3)
- *   * Compressed per-student/per-unit documents (g1_students, g1_roster, g1_progress, g1_config, g1_commands)
- *   * Native real-time onSnapshot push (0.2s unlock, remote hints, remote pass, live 5x5 monitoring)
- *   * Official Modular Firebase Web SDK v11.10.0 + Firestore REST fallback + auto-detected long-polling
+ * Redbook Math App - 영서중 수학 통합 LMS DB Integration SDK (v4.0 Auth Custom Claims)
+ * - Grade 1 (중1 1~5단원 + 포털 1학년): Firebase Auth Custom Claims + Cloud Function `authG1` (Seoul) + Cloud Firestore (Seoul)
+ *   * Passwords (`g1_students`) & teacher PIN hashes (`g1_private/teacher_auth`) are completely sealed (Admin SDK only)
+ *   * Server mints cryptographic Custom Tokens: `{ role: 'student', studentId }` or `{ role: 'teacher' }`
+ *   * Native real-time onSnapshot push (unlock boundary, remote hints, remote pass, live 5x5 monitoring)
+ *   * Zero hardcoded teacher PINs in client JS
  * - Grade 2 (중2 1~8단원 + 포털 2학년): Supabase PostgreSQL (100% preserved)
- * - Teacher Master Authentication (260523, 260831, 661227)
  */
 
 (function (window) {
@@ -13,6 +13,7 @@
 
   // --- Firebase Configuration (Grade 1 Primary Backend: Seoul asia-northeast3) ---
   const FIREBASE_SDK_VERSION = '11.10.0';
+  const AUTH_FUNCTION_URL = 'https://asia-northeast3-redbook-math-lms.cloudfunctions.net/authG1';
   const FIREBASE_CONFIG = {
     projectId: 'redbook-math-lms',
     appId: '1:557576541350:web:25d190ae170d72121c1067',
@@ -32,9 +33,10 @@
   const LOCAL_CACHE_USER_KEY_LEGACY = 'redbook_g1_current_user';
   const LOCAL_CACHE_PROGRESS_PREFIX = 'redbook_progress_';
 
-  const DEFAULT_FETCH_TIMEOUT_MS = 6000;
-  const AUTH_RETRY_DELAYS_MS = [350, 900];
-  const AUTH_RETRY_BUDGET_MS = 9500;
+  const DEFAULT_FETCH_TIMEOUT_MS = 6500;
+  const AUTH_FUNC_TIMEOUT_MS = 12000; // Accommodates occasional minInstances=0 cold starts cleanly
+  const AUTH_RETRY_DELAYS_MS = [400, 1000];
+  const AUTH_RETRY_BUDGET_MS = 14000;
 
   let firebaseBundlePromise = null;
   let firebaseBundle = null;
@@ -55,19 +57,23 @@
   function normalizeGrade1StudentId(rawId) {
     const s = String(rawId || '').trim();
     if (/^1[0-9]{4}$/.test(s)) return s;
-    // Seamlessly rescue legacy non-standard Grade 1 IDs like "10707김창현" -> "10707"
+    // Rescue legacy non-standard Grade 1 IDs like "10707김창현" -> "10707"
     const m = s.match(/^(1[0-9]{4})/);
     if (m && m[1]) return m[1];
     return null;
   }
 
-  function isTeacherMasterCredential(id, pw) {
-    const a = String(id || '').trim();
-    const b = String(pw || '').trim();
-    return (
-      b === '260523' || b === '260831' || b === '661227' ||
-      a === '260523' || a === '260831' || a === '661227'
-    );
+  function isLikelyGrade2StudentId(rawId) {
+    const s = String(rawId || '').trim();
+    if (/^2[0-9]{4}$/.test(s)) return true;
+    if (/^2[0-9]{4}\s*-/.test(s)) return true;
+    if (/^2[0-9]{3}$/.test(s)) return true;
+    return false;
+  }
+
+  function isGrade1PagePath() {
+    if (typeof window === 'undefined' || !window.location) return false;
+    return /g1_/i.test(window.location.pathname || '');
   }
 
   function clampInt(val, min, max, fallback) {
@@ -144,7 +150,7 @@
     );
   }
 
-  // --- Firestore REST Value Decoder & Single-Doc Fallback (if gstatic CDN is slow/blocked) ---
+  // --- Firestore Authenticated REST Fallback ---
   function decodeFirestoreValue(v) {
     if (!v || typeof v !== 'object') return null;
     if ('stringValue' in v) return v.stringValue;
@@ -177,35 +183,34 @@
     return out;
   }
 
-  async function firestoreRestGet(collectionName, docId, timeoutMs = DEFAULT_FETCH_TIMEOUT_MS) {
+  async function firestoreAuthRestGet(collectionName, docId, idToken, timeoutMs = DEFAULT_FETCH_TIMEOUT_MS) {
     const fetcher = createTimeoutFetch(timeoutMs);
     const url = `${FIRESTORE_REST_BASE}/${encodeURIComponent(collectionName)}/${encodeURIComponent(docId)}?key=${encodeURIComponent(FIREBASE_CONFIG.apiKey)}`;
-    const resp = await fetcher(url, {
-      method: 'GET',
-      headers: { Accept: 'application/json' }
-    });
-    if (resp.status === 404) {
-      return null;
+    const headers = { Accept: 'application/json' };
+    if (idToken) {
+      headers.Authorization = `Bearer ${idToken}`;
     }
+    const resp = await fetcher(url, { method: 'GET', headers });
+    if (resp.status === 404) return null;
     if (!resp.ok) {
       const errText = await resp.text().catch(() => '');
       const err = new Error(`Firestore REST HTTP ${resp.status}: ${errText.slice(0, 160)}`);
       err.status = resp.status;
       throw err;
     }
-    const raw = await resp.json();
-    return decodeFirestoreDoc(raw);
+    return decodeFirestoreDoc(await resp.json());
   }
 
-  // --- Official Firebase Modular Web SDK Loader (Lazy, Single Instance) ---
+  // --- Official Firebase Modular Web SDK Loader (App + Firestore + Auth) ---
   async function getFirebase() {
     if (firebaseBundle) return firebaseBundle;
     if (!firebaseBundlePromise) {
       firebaseBundlePromise = (async () => {
         try {
-          const [appMod, fsMod] = await Promise.all([
+          const [appMod, fsMod, authMod] = await Promise.all([
             import(`https://www.gstatic.com/firebasejs/${FIREBASE_SDK_VERSION}/firebase-app.js`),
-            import(`https://www.gstatic.com/firebasejs/${FIREBASE_SDK_VERSION}/firebase-firestore.js`)
+            import(`https://www.gstatic.com/firebasejs/${FIREBASE_SDK_VERSION}/firebase-firestore.js`),
+            import(`https://www.gstatic.com/firebasejs/${FIREBASE_SDK_VERSION}/firebase-auth.js`)
           ]);
 
           const existingApps = typeof appMod.getApps === 'function' ? appMod.getApps() : [];
@@ -213,7 +218,6 @@
 
           let db;
           try {
-            // Auto-detect long-polling for school Wi-Fi proxies that interrupt HTTP/2 WebChannel streams
             db = fsMod.initializeFirestore(app, {
               experimentalAutoDetectLongPolling: true
             });
@@ -221,17 +225,29 @@
             db = fsMod.getFirestore(app);
           }
 
-          firebaseBundle = { app, db, fs: fsMod };
+          const auth = authMod.getAuth(app);
+          firebaseBundle = { app, db, fs: fsMod, auth, authMod };
           return firebaseBundle;
         } catch (err) {
-          console.warn('⚠️ [LMSIntegration] Firebase Modular SDK load failed (REST fallback active):', err);
+          console.warn('⚠️ [LMSIntegration] Firebase Modular SDK load failed:', err);
           firebaseBundlePromise = null;
           return null;
         }
       })();
     }
-    const raced = await withTimeout(firebaseBundlePromise, 5500, null);
+    const raced = await withTimeout(firebaseBundlePromise, 6500, null);
     return raced.__timedOut ? null : raced.value;
+  }
+
+  async function ensureAuthReady() {
+    const fb = await getFirebase();
+    if (!fb || !fb.auth) return { fb: null, user: null };
+    try {
+      if (typeof fb.auth.authStateReady === 'function') {
+        await withTimeout(fb.auth.authStateReady(), 4500, null);
+      }
+    } catch (e) {}
+    return { fb, user: fb.auth.currentUser || null };
   }
 
   // --- Supabase Client Loader (Preserved for Grade 2) ---
@@ -283,7 +299,6 @@
     currentUser: null,
     onStudentLoadedCallback: null,
 
-    // In-memory caches & real-time unsubscribe handles
     _cloudCompletedMap: {},
     _cachedUnlockStep: null,
     _cachedUnlockFetchedAt: 0,
@@ -309,7 +324,8 @@
 
     getBackendInfo() {
       return {
-        grade1: 'firebase-firestore',
+        grade1: 'firebase-auth-claims-firestore',
+        authEndpoint: AUTH_FUNCTION_URL,
         projectId: FIREBASE_CONFIG.projectId,
         region: 'asia-northeast3',
         sdkVersion: FIREBASE_SDK_VERSION,
@@ -331,13 +347,12 @@
         this.currentUser = cached;
       }
 
-      // Pre-warm Firebase SDK asynchronously on Grade 1 pages without blocking render
-      const isG1Page = (typeof window.location !== 'undefined' && /g1_|portal\.html/i.test(window.location.pathname || ''));
-      if (isG1Page) {
-        getFirebase().catch(() => {});
+      // Pre-warm Firebase SDK + Auth session on Grade 1 and portal pages without blocking render
+      const isG1OrPortal = (typeof window.location !== 'undefined' && /g1_|portal\.html/i.test(window.location.pathname || ''));
+      if (isG1OrPortal) {
+        ensureAuthReady().catch(() => {});
       }
 
-      // Handle iframe postMessage handshake
       if (!this._messageListenerBound) {
         this._messageListenerBound = true;
         window.addEventListener('message', (event) => {
@@ -350,7 +365,8 @@
               name: String(st.name || '').trim(),
               grade: String(st.grade || '1').trim(),
               classNum: String(st.classNum || st.class_num || '1').trim(),
-              role: st.role || 'student'
+              role: st.role || 'student',
+              authProvider: st.authProvider || 'firebase_claims'
             });
             if (this.onStudentLoadedCallback) {
               this.onStudentLoadedCallback(this.currentUser);
@@ -373,7 +389,21 @@
     getCurrentUserFromCache() {
       try {
         const raw = localStorage.getItem(LOCAL_CACHE_USER_KEY) || localStorage.getItem(LOCAL_CACHE_USER_KEY_LEGACY);
-        if (raw) return JSON.parse(raw);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (!parsed || !parsed.id) return null;
+
+        // Cutover safeguard: pre-Custom-Claims Grade 1 / teacher caches must re-authenticate once to acquire a Firebase JWT
+        const isG1OrTeacher = (
+          parsed.role === 'teacher' ||
+          String(parsed.grade) === '1' ||
+          Boolean(normalizeGrade1StudentId(parsed.id))
+        );
+        if (isG1OrTeacher && parsed.authProvider !== 'firebase_claims') {
+          this.setCurrentUser(null);
+          return null;
+        }
+        return parsed;
       } catch (e) {}
       return null;
     },
@@ -392,78 +422,92 @@
       } catch (e) {}
     },
 
+    async getActiveClaims() {
+      const { user } = await ensureAuthReady();
+      if (!user) return null;
+      try {
+        const tokenRes = await user.getIdTokenResult();
+        return tokenRes && tokenRes.claims ? tokenRes.claims : null;
+      } catch (e) {
+        return null;
+      }
+    },
+
+    async hasTeacherAuth() {
+      const claims = await this.getActiveClaims();
+      return !!(claims && claims.role === 'teacher');
+    },
+
+    async hasValidFirebaseSession(cachedUser) {
+      const claims = await this.getActiveClaims();
+      if (!claims) return false;
+      if (!cachedUser) return true;
+      if (cachedUser.role === 'teacher') {
+        return claims.role === 'teacher';
+      }
+      const normId = normalizeGrade1StudentId(cachedUser.id);
+      if (normId) {
+        return claims.role === 'teacher' || (claims.role === 'student' && claims.studentId === normId);
+      }
+      return true;
+    },
+
     logout() {
       this.stopTeacherCommandSync();
       this.stopUnlockBoundarySync();
       this.stopClassMonitoringSync();
       this.setCurrentUser(null);
+      if (firebaseBundle && firebaseBundle.auth && firebaseBundle.authMod) {
+        firebaseBundle.authMod.signOut(firebaseBundle.auth).catch(() => {});
+      }
     },
 
     // =========================================================================
-    // 1. Dual-Backend Authentication (Grade 1 -> Firebase Firestore, Grade 2 -> Supabase)
+    // 1. Server-Verified Cloud Function Auth (Custom Claims) + Grade 2 Supabase
     // =========================================================================
-    async loginStudent(studentId, password) {
-      const cleanId = String(studentId || '').trim();
-      const cleanPw = String(password || '').trim();
-
-      if (!cleanId || !cleanPw) {
-        return { success: false, message: '학번과 비밀번호를 모두 입력해 주세요.' };
-      }
-
-      // Teacher Master Passwords
-      if (isTeacherMasterCredential(cleanId, cleanPw)) {
-        const masterUser = {
-          id: '260523',
-          name: '임종윤 선생님',
-          grade: '1',
-          classNum: '1',
-          role: 'teacher'
-        };
-        this.setCurrentUser(masterUser);
-        return { success: true, user: masterUser, message: '선생님 마스터 비밀번호로 인증되었습니다.' };
-      }
-
-      const normG1Id = normalizeGrade1StudentId(cleanId);
-      if (normG1Id) {
-        return await this._loginGrade1Firebase(normG1Id, cleanPw);
-      }
-
-      // Non-Grade-1 (e.g. Grade 2 2xxxx): preserve Supabase authentication untouched
-      return await this._loginGrade2Supabase(cleanId, cleanPw);
-    },
-
-    async _loginGrade1Firebase(normId, cleanPw) {
-      let dbError = null;
-      let studentRow = null;
-      let dbResponded = false;
-
-      const queryOnce = async () => {
-        // Fast path: direct Firestore REST single-doc GET (no SDK bootstrap wait on cold login!)
-        // or Modular SDK if already warm. Both hit the exact same Seoul asia-northeast3 endpoint.
-        if (firebaseBundle && firebaseBundle.db) {
-          const { db, fs } = firebaseBundle;
-          const raced = await withTimeout(fs.getDoc(fs.doc(db, 'g1_students', normId)), DEFAULT_FETCH_TIMEOUT_MS, { __err: new Error('Firestore timeout') });
-          if (raced.__timedOut) {
-            const e = new Error('Firestore request timeout');
-            e.name = 'AbortError';
-            throw e;
-          }
-          const snap = raced.value;
-          return snap && snap.exists() ? snap.data() : null;
-        }
-        return await firestoreRestGet('g1_students', normId, DEFAULT_FETCH_TIMEOUT_MS);
-      };
-
+    async _callAuthG1(payload) {
+      const fetcher = createTimeoutFetch(AUTH_FUNC_TIMEOUT_MS);
       const startedAt = Date.now();
+      let lastErr = null;
+
       for (let attempt = 0; attempt <= AUTH_RETRY_DELAYS_MS.length; attempt++) {
         try {
-          studentRow = await queryOnce();
-          dbResponded = true;
-          dbError = null;
-          break;
+          const resp = await fetcher(AUTH_FUNCTION_URL, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Accept: 'application/json'
+            },
+            body: JSON.stringify(payload)
+          });
+
+          const data = await resp.json().catch(() => null);
+          if (resp.ok && data && data.success && data.customToken) {
+            return { ok: true, data };
+          }
+
+          // Definitive client auth errors (400/401/404/429) should NOT retry
+          if (resp.status >= 400 && resp.status < 500 && resp.status !== 408 && resp.status !== 429) {
+            return {
+              ok: false,
+              errorType: (data && data.errorType) || (resp.status === 401 ? 'invalid_password' : 'not_found'),
+              message: (data && data.message) || '학번 또는 비밀번호가 올바르지 않습니다.'
+            };
+          }
+          if (resp.status === 429) {
+            return {
+              ok: false,
+              errorType: 'rate_limited',
+              message: (data && data.message) || '로그인 시도가 너무 많습니다. 1분 후 다시 시도해 주세요.'
+            };
+          }
+
+          const err = new Error((data && data.message) || `HTTP ${resp.status}`);
+          err.status = resp.status;
+          throw err;
         } catch (err) {
-          dbError = err;
-          console.warn(`[LMSIntegration-Firebase] Login attempt ${attempt + 1} failed:`, err);
+          lastErr = err;
+          console.warn(`[LMSIntegration-AuthG1] Attempt ${attempt + 1} failed:`, err);
           const withinBudget = (Date.now() - startedAt) < AUTH_RETRY_BUDGET_MS;
           if (attempt < AUTH_RETRY_DELAYS_MS.length && withinBudget && isTransientError(err)) {
             await new Promise((r) => setTimeout(r, AUTH_RETRY_DELAYS_MS[attempt]));
@@ -473,43 +517,115 @@
         }
       }
 
-      if (dbResponded) {
-        if (studentRow) {
-          if (String(studentRow.password || '').trim() === cleanPw) {
-            const userObj = {
-              id: String(studentRow.id || normId).trim(),
-              name: String(studentRow.name || `학생 ${normId}`).trim(),
-              grade: '1',
-              classNum: String(studentRow.class_num || normId.slice(2, 3) || '1'),
-              role: 'student'
-            };
-            this.setCurrentUser(userObj);
-            // Warm up Firebase Modular SDK in background for real-time onSnapshot listeners
-            getFirebase().catch(() => {});
-            return { success: true, user: userObj, message: `환영합니다, ${userObj.name}님!` };
-          }
-          return { success: false, errorType: 'invalid_password', message: '비밀번호가 일치하지 않습니다.' };
-        }
-        return {
-          success: false,
-          errorType: 'not_found',
-          message: '영서중 수학 LMS DB에 등록되지 않은 학번이거나 비밀번호가 올바르지 않습니다.'
-        };
-      }
+      return {
+        ok: false,
+        errorType: 'network',
+        message: '서버 응답이 지연되고 있습니다. 와이파이 연결을 확인한 뒤 잠시 후 다시 로그인해 주세요.',
+        error: lastErr
+      };
+    },
 
-      if (dbError) {
+    async _signInWithReturnedToken(data) {
+      const fb = await getFirebase();
+      if (!fb || !fb.auth || !fb.authMod) {
         return {
           success: false,
           errorType: 'network',
-          message: '서버 응답이 지연되고 있습니다. 와이파이 연결을 확인한 뒤 잠시 후 다시 로그인해 주세요.'
+          message: '인증 모듈을 불러오지 못했습니다. 와이파이 연결을 확인한 뒤 새로고침해 주세요.'
+        };
+      }
+      const cred = await fb.authMod.signInWithCustomToken(fb.auth, data.customToken);
+      await cred.user.getIdToken(true);
+
+      const userObj = {
+        id: String(data.user.id || '').trim(),
+        name: String(data.user.name || '').trim(),
+        grade: String(data.user.grade || '1'),
+        classNum: String(data.user.classNum || '1'),
+        role: data.user.role || 'student',
+        authProvider: 'firebase_claims'
+      };
+      this.setCurrentUser(userObj);
+      return {
+        success: true,
+        user: userObj,
+        student: userObj,
+        message: data.message || `환영합니다, ${userObj.name}님!`
+      };
+    },
+
+    async loginTeacher(password) {
+      const cleanPw = String(password || '').trim();
+      if (!cleanPw) {
+        return { success: false, errorType: 'invalid_input', message: '교사 비밀번호를 입력해 주세요.' };
+      }
+
+      const authRes = await this._callAuthG1({ mode: 'teacher', password: cleanPw });
+      if (!authRes.ok) {
+        return {
+          success: false,
+          errorType: authRes.errorType || 'invalid_password',
+          message: authRes.message || '교사 비밀번호가 올바르지 않습니다.'
         };
       }
 
-      return {
-        success: false,
-        errorType: 'not_found',
-        message: '영서중 수학 LMS DB에 등록되지 않은 학번이거나 비밀번호가 올바르지 않습니다.'
-      };
+      try {
+        return await this._signInWithReturnedToken(authRes.data);
+      } catch (err) {
+        console.warn('[LMSIntegration-AuthG1] Teacher signInWithCustomToken error:', err);
+        return {
+          success: false,
+          errorType: 'network',
+          message: '교사 인증 세션 생성 중 오류가 발생했습니다. 다시 시도해 주세요.'
+        };
+      }
+    },
+
+    async loginStudent(studentId, password) {
+      const cleanId = String(studentId || '').trim();
+      const cleanPw = String(password || '').trim();
+
+      if (!cleanId || !cleanPw) {
+        return { success: false, message: '학번과 비밀번호를 모두 입력해 주세요.' };
+      }
+
+      // Route Grade 2 student IDs (2xxxx, 2803, 20701 - ...) to Supabase when NOT on a Grade 1 page
+      if (!isGrade1PagePath() && isLikelyGrade2StudentId(cleanId)) {
+        const g2Res = await this._loginGrade2Supabase(cleanId, cleanPw);
+        if (g2Res && g2Res.success) return g2Res;
+        // If a teacher typed a 6-digit master PIN in the password field on a Grade 2 page, verify via authG1
+        if (/^\d{6}$/.test(cleanPw)) {
+          const tRes = await this.loginTeacher(cleanPw);
+          if (tRes && tRes.success) return tRes;
+        }
+        return g2Res;
+      }
+
+      // Grade 1 students & teacher master PINs authenticate server-side via Cloud Function `authG1`
+      const authRes = await this._callAuthG1({
+        mode: 'auto',
+        studentId: cleanId,
+        password: cleanPw
+      });
+
+      if (!authRes.ok) {
+        return {
+          success: false,
+          errorType: authRes.errorType || 'invalid_password',
+          message: authRes.message || '학번 또는 비밀번호가 일치하지 않습니다.'
+        };
+      }
+
+      try {
+        return await this._signInWithReturnedToken(authRes.data);
+      } catch (err) {
+        console.warn('[LMSIntegration-AuthG1] Student signInWithCustomToken error:', err);
+        return {
+          success: false,
+          errorType: 'network',
+          message: '인증 세션 생성 중 오류가 발생했습니다. 잠시 후 다시 로그인해 주세요.'
+        };
+      }
     },
 
     async _loginGrade2Supabase(cleanId, cleanPw) {
@@ -548,7 +664,7 @@
         } catch (err) {
           dbError = err;
           console.warn(`[LMSIntegration-Supabase] Grade 2 login attempt ${attempt + 1} failed:`, err);
-          const withinBudget = (Date.now() - startedAt) < AUTH_RETRY_BUDGET_MS;
+          const withinBudget = (Date.now() - startedAt) < 9500;
           if (attempt < AUTH_RETRY_DELAYS_MS.length && withinBudget && isTransientError(err)) {
             await new Promise((r) => setTimeout(r, AUTH_RETRY_DELAYS_MS[attempt]));
             continue;
@@ -567,30 +683,10 @@
             role: 'student'
           };
           this.setCurrentUser(userObj);
-          return { success: true, user: userObj, message: `환영합니다, ${userObj.name}님!` };
+          return { success: true, user: userObj, student: userObj, message: `환영합니다, ${userObj.name}님!` };
         }
         return { success: false, errorType: 'invalid_password', message: '비밀번호가 일치하지 않습니다.' };
       }
-
-      // Fallback cache check (if mathlab_students_cache exists)
-      try {
-        const cachedStudentsRaw = localStorage.getItem('mathlab_students_cache');
-        if (cachedStudentsRaw) {
-          const cachedStudents = JSON.parse(cachedStudentsRaw);
-          const matched = cachedStudents.find((s) => String(s.id).trim() === cleanId);
-          if (matched && String(matched.password).trim() === cleanPw) {
-            const userObj = {
-              id: matched.id,
-              name: matched.name,
-              grade: String(matched.grade || '2'),
-              classNum: String(matched.classNum || cleanId.slice(2, 3) || '1'),
-              role: 'student'
-            };
-            this.setCurrentUser(userObj);
-            return { success: true, user: userObj, message: `환영합니다, ${userObj.name}님!` };
-          }
-        }
-      } catch (e) {}
 
       if (dbError && !dbResponded) {
         return {
@@ -608,7 +704,7 @@
     },
 
     // =========================================================================
-    // 2. Grade 1 Student Progress Load & Upsert (Firebase Firestore: 1 doc per unit+student)
+    // 2. Grade 1 Student Progress Load & Upsert (Authenticated Firestore)
     // =========================================================================
     async loadStudentProgress(studentId, targetUnitId) {
       if (!studentId) return { lastSubStep: '0-1', completedSteps: [], visitedSteps: [] };
@@ -627,15 +723,16 @@
 
       if (/^1[0-9]{4}$/.test(cleanId)) {
         try {
+          const { fb, user } = await ensureAuthReady();
           let docData = null;
-          if (firebaseBundle && firebaseBundle.db) {
-            const { db, fs } = firebaseBundle;
-            const raced = await withTimeout(fs.getDoc(fs.doc(db, 'g1_progress', docId)), 5500, null);
+          if (fb && fb.db && user) {
+            const raced = await withTimeout(fb.fs.getDoc(fb.fs.doc(fb.db, 'g1_progress', docId)), 5500, null);
             if (!raced.__timedOut && raced.value && raced.value.exists()) {
               docData = raced.value.data();
             }
-          } else {
-            docData = await firestoreRestGet('g1_progress', docId, 5500);
+          } else if (user) {
+            const idToken = await user.getIdToken();
+            docData = await firestoreAuthRestGet('g1_progress', docId, idToken, 5500);
           }
 
           if (docData) {
@@ -678,6 +775,7 @@
       const progressObj = {
         lastSubStep: resolvedLastStep,
         completedSteps: mergedCompleted,
+        completedSubSteps: mergedCompleted, // backwards-compat alias for Unit 2
         visitedSteps: mergedVisited,
         updatedAt: dbUpdatedAt || new Date().toISOString()
       };
@@ -688,11 +786,15 @@
 
     async saveStudentProgress(subStepCode, data = {}, targetUnitId) {
       const uId = normalizeUnitId(targetUnitId, this.unitId);
-      let rawId = '10101';
+      let rawId = '';
       let studentName = '학생';
       let classNum = 1;
 
       const activeUser = this.currentUser || this.getCurrentUserFromCache();
+      if (activeUser && activeUser.role === 'teacher' && !data.studentId) {
+        return { lastSubStep: subStepCode || '0-1', completedSteps: Array.isArray(data.completedSteps) ? data.completedSteps : [], visitedSteps: [] };
+      }
+
       if (data.studentId) {
         rawId = String(data.studentId).trim();
         studentName = data.studentName || ((activeUser && String(activeUser.id) === rawId) ? activeUser.name : `학생 ${rawId}`);
@@ -703,18 +805,17 @@
         classNum = clampInt(activeUser.classNum || rawId.slice(2, 3), 1, 15, 1);
       }
 
-      if (isTeacherMasterCredential(rawId, '')) {
+      const cleanId = normalizeGrade1StudentId(rawId);
+      if (!cleanId) {
         return { lastSubStep: subStepCode || '0-1', completedSteps: Array.isArray(data.completedSteps) ? data.completedSteps : [], visitedSteps: [] };
       }
 
-      const cleanId = normalizeGrade1StudentId(rawId) || rawId;
       const docId = `${uId}_${cleanId}`;
       const localCacheKey = `${LOCAL_CACHE_PROGRESS_PREFIX}${uId}_${cleanId}`;
       const existing = this.getProgressFromLocal(localCacheKey) || { lastSubStep: '0-1', completedSteps: [], visitedSteps: [] };
       const completedSet = new Set(Array.isArray(existing.completedSteps) ? existing.completedSteps : []);
       const visitedSet = new Set(Array.isArray(existing.visitedSteps) ? existing.visitedSteps : []);
 
-      // Merge cloud-known completed steps so completedSteps is always monotonic
       const cloudSet = this._cloudCompletedMap[docId];
       if (cloudSet) {
         cloudSet.forEach((c) => completedSet.add(c));
@@ -750,7 +851,6 @@
         updatedAt: nowIso
       };
 
-      // 1. Always save locally first
       this.saveProgressToLocal(localCacheKey, progressObj);
       this._cloudCompletedMap[docId] = new Set(updatedCompleted);
 
@@ -758,12 +858,6 @@
         return progressObj;
       }
 
-      // Only valid 5-digit Grade 1 student IDs write to Firestore g1_progress
-      if (!/^1[0-9]{4}$/.test(cleanId)) {
-        return progressObj;
-      }
-
-      // Clean answer text (strip legacy [진도:...] suffix to keep Firestore docs ultra-compact)
       const cleanAnswer = String(data.answerText || '').replace(/\s*\[진도:[^\]]*\]/g, '').trim().slice(0, 3500);
       let unitPrefix = '[중1-1 소인수분해]';
       if (uId === 'u2') unitPrefix = '[중1-2 정수와 유리수]';
@@ -782,7 +876,6 @@
         eventType = 'draft';
       }
 
-      // Deduplicate identical remote writes within 3 seconds
       const remoteSig = `${cleanId}|${uId}|${safeStep}|${score}|${eventType}|${cleanAnswer}|${updatedCompleted.length}`;
       const nowMs = Date.now();
       if (remoteSig === this.lastSavedRemoteSig && (nowMs - this.lastSavedRemoteTime) < 3000) {
@@ -794,12 +887,12 @@
       const safeName = String(studentName || `학생 ${cleanId}`).trim().slice(0, 40) || `학생 ${cleanId}`;
 
       try {
-        const fb = await getFirebase();
-        if (fb && fb.db) {
+        const { fb, user } = await ensureAuthReady();
+        if (fb && fb.db && user) {
           const { db, fs } = fb;
           const docRef = fs.doc(db, 'g1_progress', docId);
-          // Use atomic arrayUnion(...) so completedSteps is ALWAYS monotonic across devices/tabs
-          const completedField = updatedCompleted.length > 0 ? fs.arrayUnion(...updatedCompleted) : [];
+          // Atomic arrayUnion guarantees monotonic completedSteps even across devices
+          const completedField = updatedCompleted.length > 0 ? fs.arrayUnion(...updatedCompleted) : fs.arrayUnion();
           const payload = {
             unitId: uId,
             studentId: cleanId,
@@ -858,7 +951,7 @@
     },
 
     // =========================================================================
-    // 3. Teacher Global Unlock Boundary (Firebase Firestore + Real-Time onSnapshot)
+    // 3. Teacher Global Unlock Boundary (Teacher-Only Write + Auth onSnapshot)
     // =========================================================================
     async saveGlobalUnlockStep(stepCode, targetUnitId) {
       const uId = normalizeUnitId(targetUnitId, this.unitId);
@@ -875,8 +968,8 @@
       } catch (e) {}
 
       try {
-        const fb = await getFirebase();
-        if (fb && fb.db) {
+        const { fb, user } = await ensureAuthReady();
+        if (fb && fb.db && user) {
           const { db, fs } = fb;
           await fs.setDoc(
             fs.doc(db, 'g1_config', `unlock_${uId}`),
@@ -889,9 +982,12 @@
             { merge: true }
           );
           console.log(`🔥 [Firebase DB] Saved unlock boundary g1_config/unlock_${uId}:`, cleanStep);
+          return { success: true };
         }
+        return { success: false, errorType: 'unauthenticated' };
       } catch (e) {
         console.warn('[Firebase DB] Save unlock step error:', e);
+        return { success: false, error: e };
       }
     },
 
@@ -909,15 +1005,18 @@
       }
 
       try {
+        const { fb, user } = await ensureAuthReady();
+        if (!user) return localSaved;
+
         let docData = null;
-        if (firebaseBundle && firebaseBundle.db) {
-          const { db, fs } = firebaseBundle;
-          const raced = await withTimeout(fs.getDoc(fs.doc(db, 'g1_config', `unlock_${uId}`)), 5000, null);
+        if (fb && fb.db) {
+          const raced = await withTimeout(fb.fs.getDoc(fb.fs.doc(fb.db, 'g1_config', `unlock_${uId}`)), 5000, null);
           if (!raced.__timedOut && raced.value && raced.value.exists()) {
             docData = raced.value.data();
           }
         } else {
-          docData = await firestoreRestGet('g1_config', `unlock_${uId}`, 5000);
+          const idToken = await user.getIdToken();
+          docData = await firestoreAuthRestGet('g1_config', `unlock_${uId}`, idToken, 5000);
         }
 
         if (docData && typeof docData.stepCode === 'string' && docData.stepCode.trim()) {
@@ -951,10 +1050,9 @@
       const uId = normalizeUnitId(targetUnitId, this.unitId);
       this.stopUnlockBoundarySync();
 
-      // Primary: True real-time Firestore onSnapshot listener (0.2s instant push, zero polling!)
       const startRealtime = async () => {
-        const fb = await getFirebase();
-        if (fb && fb.db) {
+        const { fb, user } = await ensureAuthReady();
+        if (fb && fb.db && user) {
           const { db, fs } = fb;
           const ref = fs.doc(db, 'g1_config', `unlock_${uId}`);
           this.unlockSyncUnsub = fs.onSnapshot(
@@ -981,26 +1079,7 @@
               console.warn('[Firebase DB] unlock onSnapshot warning:', err);
             }
           );
-          return;
         }
-
-        // Fallback if CDN blocked: lightweight REST polling
-        const safeInterval = Math.max(15000, Number(intervalMs) || 15000);
-        this.unlockSyncIntervalId = setInterval(async () => {
-          if (this.unlockSyncInFlight) return;
-          if (typeof document !== 'undefined' && document.hidden) return;
-          this.unlockSyncInFlight = true;
-          try {
-            const latestStep = await this.loadGlobalUnlockStep(uId, { force: true });
-            if (latestStep && latestStep !== this.lastKnownUnlockStep) {
-              this.lastKnownUnlockStep = latestStep;
-              if (typeof onUpdateCallback === 'function') onUpdateCallback(latestStep);
-            }
-          } catch (e) {
-          } finally {
-            this.unlockSyncInFlight = false;
-          }
-        }, safeInterval);
       };
 
       startRealtime();
@@ -1016,17 +1095,18 @@
         try {
           if (typeof getFormStateFn === 'function') {
             const info = getFormStateFn();
-            if (info && info.subStep) {
+            if (info && (info.subStep || info.currentSubstep)) {
+              const step = info.subStep || info.currentSubstep;
               const ans = String(info.answerText || '').trim();
-              const sig = `${info.subStep}|${ans}`;
+              const sig = `${step}|${ans}`;
               const skipRemote = (!ans || sig === this.lastAutoSaveSig);
               if (ans) this.lastAutoSaveSig = sig;
-              this.saveStudentProgress(info.subStep, {
+              this.saveStudentProgress(step, {
                 studentId: info.studentId,
                 studentName: info.studentName,
                 answerText: ans,
                 score: info.score || 0,
-                completedSteps: info.completedSteps,
+                completedSteps: info.completedSteps || info.completedSubsteps,
                 skipRemote: skipRemote
               }, uId);
             }
@@ -1036,7 +1116,7 @@
     },
 
     // =========================================================================
-    // 4. Helper Formatters (Preserved for Full Compatibility)
+    // 4. Helper Formatters
     // =========================================================================
     formatRelativeTime(isoStr) {
       if (!isoStr) return '미접속';
@@ -1078,7 +1158,7 @@
     },
 
     // =========================================================================
-    // 5. Teacher 5x5 Live Monitoring (Firestore Roster + Real-Time onSnapshot Cache)
+    // 5. Teacher-Only 5x5 Live Monitoring (Custom Claims Guarded onSnapshot)
     // =========================================================================
     stopClassMonitoringSync() {
       Object.keys(this._monitorUnsubs).forEach((k) => {
@@ -1092,8 +1172,8 @@
       if (this._monitorUnsubs[uId] && this._liveProgressCache[uId]) {
         return this._liveProgressCache[uId];
       }
-      const fb = await getFirebase();
-      if (!fb || !fb.db) return null;
+      const { fb, user } = await ensureAuthReady();
+      if (!fb || !fb.db || !user) return null;
       const { db, fs } = fb;
 
       return await new Promise((resolve) => {
@@ -1147,18 +1227,23 @@
       const uId = normalizeUnitId(targetUnitId, this.unitId || 'u4');
 
       try {
-        // 1. Load password-free Grade 1 roster (cached 5 minutes -> 1 doc read per session!)
+        const isTeacher = await this.hasTeacherAuth();
+        if (!isTeacher) {
+          return { students: [], fetchedAt: new Date().toISOString(), isCloudConnected: false, needsTeacherAuth: true };
+        }
+
         const rosterFresh = Array.isArray(this._cachedRosterG1) && (Date.now() - this._cachedRosterG1At) < 300000;
         const rosterPromise = rosterFresh
           ? Promise.resolve(this._cachedRosterG1)
           : (async () => {
-              const fb = await getFirebase();
+              const { fb, user } = await ensureAuthReady();
               let rosterDoc = null;
-              if (fb && fb.db) {
+              if (fb && fb.db && user) {
                 const snap = await fb.fs.getDoc(fb.fs.doc(fb.db, 'g1_roster', 'grade1'));
                 if (snap.exists()) rosterDoc = snap.data();
-              } else {
-                rosterDoc = await firestoreRestGet('g1_roster', 'grade1', 5000);
+              } else if (user) {
+                const idToken = await user.getIdToken();
+                rosterDoc = await firestoreAuthRestGet('g1_roster', 'grade1', idToken, 5000);
               }
               const list = (rosterDoc && Array.isArray(rosterDoc.students)) ? rosterDoc.students : [];
               if (list.length > 0) {
@@ -1168,7 +1253,6 @@
               return list;
             })();
 
-        // 2. Attach (or reuse) real-time onSnapshot progress cache for unitId -> 0 extra reads on tick!
         const progressMapPromise = this._ensureMonitoringStream(uId);
 
         const [rosterList, progressMap] = await Promise.all([rosterPromise, progressMapPromise]);
@@ -1260,7 +1344,7 @@
     },
 
     // =========================================================================
-    // 6. Teacher -> Student Real-Time Commands (Hints & Remote Pass via onSnapshot)
+    // 6. Teacher -> Student Real-Time Commands (Teacher-Only Write + Own-Doc Read)
     // =========================================================================
     async sendRemoteHint(studentId, hintText, targetUnitId) {
       const cleanId = normalizeGrade1StudentId(studentId);
@@ -1270,8 +1354,8 @@
       const nowIso = new Date().toISOString();
 
       try {
-        const fb = await getFirebase();
-        if (!fb || !fb.db) return { success: false };
+        const { fb, user } = await ensureAuthReady();
+        if (!fb || !fb.db || !user) return { success: false, errorType: 'unauthenticated' };
         const { db, fs } = fb;
         await fs.setDoc(
           fs.doc(db, 'g1_commands', `${uId}_${cleanId}`),
@@ -1303,8 +1387,8 @@
       const nowIso = new Date().toISOString();
 
       try {
-        const fb = await getFirebase();
-        if (!fb || !fb.db) return { success: false };
+        const { fb, user } = await ensureAuthReady();
+        if (!fb || !fb.db || !user) return { success: false, errorType: 'unauthenticated' };
         const { db, fs } = fb;
         const docId = `${uId}_${cleanId}`;
 
@@ -1363,7 +1447,7 @@
 
     startTeacherCommandSync(studentId, handlers = {}, intervalMs = 8000, targetUnitId) {
       const cleanId = normalizeGrade1StudentId(studentId);
-      if (!cleanId || isTeacherMasterCredential(studentId, '')) return;
+      if (!cleanId) return;
       const uId = normalizeUnitId(targetUnitId, this.unitId || 'u4');
       const seenHintStorage = `redbook_seen_hint_${uId}_${cleanId}`;
       const seenPassStorage = `redbook_seen_pass_${uId}_${cleanId}`;
@@ -1401,10 +1485,9 @@
         }
       };
 
-      // Primary: True real-time Firestore onSnapshot listener (0.2s instant toast, zero polling!)
       const startRealtime = async () => {
-        const fb = await getFirebase();
-        if (fb && fb.db) {
+        const { fb, user } = await ensureAuthReady();
+        if (fb && fb.db && user) {
           const { db, fs } = fb;
           this.teacherCommandUnsub = fs.onSnapshot(
             fs.doc(db, 'g1_commands', `${uId}_${cleanId}`),
@@ -1417,25 +1500,7 @@
               console.warn('[Firebase DB] command onSnapshot warning:', err);
             }
           );
-          return;
         }
-
-        // Fallback if CDN blocked: single-doc REST poll
-        const safeInterval = Math.max(8000, Number(intervalMs) || 8000);
-        const pollOnce = async () => {
-          if (this.teacherCommandInFlight) return;
-          if (typeof document !== 'undefined' && document.hidden) return;
-          this.teacherCommandInFlight = true;
-          try {
-            const d = await firestoreRestGet('g1_commands', `${uId}_${cleanId}`, 5000);
-            if (d) processCommandDoc(d);
-          } catch (e) {
-          } finally {
-            this.teacherCommandInFlight = false;
-          }
-        };
-        pollOnce();
-        this.teacherCommandIntervalId = setInterval(pollOnce, safeInterval);
       };
 
       startRealtime();

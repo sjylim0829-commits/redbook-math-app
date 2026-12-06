@@ -2502,14 +2502,36 @@
       if (e && e.preventDefault) e.preventDefault();
       const inputEl = document.getElementById('secure-modal-input');
       const errEl = document.getElementById('secure-modal-error');
+      const submitBtn = document.querySelector('#secure-password-form button[type="submit"]');
       const pw = inputEl ? inputEl.value.trim() : '';
 
-      const isTeacherPw = (pw === '260523' || pw === '260831');
-
-      if (!isTeacherPw) {
+      if (!pw) {
         if (errEl) {
           errEl.style.display = 'block';
-          errEl.innerText = '❌ 비밀번호가 올바르지 않습니다. 다시 입력해 주세요.';
+          errEl.innerText = '교사 비밀번호를 입력해 주세요.';
+        }
+        return false;
+      }
+
+      if (errEl) errEl.style.display = 'none';
+      const origBtnText = submitBtn ? submitBtn.innerText : '';
+      if (submitBtn) { submitBtn.disabled = true; submitBtn.innerText = '인증 확인 중...'; }
+
+      let authRes = null;
+      try {
+        authRes = (typeof LMSIntegration !== 'undefined' && LMSIntegration.loginTeacher)
+          ? await LMSIntegration.loginTeacher(pw)
+          : { success: false, message: '인증 모듈을 불러오지 못했습니다.' };
+      } catch (err) {
+        authRes = { success: false, message: '서버 연결 중 오류가 발생했습니다.' };
+      } finally {
+        if (submitBtn) { submitBtn.disabled = false; submitBtn.innerText = origBtnText || '인증 확인'; }
+      }
+
+      if (!authRes || !authRes.success) {
+        if (errEl) {
+          errEl.style.display = 'block';
+          errEl.innerText = (authRes && authRes.message) ? authRes.message : '비밀번호가 올바르지 않습니다. 다시 입력해 주세요.';
         }
         if (inputEl) { inputEl.value = ''; inputEl.focus(); }
         return false;
@@ -2523,23 +2545,19 @@
       if (dashBtn) dashBtn.style.display = 'inline-flex';
 
       if (currentSecureModalAction === 'teacher_login' || currentSecureModalAction === 'test_login') {
+        state.currentUser = authRes.user;
         state.isTeacherLoggedIn = true;
         state.isMaster = true;
-        state.studentId = '260523';
-        state.studentName = '임종윤 선생님';
+        state.studentId = authRes.user.id;
+        state.studentName = authRes.user.name;
         state.unlockedTabs = [0, 1, 2, 3, 4, 5, 6];
-        state.unlockedSubSteps = ALL_G1_SUBSTEPS;
+        state.unlockedSubSteps = ALL_G1_SUBSTEPS.slice();
 
         const info = document.getElementById('current-user-info');
         if (info) {
           info.innerText = '임종윤 선생님 (교사)';
           info.style.color = '#047857';
         }
-
-        const unlockBtn = document.getElementById('btn-header-unlock-boundary');
-        const dashBtn = document.getElementById('btn-header-teacher-dashboard');
-        if (unlockBtn) unlockBtn.style.display = 'inline-flex';
-        if (dashBtn) dashBtn.style.display = 'inline-flex';
 
         refreshMainTabButtonsUI();
         document.querySelectorAll('.tab-btn').forEach(btn => {
@@ -2552,6 +2570,7 @@
         loadSubStep('0-1');
         alert('[교사 인증 완료]\n임종윤 선생님, 교사 관리자 모드로 로그인되었습니다.');
       } else if (currentSecureModalAction === 'teacher_pass') {
+        state.isTeacherLoggedIn = true;
         passCurrentSubStep();
       } else if (currentSecureModalAction === 'teacher_dashboard') {
         state.isTeacherLoggedIn = true;
@@ -3311,42 +3330,6 @@
       const errBox = document.getElementById('login-error-notice');
       if (errBox) errBox.style.display = 'none';
 
-      // 교사 마스터 비밀번호(260523, 260831, 661227) 즉시 감지
-      const isTeacher = (password === '260523' || password === '260831' || password === '661227' || studentId === '260523' || studentId === '260831' || studentId === '661227');
-      if (isTeacher) {
-        state.hasAttemptedManualLogin = true;
-        state.isTeacherLoggedIn = true;
-        state.isMaster = true;
-        state.studentId = '260523';
-        state.studentName = '임종윤 선생님';
-
-        const userDisp = document.getElementById('current-user-info');
-        if (userDisp) {
-          userDisp.innerText = '임종윤 선생님 (교사)';
-          userDisp.style.color = '#047857';
-        }
-
-        const unlockBtn = document.getElementById('btn-header-unlock-boundary');
-        const dashBtn = document.getElementById('btn-header-teacher-dashboard');
-        if (unlockBtn) unlockBtn.style.display = 'inline-flex';
-        if (dashBtn) dashBtn.style.display = 'inline-flex';
-
-        state.unlockedTabs = [0, 1, 2, 3, 4, 5, 6];
-        state.unlockedSubSteps = ALL_G1_SUBSTEPS.slice();
-        refreshMainTabButtonsUI();
-
-        document.querySelectorAll('.tab-btn').forEach(btn => {
-          btn.style.opacity = '1';
-          btn.style.cursor = 'pointer';
-        });
-
-        switchView('activity');
-        updateSubStepPills(0);
-        loadSubStep('0-1');
-        alert('[교사 인증 완료]\n임종윤 선생님, 교사 관리자 모드로 로그인되었습니다.');
-        return false;
-      }
-
       if (!studentId || !password) {
         showLoginError("학번과 비밀번호를 모두 입력해 주세요.");
         return false;
@@ -3363,7 +3346,34 @@
           state.currentUser = res.user;
           state.studentId = res.user.id;
           state.studentName = res.user.name;
-          state.isTeacherLoggedIn = (res.user.role === 'teacher' || res.user.id === '260523' || res.user.id === '260831');
+          state.isTeacherLoggedIn = (res.user.role === 'teacher');
+
+          if (state.isTeacherLoggedIn) {
+            state.isMaster = true;
+            const userDisp = document.getElementById('current-user-info');
+            if (userDisp) {
+              userDisp.innerText = '임종윤 선생님 (교사)';
+              userDisp.style.color = '#047857';
+            }
+            const unlockBtn = document.getElementById('btn-header-unlock-boundary');
+            const dashBtn = document.getElementById('btn-header-teacher-dashboard');
+            if (unlockBtn) unlockBtn.style.display = 'inline-flex';
+            if (dashBtn) dashBtn.style.display = 'inline-flex';
+
+            state.unlockedTabs = [0, 1, 2, 3, 4, 5, 6];
+            state.unlockedSubSteps = ALL_G1_SUBSTEPS.slice();
+            refreshMainTabButtonsUI();
+            document.querySelectorAll('.tab-btn').forEach(btn => {
+              btn.style.opacity = '1';
+              btn.style.cursor = 'pointer';
+            });
+            switchView('activity');
+            updateSubStepPills(0);
+            loadSubStep('0-1');
+            checkAndApplyGlobalUnlockG1().catch(() => {});
+            alert('[교사 인증 완료]\n임종윤 선생님, 교사 관리자 모드로 로그인되었습니다.');
+            return false;
+          }
 
           const uInfoEl = document.getElementById('current-user-info');
           if (uInfoEl) {
@@ -3373,13 +3383,8 @@
 
           const unlockBtn = document.getElementById('btn-header-unlock-boundary');
           const dashBtn = document.getElementById('btn-header-teacher-dashboard');
-          if (state.isTeacherLoggedIn) {
-            if (unlockBtn) unlockBtn.style.display = 'inline-flex';
-            if (dashBtn) dashBtn.style.display = 'inline-flex';
-          } else {
-            if (unlockBtn) unlockBtn.style.display = 'none';
-            if (dashBtn) dashBtn.style.display = 'none';
-          }
+          if (unlockBtn) unlockBtn.style.display = 'none';
+          if (dashBtn) dashBtn.style.display = 'none';
 
           if (loginBtn) loginBtn.innerText = "학습 진도 불러오는 중...";
 
@@ -29850,18 +29855,37 @@
       if (isAutoTeacher) {
         state.isRestoringProgress = false;
         localStorage.removeItem('redbook_open_teacher_on_load');
-        state.isTeacherLoggedIn = true;
-        document.getElementById('current-user-info').innerText = '교사 모니터링';
-        const unlockBtn = document.getElementById('btn-header-unlock-boundary');
-        const dashBtn = document.getElementById('btn-header-teacher-dashboard');
-        if (unlockBtn) unlockBtn.style.display = 'inline-flex';
-        if (dashBtn) dashBtn.style.display = 'inline-flex';
-        checkAndApplyGlobalUnlockG1().catch(() => {});
-        enterTeacherDashboard();
+        const hasTeacher = (typeof LMSIntegration !== 'undefined' && LMSIntegration.hasTeacherAuth)
+          ? await LMSIntegration.hasTeacherAuth()
+          : false;
+        if (hasTeacher) {
+          state.isTeacherLoggedIn = true;
+          document.getElementById('current-user-info').innerText = '교사 모니터링';
+          const unlockBtn = document.getElementById('btn-header-unlock-boundary');
+          const dashBtn = document.getElementById('btn-header-teacher-dashboard');
+          if (unlockBtn) unlockBtn.style.display = 'inline-flex';
+          if (dashBtn) dashBtn.style.display = 'inline-flex';
+          checkAndApplyGlobalUnlockG1().catch(() => {});
+          enterTeacherDashboard();
+          return;
+        }
+        // Firebase Auth 교사 세션이 아직 없는 경우 교사 보안 모달로 토큰 발급 유도
+        switchView('login');
+        if (typeof openSecurePasswordModal === 'function') {
+          openSecurePasswordModal('teacher_dashboard');
+        }
         return;
       }
 
       if (isStartDirect) {
+        const hasAuth = (typeof LMSIntegration !== 'undefined' && LMSIntegration.hasValidFirebaseSession)
+          ? await LMSIntegration.hasValidFirebaseSession(cached)
+          : false;
+        if (!hasAuth) {
+          state.isRestoringProgress = false;
+          switchView('login');
+          return;
+        }
         state.isRestoringProgress = true;
         const sid = (cached && cached.id) ? cached.id : (localStorage.getItem('redbook_g1_u4_last_student_id') || '10101');
         const [globalStep, preloadedProg] = await Promise.all([
@@ -29889,7 +29913,21 @@
       }
 
       if (cached && cached.id) {
-        const isTeacherCached = (cached.role === 'teacher' || cached.id === '260523' || cached.id === '260831' || cached.id === '661227');
+        const hasValidSession = (typeof LMSIntegration !== 'undefined' && LMSIntegration.hasValidFirebaseSession)
+          ? await LMSIntegration.hasValidFirebaseSession(cached)
+          : false;
+        if (!hasValidSession) {
+          if (typeof LMSIntegration !== 'undefined' && LMSIntegration.setCurrentUser) {
+            LMSIntegration.setCurrentUser(null);
+          }
+          state.isRestoringProgress = false;
+          const idInput = document.getElementById('student-id');
+          if (idInput && cached.role !== 'teacher') idInput.value = cached.id;
+          switchView('login');
+          return;
+        }
+
+        const isTeacherCached = (cached.role === 'teacher');
         if (isTeacherCached) {
           state.currentUser = cached;
           state.studentId = cached.id;

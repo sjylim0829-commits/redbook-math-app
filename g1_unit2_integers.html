@@ -53689,31 +53689,6 @@ function drawDominoMakerLab(two, width, height) {
         return;
       }
 
-      if (['260523', '260831', '661227'].includes(pwd) || ['260523', '260831', '661227'].includes(id)) {
-        state.isTeacherLoggedIn = true;
-        state.studentId = '260523';
-        state.studentName = '선생님 (관리자)';
-        state.unlockedTabs = Array.from({length: 12}, (_, i) => i);
-        document.querySelectorAll('.tab-btn').forEach(btn => {
-          btn.classList.remove('locked');
-          btn.style.opacity = '1';
-        });
-
-        const userInfo = document.getElementById('current-user-info');
-        if (userInfo) {
-          userInfo.innerText = '👨‍🏫 선생님 (관리자)';
-          userInfo.style.color = '#059669';
-        }
-        const unlockBtn = document.getElementById('btn-header-unlock-boundary');
-        const dashBtn = document.getElementById('btn-header-teacher-dashboard');
-        if (unlockBtn) unlockBtn.style.display = 'inline-flex';
-        if (dashBtn) dashBtn.style.display = 'inline-flex';
-
-        switchView('activity');
-        loadSubStep('0-1');
-        return;
-      }
-
       const loginBtn = document.getElementById('btn-start-exploration');
       if (loginBtn) {
         loginBtn.disabled = true;
@@ -53724,8 +53699,31 @@ function drawDominoMakerLab(two, width, height) {
         try {
           const res = await LMSIntegration.loginStudent(id, pwd);
           if (res && res.success) {
-            state.studentId = id;
-            state.studentName = (res.student && res.student.name) ? res.student.name : `${id} 학생`;
+            const u = res.user || res.student || {};
+            if (u.role === 'teacher') {
+              state.isTeacherLoggedIn = true;
+              state.studentId = u.id || '260523';
+              state.studentName = u.name || '선생님 (관리자)';
+              state.unlockedTabs = Array.from({length: 12}, (_, i) => i);
+              document.querySelectorAll('.tab-btn').forEach(btn => {
+                btn.classList.remove('locked');
+                btn.style.opacity = '1';
+              });
+              const userInfo = document.getElementById('current-user-info');
+              if (userInfo) {
+                userInfo.innerText = '👨‍🏫 선생님 (관리자)';
+                userInfo.style.color = '#059669';
+              }
+              const unlockBtn = document.getElementById('btn-header-unlock-boundary');
+              const dashBtn = document.getElementById('btn-header-teacher-dashboard');
+              if (unlockBtn) unlockBtn.style.display = 'inline-flex';
+              if (dashBtn) dashBtn.style.display = 'inline-flex';
+              switchView('activity');
+              loadSubStep('0-1');
+              return;
+            }
+            state.studentId = u.id || id;
+            state.studentName = u.name || `${id} 학생`;
             
             const userInfo = document.getElementById('current-user-info');
             if (userInfo) {
@@ -53836,13 +53834,16 @@ function drawDominoMakerLab(two, width, height) {
       if (pwdIn) pwdIn.value = '';
     }
 
-    function handleSecurePasswordSubmit(e) {
+    async function handleSecurePasswordSubmit(e) {
       if (e && e.preventDefault) e.preventDefault();
       const pwd = document.getElementById('secure-admin-password').value.trim();
-      if (['260523', '260831', '661227'].includes(pwd)) {
+      const res = (typeof LMSIntegration !== 'undefined' && LMSIntegration.loginTeacher)
+        ? await LMSIntegration.loginTeacher(pwd)
+        : { success: false };
+      if (res && res.success) {
         state.isTeacherLoggedIn = true;
-        state.studentId = '260523';
-        state.studentName = '선생님 (관리자)';
+        state.studentId = (res.user && res.user.id) || '260523';
+        state.studentName = (res.user && res.user.name) || '선생님 (관리자)';
         state.unlockedTabs = Array.from({length: 12}, (_, i) => i);
         document.querySelectorAll('.tab-btn').forEach(btn => {
           btn.classList.remove('locked');
