@@ -913,6 +913,39 @@
     .zoom-modal-body { flex: 1; display: grid; grid-template-columns: 1.2fr 1fr; overflow: hidden; }
     .zoom-modal-left { background: #f9fafb; border-right: 1px solid var(--border-color); padding: 14px; display: flex; flex-direction: column; align-items: center; justify-content: center; }
     .zoom-modal-right { padding: 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
+  
+    /* === Readability v2.1 Unified Polish === */
+    .katex { font-size: 1.06em; white-space: nowrap; }
+    .choice-chip .katex { font-size: 1.14em; }
+    header.app-header { min-height: 46px; }
+    .substep-bar { height: 37px; }
+    @media (max-width: 1460px) {
+      header.app-header { padding: 5px 14px; gap: 5px; }
+    }
+    .tab-btn { font-size: 0.83rem; padding: 5px 7px; }
+    .tool-btn { font-size: 0.8rem; padding: 4px 9px; height: 27px; }
+    .coord-readout-pill { font-size: 0.79rem; max-width: 245px; padding: 3px 9px; }
+    .worksheet-eyebrow { font-size: 0.81rem; }
+    #form-work-area { font-size: 0.96rem; line-height: 1.82; }
+    .worksheet-step-title { font-size: 0.96rem; line-height: 1.55; }
+    .worksheet-step-body { font-size: 0.96rem; line-height: 1.88; }
+    .proof-input-text { font-size: 0.95rem; }
+    .choice-chip { line-height: 1.48; text-align: left; }
+    .inline-field {
+      display: inline-flex;
+      align-items: baseline;
+      gap: 3px;
+      white-space: nowrap;
+      max-width: 100%;
+    }
+    .inline-field .proof-input-text { margin: 2px 2px; }
+    .subitem-break { display: block; height: 7px; }
+    .choice-chip-group.is-two-col {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 6px;
+    }
+    .choice-chip-group.is-two-col .choice-chip { width: 100%; }
   </style>
 </head>
 <body class="is-login-view">
@@ -2287,6 +2320,227 @@ function collectSubStepValues(stepDef) {
   return vals;
 }
 
+
+// === Readability v2.1 Canvas Typography Helpers ===
+function rbCanvasDims(ctx) {
+  const cv = ctx && ctx.canvas;
+  if (!cv) return { cw: 500, ch: 500, isFull: true, isShort: false };
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const cw = cv.clientWidth || (cv.width / dpr) || 500;
+  const ch = cv.clientHeight || (cv.height / dpr) || 500;
+  return {
+    cw,
+    ch,
+    isFull: cw >= 300 && ch >= 195,
+    isShort: cw >= 300 && ch >= 195 && ch < 310
+  };
+}
+
+function rbFontPx(ctx, rawSize) {
+  const sz = Number(rawSize);
+  if (!Number.isFinite(sz) || sz <= 0) return 13;
+  const d = rbCanvasDims(ctx);
+  if (!d.isFull) return sz; // preserve 5x5 teacher preview cards
+  if (d.isShort) return Math.round(Math.max(12, sz * 1.08) * 10) / 10; // short-viewport safety
+  const minPx = 13;
+  const boosted = sz >= 16
+    ? Math.min(sz * 1.12, sz + 2.5)
+    : Math.max(minPx, sz * 1.24);
+  return Math.round(boosted * 10) / 10;
+}
+
+function rbBoostFontStr(ctx, fontStr) {
+  const s = String(fontStr || '');
+  return s.replace(/(\d+(?:\.\d+)?)px\b/, (_, n) => `${rbFontPx(ctx, parseFloat(n))}px`);
+}
+
+function rbSplitBalancedLines(ctx, text, maxW) {
+  const raw = String(text == null ? '' : text);
+  const paras = raw.split('\n');
+  if (!maxW || maxW < 85) return paras;
+  const out = [];
+  for (let p = 0; p < paras.length; p++) {
+    const ln = paras[p];
+    if (!ln || ctx.measureText(ln).width <= maxW || !ln.includes(' ')) {
+      out.push(ln);
+      continue;
+    }
+    // Try balanced 2-line split first for clean aesthetic captions/footers
+    const spaces = [];
+    for (let i = 0; i < ln.length; i++) if (ln[i] === ' ') spaces.push(i);
+    const mid = ln.length / 2;
+    let bestIdx = spaces[0];
+    let bestDist = Infinity;
+    for (let i = 0; i < spaces.length; i++) {
+      const dist = Math.abs(spaces[i] - mid);
+      if (dist < bestDist) { bestDist = dist; bestIdx = spaces[i]; }
+    }
+    const a = ln.slice(0, bestIdx).trim();
+    const b = ln.slice(bestIdx + 1).trim();
+    if (a && b && ctx.measureText(a).width <= maxW * 1.04 && ctx.measureText(b).width <= maxW * 1.04) {
+      out.push(a, b);
+      continue;
+    }
+    // Fallback greedy word wrap
+    const words = ln.split(' ');
+    let cur = '';
+    for (let i = 0; i < words.length; i++) {
+      const cand = cur ? cur + ' ' + words[i] : words[i];
+      if (cur && ctx.measureText(cand).width > maxW) {
+        out.push(cur);
+        cur = words[i];
+      } else {
+        cur = cand;
+      }
+    }
+    if (cur) out.push(cur);
+  }
+  return out;
+}
+
+function rbFillTextSafe(ctx, str, x, y, maxW) {
+  const s = String(str == null ? '' : str);
+  if (!maxW || maxW <= 10) {
+    ctx.fillText(s, x, y);
+    return;
+  }
+  const tw = ctx.measureText(s).width;
+  if (tw <= maxW) {
+    ctx.fillText(s, x, y);
+  } else {
+    // Prevent grotesque horizontal squishing (< 0.88x)
+    const safeW = Math.max(maxW, tw * 0.89);
+    ctx.fillText(s, x, y, safeW);
+  }
+}
+
+function rbDrawFooterBox(ctx, fillStrokeBoxFn, area, y, h, bg, border, text, color, isPreview, fontFamily) {
+  if (h < 16) return;
+  const fw = area.w;
+  const ff = fontFamily || "'Pretendard Variable', Pretendard, 'Malgun Gothic', sans-serif";
+  const fz = isPreview ? Math.min(10.5, Math.max(8.5, h * 0.42)) : rbFontPx(ctx, 10.5); // 13.0px on full canvas
+  ctx.save();
+  ctx.font = `700 ${fz}px ${ff}`;
+  const maxTw = Math.max(100, fw - 18);
+  const lines = isPreview ? [String(text == null ? '' : text)] : rbSplitBalancedLines(ctx, text, maxTw);
+  const lh = fz * 1.24;
+  const neededH = lines.length > 1 ? Math.max(h, Math.ceil(lines.length * lh + 10)) : Math.max(h, isPreview ? h : 30);
+  const boxY = y - Math.max(0, neededH - h);
+  fillStrokeBoxFn(ctx, area.x, boxY, fw, neededH, 8, bg || '#eff6ff', border || '#bfdbfe', 1.2);
+  ctx.font = `700 ${fz}px ${ff}`;
+  ctx.fillStyle = color || '#1d4ed8';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const startY = boxY + neededH / 2 - ((lines.length - 1) * lh) / 2;
+  for (let i = 0; i < lines.length; i++) {
+    rbFillTextSafe(ctx, lines[i], area.x + fw / 2, startY + i * lh, maxTw);
+  }
+  ctx.restore();
+}
+
+// === Readability v2.1 Worksheet Formatter ===
+function rbFormatStepHeading(heading) {
+  let h = String(heading == null ? '' : heading);
+  h = h.replace(/\s*\(교과서\s*채점\s*기준\s*\d+%\)/g, '');
+  h = h.replace(/\s*\(배점\s*\d+%\)/g, '');
+  h = h.replace(/\s*\[배점\s*\d+%\]/g, '');
+  return h.trim();
+}
+
+function rbFormatStepBody(bodyHtml) {
+  let html = String(bodyHtml == null ? '' : bodyHtml);
+  // Skip raw HTML tables so cell layouts remain untouched
+  if (/<table\b/i.test(html)) return html;
+  // Split inline sub-item pipe dividers (&nbsp;|&nbsp;) when inputs or choice chips exist
+  if (/<input\b|<select\b|choice-chip-group/i.test(html)) {
+    html = html.replace(/(?:\s|&nbsp;)*&nbsp;\|&nbsp;(?:\s|&nbsp;)*/g, '<span class="subitem-break"></span>');
+    html = html.replace(/\s+\|\s+(?=(?:\(\d+\)|[①-⑩]|[가-하]\.|\$\(|<input|<span|[가-힣A-Za-z]))/g, '<span class="subitem-break"></span>');
+  }
+  return html;
+}
+
+function rbPostProcessWorksheetReadability(area) {
+  if (!area) return;
+  const unitRe = /^(\s*(?:°|℃|%|cm²|cm³|cm|m²|m³|m|km²|km|mm|kg|g|mg|kcal|mL|L|시간|분|초|명|개|회|원|쪽|배|가지|판|칸|점|줄|쌍|각|권|자루|송이|병|봉지|마리|층|일|년|월|주|가구|도|배수|약수|합동|\(cm²\)|\(cm³\)|\(cm\)|\(m²\)|\(m\)|\(분\)|\(초\)|\(명\)|\(개\)|\(원\))(?:\s|$|[.,)\]]))|^\s*°/;
+
+  // 1. Wrap inline inputs together with immediate short prefix (= / :) and trailing unit
+  const inputs = Array.from(area.querySelectorAll('.worksheet-step-body input.proof-input-text'));
+  inputs.forEach((inp) => {
+    if (!inp.parentNode) return;
+    if (inp.closest('td, th, .inline-field')) return;
+    const wStyle = (inp.style && inp.style.width) || '';
+    if (wStyle === '100%' || wStyle === '95%' || wStyle === '90%') return;
+
+    const wrap = document.createElement('span');
+    wrap.className = 'inline-field';
+    const parent = inp.parentNode;
+
+    // Check previous sibling: attach short trailing label ending with = or : (or short KaTeX ending with =/:)
+    const prev = inp.previousSibling;
+    let movedPrev = null;
+    if (prev && prev.nodeType === 1 && prev.classList && prev.classList.contains('katex')) {
+      const kt = (prev.textContent || '').trim();
+      if (kt.length <= 24 && /[=:]$/.test(kt)) {
+        movedPrev = prev;
+      }
+    } else if (prev && prev.nodeType === 3) {
+      const txt = prev.nodeValue || '';
+      const m = txt.match(/((?:[^\s<>]{1,10}\s*)?[=:]\s*)$/);
+      if (m && m[1] && m[1].trim().length <= 14) {
+        const before = txt.slice(0, txt.length - m[1].length);
+        if (before.length > 0) {
+          prev.nodeValue = before;
+          movedPrev = document.createTextNode(m[1].replace(/^\s+/, ''));
+        } else {
+          movedPrev = prev;
+        }
+      }
+    }
+
+    // Check next sibling: attach immediate unit token or KaTeX unit (° / cm² / cm³ / %)
+    const next = inp.nextSibling;
+    let movedNext = null;
+    if (next && next.nodeType === 3) {
+      const ntxt = next.nodeValue || '';
+      const um = ntxt.match(/^(\s*(?:\(cm²\)|\(cm³\)|\(cm\)|\(m²\)|\(m\)|\(분\)|\(초\)|\(명\)|\(개\)|\(원\)|cm²|cm³|cm|m²|m³|m|km²|km|mm|kg|mg|g|kcal|mL|L|시간|분|초|명|개|회|원|쪽|배|가지|판|칸|점|줄|쌍|각|권|자루|송이|병|봉지|마리|층|일|년|월|주|가구|°|℃|%))(?=$|\s|[.,)\];])/);
+      if (um && um[1]) {
+        const rest = ntxt.slice(um[1].length);
+        next.nodeValue = rest;
+        movedNext = document.createTextNode(um[1].replace(/^\s+/, ''));
+      }
+    } else if (next && next.nodeType === 1 && next.classList && next.classList.contains('katex')) {
+      const kt = (next.textContent || '').trim();
+      if (kt.length <= 6 && /^(°|∘|cm²|cm³|cm|m²|m|%|π)$/.test(kt)) {
+        movedNext = next;
+      }
+    }
+
+    // Only wrap if we have something to keep attached (prefix or unit), OR keep input neat
+    if (movedPrev || movedNext) {
+      parent.insertBefore(wrap, inp);
+      if (movedPrev) {
+        if (movedPrev.parentNode) wrap.appendChild(movedPrev);
+        else wrap.appendChild(movedPrev);
+      }
+      wrap.appendChild(inp);
+      if (movedNext) wrap.appendChild(movedNext);
+    }
+  });
+
+  // 2. Apply clean 2-column grid for dense repeated 4-chip choice groups (e.g. G2 ch6 2-4)
+  area.querySelectorAll('.worksheet-step-body').forEach((body) => {
+    const groups = Array.from(body.querySelectorAll('.choice-chip-group:not(.inline-chips)'));
+    if (groups.length >= 3) {
+      groups.forEach((grp) => {
+        const chips = Array.from(grp.querySelectorAll('.choice-chip'));
+        if (chips.length >= 4 && chips.every((c) => (c.textContent || '').trim().length <= 26)) {
+          grp.classList.add('is-two-col');
+        }
+      });
+    }
+  });
+}
+
 function renderWorksheetForm(code) {
   const stepDef = SUBSTEPS_DATA[code];
   const area = document.getElementById('form-work-area');
@@ -2311,8 +2565,8 @@ function renderWorksheetForm(code) {
 
   (stepDef.steps || []).forEach((st) => {
     html += `<div class="worksheet-step">`;
-    html += `<div class="worksheet-step-title"><span>${st.heading}</span></div>`;
-    html += `<div class="worksheet-step-body">${st.bodyHtml}</div>`;
+    html += `<div class="worksheet-step-title"><span>${rbFormatStepHeading(st.heading)}</span></div>`;
+    html += `<div class="worksheet-step-body">${rbFormatStepBody(st.bodyHtml)}</div>`;
     html += `</div>`;
   });
 
@@ -2339,6 +2593,7 @@ function renderWorksheetForm(code) {
   });
 
   renderMathInElementSafe(area);
+  rbPostProcessWorksheetReadability(area);
 }
 
 function buildVerifiedCardHtml(vData) {
@@ -3160,9 +3415,14 @@ async function sendRemoteHintToSelectedStudent() {
 
   function measureMathStr(ctx, str, fontSize = 16, weight = '700') {
     const runs = parseMathRuns(str);
+    const hasSup = runs.some((r) => r.sup);
+    const baseSz = rbFontPx(ctx, fontSize);
+    const d = rbCanvasDims(ctx);
+    const effBase = (hasSup && d.isFull && !d.isShort) ? Math.max(15.5, baseSz) : baseSz;
+    const supSz = (d.isFull && !d.isShort) ? Math.max(13, Math.round(effBase * 0.78)) : Math.round(effBase * 0.7);
     let total = 0;
     for (const r of runs) {
-      ctx.font = `${weight} ${r.sup ? Math.round(fontSize * 0.7) : fontSize}px ${FONT}`;
+      ctx.font = `${weight} ${r.sup ? supSz : effBase}px ${FONT}`; /*rb*/
       total += ctx.measureText(r.text).width;
     }
     return total;
@@ -3171,15 +3431,20 @@ async function sendRemoteHintToSelectedStudent() {
   function drawMathStr(ctx, x, y, str, fontSize = 16, color = P.ink, align = 'center', weight = '700') {
     ctx.save();
     const runs = parseMathRuns(str);
+    const hasSup = runs.some((r) => r.sup);
+    const baseSz = rbFontPx(ctx, fontSize);
+    const d = rbCanvasDims(ctx);
+    const effBase = (hasSup && d.isFull && !d.isShort) ? Math.max(15.5, baseSz) : baseSz;
+    const supSz = (d.isFull && !d.isShort) ? Math.max(13, Math.round(effBase * 0.78)) : Math.round(effBase * 0.7);
     const totalW = measureMathStr(ctx, str, fontSize, weight);
     let cx = align === 'center' ? x - totalW / 2 : (align === 'right' ? x - totalW : x);
     ctx.fillStyle = color;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     for (const r of runs) {
-      const sz = r.sup ? Math.round(fontSize * 0.7) : fontSize;
-      const dy = r.sup ? -fontSize * 0.36 : 0;
-      ctx.font = `${weight} ${sz}px ${FONT}`;
+      const sz = r.sup ? supSz : effBase;
+      const dy = r.sup ? -effBase * 0.34 : 0;
+      ctx.font = `${weight} ${sz}px ${FONT}`; /*rb*/
       ctx.fillText(r.text, cx, y + dy);
       cx += ctx.measureText(r.text).width;
     }
@@ -3206,7 +3471,7 @@ async function sendRemoteHintToSelectedStudent() {
 
   function wrapLines(ctx, text, maxW, font) {
     ctx.save();
-    ctx.font = font;
+    ctx.font = rbBoostFontStr(ctx, font);
     const words = String(text || '').split(' ');
     const lines = [];
     let cur = '';
@@ -3759,7 +4024,7 @@ async function sendRemoteHintToSelectedStudent() {
       const tb = document.getElementById('dynamic-lab-toolbar');
       if (!tb) return;
       tb.innerHTML = '';
-      this.setReadout(lab.toolbarHint || '블록·도형을 직접 클릭·드래그해 탐구하세요');
+      this.setReadout(lab.toolbarHint || '식의 계산 탐구 랩');
     },
 
     bindPointerEvents(canvas) {
@@ -3922,7 +4187,7 @@ async function sendRemoteHintToSelectedStudent() {
       drawMathStr(ctx, padX + 14, 27, title, 14, P.primaryDark, 'left', '800');
 
       ctx.fillStyle = P.sub;
-      ctx.font = `600 12px ${FONT}`;
+      ctx.font = `600 ${rbFontPx(ctx, 12)}px ${FONT}`;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
       ctx.fillText(lines[0] || '', padX + 14, 47);
@@ -3938,7 +4203,7 @@ async function sendRemoteHintToSelectedStudent() {
       let cy = y;
       const h = 30;
       ctx.save();
-      ctx.font = `700 12.5px ${FONT}`;
+      ctx.font = `700 ${rbFontPx(ctx, 12.5)}px ${FONT}`;
       items.forEach((it, idx) => {
         const lbl = it.chipLabel || it.label || `항목 ${idx + 1}`;
         const tw = Math.max(58, measureMathStr(ctx, lbl, 12.5, '700') + 22);
@@ -3963,7 +4228,7 @@ async function sendRemoteHintToSelectedStudent() {
     drawStepperChip(ctx, x, y, w, label, val, min, max, onChange, isPreview, unit = '') {
       fillStrokeBox(ctx, x, y, w, 34, 9, P.subtle, P.borderLight, 1.2);
       ctx.fillStyle = P.sub;
-      ctx.font = `700 12px ${FONT}`;
+      ctx.font = `700 ${rbFontPx(ctx, 12)}px ${FONT}`;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
       ctx.fillText(label, x + 10, y + 17);
@@ -4029,7 +4294,7 @@ async function sendRemoteHintToSelectedStudent() {
         fillStrokeBox(ctx, area.x, cy, area.w, 60, 12, '#fffbeb', P.amberBorder, 1.4);
         PolyVecArt.drawStudentAvatar(ctx, area.x + 28, cy + 30, 19, 'girl');
         PolyVecArt.drawStudentAvatar(ctx, area.x + area.w - 28, cy + 30, 19, 'boy');
-        ctx.fillStyle = '#92400e'; ctx.font = `800 12px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#92400e'; ctx.font = `800 ${rbFontPx(ctx, 12)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
         ctx.fillText('“어떤 세균은 10분마다 그 수가 2배가 된대!”', area.x + area.w / 2, cy + 20);
         drawMathStr(ctx, area.x + area.w / 2, cy + 41, '“세균 1마리가 30분 후에는 2^3마리가 되네!”', 12.5, P.primaryDark, 'center', '700');
         cy += 68;
@@ -4110,7 +4375,7 @@ async function sendRemoteHintToSelectedStudent() {
           ctx.fillStyle = act ? '#fde047' : (k < stepCnt ? '#34d399' : '#475569');
           ctx.beginPath(); ctx.arc(dx, dotY - 7, act ? 6.5 : 4.5, 0, Math.PI * 2); ctx.fill();
           ctx.fillStyle = act ? '#fde047' : '#94a3b8';
-          ctx.font = `700 10px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+          ctx.font = `700 ${rbFontPx(ctx, 10)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
           ctx.fillText(`${k * 10}분`, dx, dotY + 2);
           if (!isPreview) {
             this.addHit({ x: dx - 16, y: dotY - 16, w: 32, h: 28, onClick: () => { st.timeStep = k; this.setReadout(`${k * 10}분 → 2^${k}마리`); } });
@@ -4126,7 +4391,7 @@ async function sendRemoteHintToSelectedStudent() {
       if (area.code === '1-1') {
         fillStrokeBox(ctx, area.x, cy, area.w, 66, 12, '#0f172a', '#38bdf8', 1.5);
         PolyVecArt.drawSmartSpeaker(ctx, area.x + 36, cy + 36, 0.85);
-        ctx.fillStyle = '#7dd3fc'; ctx.font = `800 11.5px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+        ctx.fillStyle = '#7dd3fc'; ctx.font = `800 ${rbFontPx(ctx, 11.5)}px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
         ctx.fillText('AI 스마트 스피커 · 컴퓨터 저장 용량 (교과서 p.32)', area.x + 70, cy + 9);
         const units = ['1 kB = 10^3 B', '1 MB = 10^3 kB', '1 GB = 10^3 MB'];
         const uw = Math.floor((area.w - 86) / 3);
@@ -4235,7 +4500,7 @@ async function sendRemoteHintToSelectedStudent() {
             drawMathStr(ctx, bx + beadW / 2, midY, base, Math.min(13.5, beadW * 0.56), P.ink, 'center', '800');
           }
           // Subtle drag cue badge
-          ctx.fillStyle = P.sky; ctx.font = `700 10.5px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+          ctx.fillStyle = P.sky; ctx.font = `700 ${rbFontPx(ctx, 10.5)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
           ctx.fillText('← 끌어다 합치기', rx + rightW / 2, midY - 27);
 
           if (!isPreview) {
@@ -4316,7 +4581,7 @@ async function sendRemoteHintToSelectedStudent() {
         fillStrokeBox(ctx, area.x, cy, area.w, Math.max(66, area.y + area.h - cy), 12, P.amberSoft, P.amberBorder, 1.3);
         drawMathStr(ctx, area.x + 16, cy + 22, `[${sel.name}의 식 점검]`, 13, '#92400e', 'left', '800');
         ctx.fillStyle = P.sub;
-        ctx.font = `600 12.5px ${FONT}`;
+        ctx.font = `600 ${rbFontPx(ctx, 12.5)}px ${FONT}`;
         ctx.textAlign = 'left';
         ctx.textBaseline = 'middle';
         ctx.fillText(sel.hint, area.x + 16, cy + 46);
@@ -4335,7 +4600,7 @@ async function sendRemoteHintToSelectedStudent() {
 
         // Exponent selector tile bank (1..5)
         fillStrokeBox(ctx, area.x, cy, area.w, 46, 10, P.primarySoft, P.primaryBorder, 1.2);
-        ctx.fillStyle = P.primaryDark; ctx.font = `800 12px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+        ctx.fillStyle = P.primaryDark; ctx.font = `800 ${rbFontPx(ctx, 12)}px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
         ctx.fillText('지수 m 선택:', area.x + 12, cy + 23);
         const tw = Math.min(54, Math.floor((area.w - 116) / 5));
         for (let k = 1; k <= 5; k++) {
@@ -4407,7 +4672,7 @@ async function sendRemoteHintToSelectedStudent() {
         [area.x + area.w - 48, area.x + area.w - 30, area.x + area.w - 14].forEach((sx) => {
           PolyVecArt.drawStrawberry(ctx, sx, cy + 48, 5);
         });
-        ctx.fillStyle = '#065f46'; ctx.font = `800 12px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+        ctx.fillStyle = '#065f46'; ctx.font = `800 ${rbFontPx(ctx, 12)}px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
         ctx.fillText('스마트 팜 딸기 수확 로봇 (교과서 p.36)', area.x + 92, cy + 10);
         drawMathStr(ctx, area.x + 92, cy + 38, '1시간에 100 m^2 작업 · 전체 딸기밭 100000 m^2', 12, '#0f172a', 'left', '700');
         ctx.restore();
@@ -4601,7 +4866,7 @@ async function sendRemoteHintToSelectedStudent() {
         // Direct Draggable Golden Corner Handle (↘) on the Solar Panel!
         const hx = gx + gw, hy = gy + gh;
         fillStrokeBox(ctx, hx - 11, hy - 11, 22, 22, 6, '#fbbf24', '#ffffff', 1.8);
-        ctx.fillStyle = '#0f172a'; ctx.font = `800 12px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#0f172a'; ctx.font = `800 ${rbFontPx(ctx, 12)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
         ctx.fillText('↘', hx, hy);
 
         if (!isPreview) {
@@ -4752,10 +5017,10 @@ async function sendRemoteHintToSelectedStudent() {
           ctx.lineTo(x0 + wFront + dx, y0 - hUp + dy); ctx.lineTo(x0 + wFront, y0 - hUp);
           ctx.closePath(); ctx.fill(); ctx.stroke();
 
-          drawMathStr(ctx, x0 + wFront / 2, y0 + 16, lblBottom1, 13, P.ink, 'center', '700');
-          if (lblBottom2) drawMathStr(ctx, x0 + wFront + dx * 0.6 + 14, y0 + dy * 0.5 + 8, lblBottom2, 13, P.ink, 'left', '700');
-          drawMathStr(ctx, x0 + wFront + dx + 12, y0 - hUp / 2 + dy, lblH, 13, P.primaryDark, 'left', '800');
-          if (titleLbl) drawMathStr(ctx, cx, y0 + 38, titleLbl, 13.5, P.ink, 'center', '800');
+          drawMathStr(ctx, x0 + wFront / 2, y0 + 20, lblBottom1, 13.5, P.ink, 'center', '700');
+          if (lblBottom2) drawMathStr(ctx, x0 + wFront + dx * 0.65 + 16, y0 + dy * 0.45 + 10, lblBottom2, 13.5, P.ink, 'left', '700');
+          drawMathStr(ctx, x0 + wFront + dx + 14, y0 - hUp / 2 + dy, lblH, 13.5, P.primaryDark, 'left', '800');
+          if (titleLbl) drawMathStr(ctx, cx, y0 + 44, titleLbl, 14, P.ink, 'center', '800');
         };
 
         if (lab.singlePrism) {
@@ -4806,13 +5071,13 @@ async function sendRemoteHintToSelectedStudent() {
         } else {
           // 3-12 (p.44 #6): Translucent Glass Flower Vases A & B + Direct Draggable Morph Handle!
           const ratio = Math.max(0, Math.min(1, st.explodeRatio != null ? st.explodeRatio : 0.35));
-          const scaleX = 52 + ratio * 34;
-          const scaleY = 92 - ratio * 32;
-          const botY = area.y + stageH - 96;
+          const scaleX = 68 + ratio * 42;
+          const scaleY = 128 - ratio * 42;
+          const botY = area.y + Math.min(stageH - 96, Math.max(190, Math.round(stageH * 0.68)));
 
           drawGlassPrism(area.x + area.w * 0.25, botY, scaleX, scaleX * 0.65, scaleY,
             'sky', '#0369a1', 'x cm', 'x cm', 'y cm', '유리 꽃병 A', (st.activeFace || 0) === 0, true);
-          drawGlassPrism(area.x + area.w * 0.72, botY, scaleY * 0.8, scaleY * 0.55, scaleX * 1.05,
+          drawGlassPrism(area.x + area.w * 0.71, botY, scaleY * 0.78, scaleY * 0.52, scaleX * 1.05,
             'violet', '#6d28d9', 'y cm', 'y cm', 'x cm', '유리 꽃병 B', (st.activeFace || 0) === 1, true);
 
           // Direct Morph Control Strip at bottom (click preset ratios or drag ⇄ badge directly!)
@@ -4824,7 +5089,7 @@ async function sendRemoteHintToSelectedStudent() {
           ];
           const pw = 66, gap = 8;
           const px0 = area.x + (area.w - (pw * 3 + gap * 2 + 128)) / 2;
-          ctx.fillStyle = P.sub; ctx.font = `700 11.5px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+          ctx.fillStyle = P.sub; ctx.font = `700 ${rbFontPx(ctx, 11.5)}px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
           ctx.fillText('길이 비율 실험 (x : y):', px0, barY + 15);
 
           presets.forEach((pr, idx) => {
@@ -4888,10 +5153,13 @@ async function sendRemoteHintToSelectedStudent() {
       const stageH = Math.max(175, area.y + area.h - cy);
       fillStrokeBox(ctx, area.x, cy, area.w, stageH, 12, '#ffffff', P.border, 1.3);
 
-      fillStrokeBox(ctx, area.x + 14, cy + 14, area.w - 28, 48, 10, P.subtle, P.borderLight, 1.2);
-      drawMathStr(ctx, area.x + area.w / 2, cy + 38,
+      const contentH = cur.recipExpr ? 248 : 210;
+      const topPad = Math.max(14, Math.round((stageH - contentH) / 2));
+      const boxY = cy + topPad;
+      fillStrokeBox(ctx, area.x + 14, boxY, area.w - 28, 56, 10, P.subtle, P.borderLight, 1.2);
+      drawMathStr(ctx, area.x + area.w / 2, boxY + 28,
         (st.recipMode && cur.recipExpr) ? cur.recipExpr : cur.expr,
-        17, P.ink, 'center', '800');
+        18, P.ink, 'center', '800');
 
       const zones = cur.zones || [
         { title: '① 부호 · 계수끼리', hint: '숫자 계수와 음수(-) 부호의 개수를 먼저 확인합니다.' },
@@ -4899,22 +5167,22 @@ async function sendRemoteHintToSelectedStudent() {
         { title: '③ 둘째 문자끼리', hint: '남은 문자의 지수를 분자·분모 위치에 맞게 정리합니다.' }
       ];
       const zw = (area.w - 40) / zones.length;
-      const zy = cy + 76;
+      const zy = boxY + 70;
       zones.forEach((z, idx) => {
         const zx = area.x + 14 + idx * (zw + 6);
         const isSel = (st.activeZone || 0) === idx;
-        fillStrokeBox(ctx, zx, zy, zw, 56, 10, isSel ? P.primarySoft : '#f8fafc', isSel ? P.primary : P.border, isSel ? 1.8 : 1.1);
-        drawMathStr(ctx, zx + zw / 2, zy + 20, z.title, 12.2, isSel ? P.primaryDark : P.ink, 'center', '800');
-        drawMathStr(ctx, zx + zw / 2, zy + 40, z.tag || '클릭하여 점검', 11.2, isSel ? P.primary : P.muted, 'center', '600');
+        fillStrokeBox(ctx, zx, zy, zw, 68, 10, isSel ? P.primarySoft : '#f8fafc', isSel ? P.primary : P.border, isSel ? 1.8 : 1.1);
+        drawMathStr(ctx, zx + zw / 2, zy + 24, z.title, 12.6, isSel ? P.primaryDark : P.ink, 'center', '800');
+        drawMathStr(ctx, zx + zw / 2, zy + 48, z.tag || '클릭하여 점검', 11.4, isSel ? P.primary : P.muted, 'center', '600');
         if (!isPreview) {
-          this.addHit({ x: zx, y: zy, w: zw, h: 56, onClick: () => { st.activeZone = idx; this.setReadout(`${z.title}: ${z.hint}`); } });
+          this.addHit({ x: zx, y: zy, w: zw, h: 68, onClick: () => { st.activeZone = idx; this.setReadout(`${z.title}: ${z.hint}`); } });
         }
       });
 
       const activeZ = zones[st.activeZone || 0] || zones[0];
-      fillStrokeBox(ctx, area.x + 14, zy + 68, area.w - 28, 36, 8, P.emeraldSoft, P.emeraldBorder, 1.1);
-      ctx.fillStyle = '#065f46'; ctx.font = `600 12px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText(activeZ.hint, area.x + area.w / 2, zy + 86);
+      fillStrokeBox(ctx, area.x + 14, zy + 82, area.w - 28, 42, 8, P.emeraldSoft, P.emeraldBorder, 1.1);
+      ctx.fillStyle = '#065f46'; ctx.font = `600 ${rbFontPx(ctx, 12)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(activeZ.hint, area.x + area.w / 2, zy + 103);
 
       if (cur.recipExpr) {
         const btnW = 210, btnH = 30;
@@ -4950,7 +5218,7 @@ async function sendRemoteHintToSelectedStudent() {
         ctx.strokeRect(area.x + 12, cy + 12, 36, 40);
         ctx.beginPath(); ctx.moveTo(area.x + 12, cy + 32); ctx.lineTo(area.x + 48, cy + 32); ctx.stroke();
         PolyVecArt.drawLogisticsBot(ctx, area.x + 78, cy + 38, 0.9);
-        ctx.fillStyle = P.primaryDark; ctx.font = `800 12px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+        ctx.fillStyle = P.primaryDark; ctx.font = `800 ${rbFontPx(ctx, 12)}px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
         ctx.fillText('스마트 물류 센터 운반 로봇 (교과서 p.45)', area.x + 114, cy + 10);
         drawMathStr(ctx, area.x + 114, cy + 38, '오전: 2x + 4y   |   오후: 3x + 5y  (타일 드래그 합치기)', 11.8, P.sub, 'left', '700');
         cy += 72;
@@ -5211,7 +5479,7 @@ async function sendRemoteHintToSelectedStudent() {
 
       drawMathStr(ctx, x0 + bw3 / 2, y0 - bh3 / 2, 'A', 13, P.ink, 'center', '800');
       drawMathStr(ctx, x0 + bw3 + ddx * 0.5, y0 - bh3 / 2 + ddy * 0.5, 'B', 12, P.ink, 'center', '800');
-      ctx.fillStyle = P.muted; ctx.font = `700 10.5px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+      ctx.fillStyle = P.muted; ctx.font = `700 ${rbFontPx(ctx, 10.5)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
       ctx.fillText('3D 접힌 모양 미리보기', isoCx, y0 + 10);
 
       const activeP = pairColors[selPair];
@@ -5273,7 +5541,7 @@ async function sendRemoteHintToSelectedStudent() {
           drawMathStr(ctx, rx + rw + 14, ry2 + h2 / 2, '2 m', 13.5, P.ink, 'left', '800');
           // Tactile vertical grab pill on bottom sash
           fillStrokeBox(ctx, rx + rw / 2 - 28, ry2 + h2 - 10, 56, 18, 9, P.primary, '#ffffff', 1.6);
-          ctx.fillStyle = '#ffffff'; ctx.font = `800 10.5px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.fillStyle = '#ffffff'; ctx.font = `800 ${rbFontPx(ctx, 10.5)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
           ctx.fillText('⇅ 끌기', rx + rw / 2, ry2 + h2 - 1);
 
           if (!isPreview) {
@@ -5598,7 +5866,7 @@ async function sendRemoteHintToSelectedStudent() {
 
         // Lift handle cue above cone apex
         fillStrokeBox(ctx, cx - 26, coneApexY - 22, 52, 18, 9, P.sky, '#ffffff', 1.4);
-        ctx.fillStyle = '#ffffff'; ctx.font = `800 10px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#ffffff'; ctx.font = `800 ${rbFontPx(ctx, 10)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
         ctx.fillText('⇅ 끌기', cx, coneApexY - 13);
 
         // Central dashed height axis h
@@ -5764,9 +6032,10 @@ async function sendRemoteHintToSelectedStudent() {
       const ub = Math.min(26, Math.floor((stageH - 64) / 6));
 
       if (tIdx === 0) {
-        const ox = area.x + (area.w - 4 * ua * 1.4) / 2;
-        const oy = cy + 24;
-        const sA = ua * 1.4, sB = ub * 1.15;
+        const sA = Math.min(78, Math.floor((area.w - 110) / 4));
+        const sB = Math.min(72, Math.floor((stageH - 96) / 4));
+        const ox = area.x + Math.round((area.w - 4 * sA - 48) / 2);
+        const oy = cy + Math.max(18, Math.round((stageH - 46 - 4 * sB) / 2));
         const rects = [
           [0, 0, 2, 4, '#dbeafe', '2a × 4b'],
           [2, 0, 2, 2, '#d1fae5', '2a × 2b'],
@@ -5775,12 +6044,12 @@ async function sendRemoteHintToSelectedStudent() {
           [3, 3, 1, 1, '#ede9fe', 'a×b']
         ];
         rects.forEach(([gx, gy, gw, gh, fill, lbl]) => {
-          fillStrokeBox(ctx, ox + gx * sA, oy + gy * sB, gw * sA, gh * sB, 2, fill, '#334155', 1.6);
-          drawMathStr(ctx, ox + (gx + gw / 2) * sA, oy + (gy + gh / 2) * sB, lbl, 11.5, P.ink, 'center', '700');
+          fillStrokeBox(ctx, ox + gx * sA, oy + gy * sB, gw * sA, gh * sB, 3, fill, '#334155', 1.8);
+          drawMathStr(ctx, ox + (gx + gw / 2) * sA, oy + (gy + gh / 2) * sB, lbl, 13, P.ink, 'center', '800');
         });
-        drawMathStr(ctx, ox + 3.5 * sA, oy + 4 * sB + 15, '가로 a', 12, P.primaryDark, 'center', '800');
-        drawMathStr(ctx, ox + 4 * sA + 22, oy + 3.5 * sB, '세로 b', 12, P.primaryDark, 'left', '800');
-        drawMathStr(ctx, area.x + area.w / 2, cy + stageH - 16, '가장 작은 직사각형 가로 a, 세로 b → 5장의 넓이 합 = 16ab', 11.8, P.sub, 'center', '700');
+        drawMathStr(ctx, ox + 3.5 * sA, oy + 4 * sB + 18, '가로 a', 13, P.primaryDark, 'center', '800');
+        drawMathStr(ctx, ox + 4 * sA + 14, oy + 3.5 * sB, '세로 b', 13, P.primaryDark, 'left', '800');
+        drawMathStr(ctx, area.x + area.w / 2, cy + stageH - 18, '가장 작은 직사각형 가로 a, 세로 b → 5장의 넓이 합 = 16ab', 12, P.sub, 'center', '700');
       } else if (tIdx === 1) {
         // Illustrated Textbook Example 1: 미래의 자동차 (p.57)
         const ox = area.x + (area.w - 7 * ua) / 2;

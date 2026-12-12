@@ -921,6 +921,39 @@
     .zoom-modal-body { flex: 1; display: grid; grid-template-columns: 1.2fr 1fr; overflow: hidden; }
     .zoom-modal-left { background: #f9fafb; border-right: 1px solid var(--border-color); padding: 14px; display: flex; flex-direction: column; align-items: center; justify-content: center; }
     .zoom-modal-right { padding: 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
+  
+    /* === Readability v2.1 Unified Polish === */
+    .katex { font-size: 1.06em; white-space: nowrap; }
+    .choice-chip .katex { font-size: 1.14em; }
+    header.app-header { min-height: 46px; }
+    .substep-bar { height: 37px; }
+    @media (max-width: 1460px) {
+      header.app-header { padding: 5px 14px; gap: 5px; }
+    }
+    .tab-btn { font-size: 0.83rem; padding: 5px 7px; }
+    .tool-btn { font-size: 0.8rem; padding: 4px 9px; height: 27px; }
+    .coord-readout-pill { font-size: 0.79rem; max-width: 245px; padding: 3px 9px; }
+    .worksheet-eyebrow { font-size: 0.81rem; }
+    #form-work-area { font-size: 0.96rem; line-height: 1.82; }
+    .worksheet-step-title { font-size: 0.96rem; line-height: 1.55; }
+    .worksheet-step-body { font-size: 0.96rem; line-height: 1.88; }
+    .proof-input-text { font-size: 0.95rem; }
+    .choice-chip { line-height: 1.48; text-align: left; }
+    .inline-field {
+      display: inline-flex;
+      align-items: baseline;
+      gap: 3px;
+      white-space: nowrap;
+      max-width: 100%;
+    }
+    .inline-field .proof-input-text { margin: 2px 2px; }
+    .subitem-break { display: block; height: 7px; }
+    .choice-chip-group.is-two-col {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 6px;
+    }
+    .choice-chip-group.is-two-col .choice-chip { width: 100%; }
   </style>
 </head>
 <body class="is-login-view">
@@ -1018,7 +1051,7 @@
               초기화
             </button>
             <div id="dynamic-lab-toolbar" style="display:flex; align-items:center; gap:5px;"></div>
-            <span id="coord-display" class="coord-readout-pill">문자와 식 인터랙티브 실험실</span>
+            <span id="coord-display" class="coord-readout-pill">문자와 식 실험실</span>
           </div>
           <div class="two-plane-wrapper" style="position:relative;">
             <div id="two-container"></div>
@@ -2075,6 +2108,227 @@ function collectSubStepValues(stepDef) {
   return vals;
 }
 
+
+// === Readability v2.1 Canvas Typography Helpers ===
+function rbCanvasDims(ctx) {
+  const cv = ctx && ctx.canvas;
+  if (!cv) return { cw: 500, ch: 500, isFull: true, isShort: false };
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const cw = cv.clientWidth || (cv.width / dpr) || 500;
+  const ch = cv.clientHeight || (cv.height / dpr) || 500;
+  return {
+    cw,
+    ch,
+    isFull: cw >= 300 && ch >= 195,
+    isShort: cw >= 300 && ch >= 195 && ch < 310
+  };
+}
+
+function rbFontPx(ctx, rawSize) {
+  const sz = Number(rawSize);
+  if (!Number.isFinite(sz) || sz <= 0) return 13;
+  const d = rbCanvasDims(ctx);
+  if (!d.isFull) return sz; // preserve 5x5 teacher preview cards
+  if (d.isShort) return Math.round(Math.max(12, sz * 1.08) * 10) / 10; // short-viewport safety
+  const minPx = 13;
+  const boosted = sz >= 16
+    ? Math.min(sz * 1.12, sz + 2.5)
+    : Math.max(minPx, sz * 1.24);
+  return Math.round(boosted * 10) / 10;
+}
+
+function rbBoostFontStr(ctx, fontStr) {
+  const s = String(fontStr || '');
+  return s.replace(/(\d+(?:\.\d+)?)px\b/, (_, n) => `${rbFontPx(ctx, parseFloat(n))}px`);
+}
+
+function rbSplitBalancedLines(ctx, text, maxW) {
+  const raw = String(text == null ? '' : text);
+  const paras = raw.split('\n');
+  if (!maxW || maxW < 85) return paras;
+  const out = [];
+  for (let p = 0; p < paras.length; p++) {
+    const ln = paras[p];
+    if (!ln || ctx.measureText(ln).width <= maxW || !ln.includes(' ')) {
+      out.push(ln);
+      continue;
+    }
+    // Try balanced 2-line split first for clean aesthetic captions/footers
+    const spaces = [];
+    for (let i = 0; i < ln.length; i++) if (ln[i] === ' ') spaces.push(i);
+    const mid = ln.length / 2;
+    let bestIdx = spaces[0];
+    let bestDist = Infinity;
+    for (let i = 0; i < spaces.length; i++) {
+      const dist = Math.abs(spaces[i] - mid);
+      if (dist < bestDist) { bestDist = dist; bestIdx = spaces[i]; }
+    }
+    const a = ln.slice(0, bestIdx).trim();
+    const b = ln.slice(bestIdx + 1).trim();
+    if (a && b && ctx.measureText(a).width <= maxW * 1.04 && ctx.measureText(b).width <= maxW * 1.04) {
+      out.push(a, b);
+      continue;
+    }
+    // Fallback greedy word wrap
+    const words = ln.split(' ');
+    let cur = '';
+    for (let i = 0; i < words.length; i++) {
+      const cand = cur ? cur + ' ' + words[i] : words[i];
+      if (cur && ctx.measureText(cand).width > maxW) {
+        out.push(cur);
+        cur = words[i];
+      } else {
+        cur = cand;
+      }
+    }
+    if (cur) out.push(cur);
+  }
+  return out;
+}
+
+function rbFillTextSafe(ctx, str, x, y, maxW) {
+  const s = String(str == null ? '' : str);
+  if (!maxW || maxW <= 10) {
+    ctx.fillText(s, x, y);
+    return;
+  }
+  const tw = ctx.measureText(s).width;
+  if (tw <= maxW) {
+    ctx.fillText(s, x, y);
+  } else {
+    // Prevent grotesque horizontal squishing (< 0.88x)
+    const safeW = Math.max(maxW, tw * 0.89);
+    ctx.fillText(s, x, y, safeW);
+  }
+}
+
+function rbDrawFooterBox(ctx, fillStrokeBoxFn, area, y, h, bg, border, text, color, isPreview, fontFamily) {
+  if (h < 16) return;
+  const fw = area.w;
+  const ff = fontFamily || "'Pretendard Variable', Pretendard, 'Malgun Gothic', sans-serif";
+  const fz = isPreview ? Math.min(10.5, Math.max(8.5, h * 0.42)) : rbFontPx(ctx, 10.5); // 13.0px on full canvas
+  ctx.save();
+  ctx.font = `700 ${fz}px ${ff}`;
+  const maxTw = Math.max(100, fw - 18);
+  const lines = isPreview ? [String(text == null ? '' : text)] : rbSplitBalancedLines(ctx, text, maxTw);
+  const lh = fz * 1.24;
+  const neededH = lines.length > 1 ? Math.max(h, Math.ceil(lines.length * lh + 10)) : Math.max(h, isPreview ? h : 30);
+  const boxY = y - Math.max(0, neededH - h);
+  fillStrokeBoxFn(ctx, area.x, boxY, fw, neededH, 8, bg || '#eff6ff', border || '#bfdbfe', 1.2);
+  ctx.font = `700 ${fz}px ${ff}`;
+  ctx.fillStyle = color || '#1d4ed8';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const startY = boxY + neededH / 2 - ((lines.length - 1) * lh) / 2;
+  for (let i = 0; i < lines.length; i++) {
+    rbFillTextSafe(ctx, lines[i], area.x + fw / 2, startY + i * lh, maxTw);
+  }
+  ctx.restore();
+}
+
+// === Readability v2.1 Worksheet Formatter ===
+function rbFormatStepHeading(heading) {
+  let h = String(heading == null ? '' : heading);
+  h = h.replace(/\s*\(교과서\s*채점\s*기준\s*\d+%\)/g, '');
+  h = h.replace(/\s*\(배점\s*\d+%\)/g, '');
+  h = h.replace(/\s*\[배점\s*\d+%\]/g, '');
+  return h.trim();
+}
+
+function rbFormatStepBody(bodyHtml) {
+  let html = String(bodyHtml == null ? '' : bodyHtml);
+  // Skip raw HTML tables so cell layouts remain untouched
+  if (/<table\b/i.test(html)) return html;
+  // Split inline sub-item pipe dividers (&nbsp;|&nbsp;) when inputs or choice chips exist
+  if (/<input\b|<select\b|choice-chip-group/i.test(html)) {
+    html = html.replace(/(?:\s|&nbsp;)*&nbsp;\|&nbsp;(?:\s|&nbsp;)*/g, '<span class="subitem-break"></span>');
+    html = html.replace(/\s+\|\s+(?=(?:\(\d+\)|[①-⑩]|[가-하]\.|\$\(|<input|<span|[가-힣A-Za-z]))/g, '<span class="subitem-break"></span>');
+  }
+  return html;
+}
+
+function rbPostProcessWorksheetReadability(area) {
+  if (!area) return;
+  const unitRe = /^(\s*(?:°|℃|%|cm²|cm³|cm|m²|m³|m|km²|km|mm|kg|g|mg|kcal|mL|L|시간|분|초|명|개|회|원|쪽|배|가지|판|칸|점|줄|쌍|각|권|자루|송이|병|봉지|마리|층|일|년|월|주|가구|도|배수|약수|합동|\(cm²\)|\(cm³\)|\(cm\)|\(m²\)|\(m\)|\(분\)|\(초\)|\(명\)|\(개\)|\(원\))(?:\s|$|[.,)\]]))|^\s*°/;
+
+  // 1. Wrap inline inputs together with immediate short prefix (= / :) and trailing unit
+  const inputs = Array.from(area.querySelectorAll('.worksheet-step-body input.proof-input-text'));
+  inputs.forEach((inp) => {
+    if (!inp.parentNode) return;
+    if (inp.closest('td, th, .inline-field')) return;
+    const wStyle = (inp.style && inp.style.width) || '';
+    if (wStyle === '100%' || wStyle === '95%' || wStyle === '90%') return;
+
+    const wrap = document.createElement('span');
+    wrap.className = 'inline-field';
+    const parent = inp.parentNode;
+
+    // Check previous sibling: attach short trailing label ending with = or : (or short KaTeX ending with =/:)
+    const prev = inp.previousSibling;
+    let movedPrev = null;
+    if (prev && prev.nodeType === 1 && prev.classList && prev.classList.contains('katex')) {
+      const kt = (prev.textContent || '').trim();
+      if (kt.length <= 24 && /[=:]$/.test(kt)) {
+        movedPrev = prev;
+      }
+    } else if (prev && prev.nodeType === 3) {
+      const txt = prev.nodeValue || '';
+      const m = txt.match(/((?:[^\s<>]{1,10}\s*)?[=:]\s*)$/);
+      if (m && m[1] && m[1].trim().length <= 14) {
+        const before = txt.slice(0, txt.length - m[1].length);
+        if (before.length > 0) {
+          prev.nodeValue = before;
+          movedPrev = document.createTextNode(m[1].replace(/^\s+/, ''));
+        } else {
+          movedPrev = prev;
+        }
+      }
+    }
+
+    // Check next sibling: attach immediate unit token or KaTeX unit (° / cm² / cm³ / %)
+    const next = inp.nextSibling;
+    let movedNext = null;
+    if (next && next.nodeType === 3) {
+      const ntxt = next.nodeValue || '';
+      const um = ntxt.match(/^(\s*(?:\(cm²\)|\(cm³\)|\(cm\)|\(m²\)|\(m\)|\(분\)|\(초\)|\(명\)|\(개\)|\(원\)|cm²|cm³|cm|m²|m³|m|km²|km|mm|kg|mg|g|kcal|mL|L|시간|분|초|명|개|회|원|쪽|배|가지|판|칸|점|줄|쌍|각|권|자루|송이|병|봉지|마리|층|일|년|월|주|가구|°|℃|%))(?=$|\s|[.,)\];])/);
+      if (um && um[1]) {
+        const rest = ntxt.slice(um[1].length);
+        next.nodeValue = rest;
+        movedNext = document.createTextNode(um[1].replace(/^\s+/, ''));
+      }
+    } else if (next && next.nodeType === 1 && next.classList && next.classList.contains('katex')) {
+      const kt = (next.textContent || '').trim();
+      if (kt.length <= 6 && /^(°|∘|cm²|cm³|cm|m²|m|%|π)$/.test(kt)) {
+        movedNext = next;
+      }
+    }
+
+    // Only wrap if we have something to keep attached (prefix or unit), OR keep input neat
+    if (movedPrev || movedNext) {
+      parent.insertBefore(wrap, inp);
+      if (movedPrev) {
+        if (movedPrev.parentNode) wrap.appendChild(movedPrev);
+        else wrap.appendChild(movedPrev);
+      }
+      wrap.appendChild(inp);
+      if (movedNext) wrap.appendChild(movedNext);
+    }
+  });
+
+  // 2. Apply clean 2-column grid for dense repeated 4-chip choice groups (e.g. G2 ch6 2-4)
+  area.querySelectorAll('.worksheet-step-body').forEach((body) => {
+    const groups = Array.from(body.querySelectorAll('.choice-chip-group:not(.inline-chips)'));
+    if (groups.length >= 3) {
+      groups.forEach((grp) => {
+        const chips = Array.from(grp.querySelectorAll('.choice-chip'));
+        if (chips.length >= 4 && chips.every((c) => (c.textContent || '').trim().length <= 26)) {
+          grp.classList.add('is-two-col');
+        }
+      });
+    }
+  });
+}
+
 function renderWorksheetForm(code) {
   const stepDef = SUBSTEPS_DATA[code];
   const area = document.getElementById('form-work-area');
@@ -2098,8 +2352,8 @@ function renderWorksheetForm(code) {
 
   (stepDef.steps || []).forEach((st) => {
     html += `<div class="worksheet-step">`;
-    html += `<div class="worksheet-step-title"><span>${st.heading}</span></div>`;
-    html += `<div class="worksheet-step-body">${st.bodyHtml}</div>`;
+    html += `<div class="worksheet-step-title"><span>${rbFormatStepHeading(st.heading)}</span></div>`;
+    html += `<div class="worksheet-step-body">${rbFormatStepBody(st.bodyHtml)}</div>`;
     html += `</div>`;
   });
 
@@ -2125,6 +2379,7 @@ function renderWorksheetForm(code) {
   });
 
   renderMathInElementSafe(area);
+  rbPostProcessWorksheetReadability(area);
 }
 
 function buildVerifiedCardHtml(vData) {
@@ -2754,55 +3009,48 @@ async function sendRemoteHintToSelectedStudent() {
 
   function drawStr(ctx, x, y, text, size, color, align, weight, maxW) {
     const raw = String(text == null ? '' : text);
-    const lines = raw.split('\n');
-    let fz = size || 13;
+    const ff = typeof FONT !== 'undefined' ? FONT : "'Pretendard Variable', Pretendard, 'Malgun Gothic', sans-serif";
     const wt = weight || '600';
+    const fz = rbFontPx(ctx, size || 12.5);
     ctx.save();
-    if (maxW && maxW > 12) {
-      while (fz > 8.2) {
-        ctx.font = `${wt} ${fz}px ${FONT}`;
-        const widest = Math.max(...lines.map((ln) => ctx.measureText(ln).width));
-        if (widest <= maxW) break;
-        fz -= 0.4;
-      }
-    }
-    ctx.font = `${wt} ${fz}px ${FONT}`;
+    ctx.font = `${wt} ${fz}px ${ff}`; /*rb*/
+    const lines = (maxW && maxW > 85) ? rbSplitBalancedLines(ctx, raw, maxW) : raw.split('\n');
     ctx.fillStyle = color || P.ink;
-    ctx.textAlign = align || 'left';
+    ctx.textAlign = align || 'center';
     ctx.textBaseline = 'middle';
-    const lh = fz * 1.24;
+    const lh = fz * 1.26;
     const startY = y - ((lines.length - 1) * lh) / 2;
-    lines.forEach((ln, idx) => ctx.fillText(ln, x, startY + idx * lh));
+    for (let i = 0; i < lines.length; i++) {
+      rbFillTextSafe(ctx, lines[i], x, startY + i * lh, maxW);
+    }
     ctx.restore();
   }
 
   function drawHaloStr(ctx, x, y, text, size, color, align, weight, haloColor) {
     const raw = String(text == null ? '' : text);
     const lines = raw.split('\n');
-    const fz = size || 12;
-    const lh = fz * 1.22;
+    const ff = typeof FONT !== 'undefined' ? FONT : "'Pretendard Variable', Pretendard, 'Malgun Gothic', sans-serif";
+    const fz = rbFontPx(ctx, size || 12.5);
+    const lh = fz * 1.24;
     const startY = y - ((lines.length - 1) * lh) / 2;
     ctx.save();
-    ctx.font = `${weight || '800'} ${fz}px ${FONT}`;
+    ctx.font = `${weight || '800'} ${fz}px ${ff}`; /*rb*/
     ctx.textAlign = align || 'center';
     ctx.textBaseline = 'middle';
     ctx.lineWidth = 4;
-    ctx.strokeStyle = haloColor || 'rgba(255,255,255,0.95)';
+    ctx.strokeStyle = haloColor || 'rgba(255,255,255,0.94)';
     ctx.lineJoin = 'round';
     ctx.fillStyle = color || P.ink;
-    lines.forEach((ln, idx) => {
-      ctx.strokeText(ln, x, startY + idx * lh);
-      ctx.fillText(ln, x, startY + idx * lh);
-    });
+    for (let i = 0; i < lines.length; i++) {
+      ctx.strokeText(lines[i], x, startY + i * lh);
+      ctx.fillText(lines[i], x, startY + i * lh);
+    }
     ctx.restore();
   }
 
   function drawFooter(ctx, area, y, h, bg, border, text, color, isPreview) {
-    if (h < 16) return;
-    const rightReserve = isPreview ? 0 : 88;
-    const fw = Math.max(140, area.w - rightReserve);
-    fillStrokeBox(ctx, area.x, y, fw, h, 8, bg || P.primarySoft, border || P.primaryBorder, 1.2);
-    drawStr(ctx, area.x + fw / 2, y + h / 2, text, h < 25 ? 10.2 : 11.1, color || P.primaryDark, 'center', '700', fw - 14);
+    const ff = typeof FONT !== 'undefined' ? FONT : "'Pretendard Variable', Pretendard, 'Malgun Gothic', sans-serif";
+    rbDrawFooterBox(ctx, fillStrokeBox, area, y, h, bg, border, text, color, isPreview, ff);
   }
 
   function drawBtn(engine, ctx, x, y, w, h, label, opts, isPreview) {
@@ -2818,7 +3066,7 @@ async function sendRemoteHintToSelectedStudent() {
     let fz = o.size || (lines.length > 1 ? 10.4 : 11.2);
     ctx.save();
     while (fz > 8.0) {
-      ctx.font = `${o.weight || '700'} ${fz}px ${FONT}`;
+      ctx.font = `${o.weight || '700'} ${rbFontPx(ctx, fz)}px ${FONT}`;
       const maxLineW = Math.max(...lines.map((ln) => ctx.measureText(ln).width));
       const totalH = lines.length * fz * 1.18;
       if (maxLineW <= w - 8 && totalH <= h - 4) break;
@@ -3358,13 +3606,16 @@ async function sendRemoteHintToSelectedStudent() {
       fillStrokeBox(ctx, area.x, area.y, area.w, bodyH, 12, P.surface, P.borderLight, 1.3);
 
       const cw = (area.w - 24 - 18) / 4;
-      const bh = Math.min(64, bodyH * 0.56);
+      const bh = Math.min(compact ? 64 : 136, bodyH * 0.44);
+      const cardY = area.y + Math.max(12, Math.round(bodyH * 0.16));
       signs.forEach((s, i) => {
-        drawBtn(eng, ctx, area.x + 12 + i * (cw + 6), area.y + 12, cw, bh, `${s.icon}\n${s.title}`, {
-          active: st.sIdx === i, size: 12.6, onClick: () => { st.sIdx = i; }
+        drawBtn(eng, ctx, area.x + 12 + i * (cw + 6), cardY, cw, bh, `${s.icon}\n${s.title}`, {
+          active: st.sIdx === i, size: compact ? 12.6 : 16, onClick: () => { st.sIdx = i; }
         }, isPreview);
       });
-      drawStr(ctx, area.x + area.w / 2, area.y + bodyH * 0.78, signs[st.sIdx].desc, 12, P.primaryDark, 'center', '800', area.w - 24);
+      const descY = cardY + bh + Math.max(24, Math.round((bodyH - (cardY - area.y + bh)) * 0.46));
+      fillStrokeBox(ctx, area.x + 18, descY - 30, area.w - 36, 60, 10, '#ffffff', P.primaryBorder, 1.4);
+      drawStr(ctx, area.x + area.w / 2, descY, signs[st.sIdx].desc, 13.5, P.primaryDark, 'center', '800', area.w - 56);
       if (footH > 0) drawFooter(ctx, area, area.y + bodyH + 8, footH, P.primarySoft, P.primaryBorder,
         '기호와 문자를 사용하면 복잡한 상황도 짧고 정확하게 나타낼 수 있습니다!', P.primaryDark, isPreview);
     },
@@ -4498,9 +4749,9 @@ async function sendRemoteHintToSelectedStudent() {
 
       fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.emeraldSoft, P.emeraldBorder, 1.3);
       const cx = sub.x + sub.w / 2;
-      drawStr(ctx, cx, sub.y + (compact ? 14 : 24), `${cur.left}  =  ${cur.right}`, compact ? 14 : 18, P.emeraldDark, 'center', '800');
-      const scaleY = sub.y + (compact ? bodyH * 0.62 : Math.min(bodyH * 0.62, 138));
-      VecArt.drawBalanceScale(ctx, cx, scaleY, Math.min(sub.w - 36, 350), 0, cur.left, cur.right, true);
+      drawStr(ctx, cx, sub.y + (compact ? 16 : Math.max(36, bodyH * 0.18)), `${cur.left}  =  ${cur.right}`, compact ? 14 : 20, P.emeraldDark, 'center', '800');
+      const scaleY = sub.y + (compact ? bodyH * 0.64 : bodyH * 0.58);
+      VecArt.drawBalanceScale(ctx, cx, scaleY, Math.min(sub.w - 32, 400), 0, cur.left, cur.right, true);
 
       if (footH > 0) drawFooter(ctx, sub, sub.y + bodyH + 8, footH, P.primarySoft, P.primaryBorder,
         cur.rule, P.primaryDark, isPreview);
@@ -5685,17 +5936,17 @@ async function sendRemoteHintToSelectedStudent() {
       const hVal = 3 * st.x - 2;
 
       fillStrokeBox(ctx, area.x, area.y, area.w, bodyH, 12, P.surface, P.borderLight, 1.3);
-      const cx = area.x + area.w / 2;
-      const maxH = Math.max(32, bodyH - (compact ? 48 : 88));
-      const rw = Math.min(180, Math.max(66, wVal * 12));
-      const rh = Math.min(maxH - 12, Math.max(26, hVal * 7));
+      const cx = area.x + area.w / 2 + (compact ? 0 : 22);
+      const maxH = Math.max(44, bodyH - (compact ? 54 : 112));
+      const rw = Math.min(area.w - (compact ? 110 : 158), Math.max(compact ? 110 : 185, wVal * 26));
+      const rh = Math.min(maxH - 28, Math.max(compact ? 40 : 104, hVal * 19));
       const rx0 = cx - rw / 2;
-      const ry0 = area.y + (compact ? 12 : 24) + (maxH - rh) / 2;
+      const ry0 = area.y + (compact ? 18 : 34) + (maxH - rh) / 2;
 
-      fillStrokeBox(ctx, rx0, ry0, rw, rh, 6, P.primarySoft, P.primary, 2.2);
-      drawHaloStr(ctx, cx, ry0 - 9, `가로: 2x + 1 (= ${wVal})`, compact ? 10 : 11.4, P.primaryDark, 'center', '800');
-      drawHaloStr(ctx, rx0 - 8, ry0 + rh / 2, `세로\n3x-2\n(=${hVal})`, compact ? 9.2 : 10.6, P.amberDark, 'right', '800');
-      drawStr(ctx, cx, ry0 + rh / 2, `2×(가로) + 2×(세로)`, compact ? 10 : 11.6, P.ink, 'center', '800', rw - 8);
+      fillStrokeBox(ctx, rx0, ry0, rw, rh, 8, P.primarySoft, P.primary, 2.4);
+      drawHaloStr(ctx, cx, ry0 - 15, `가로: 2x + 1 (= ${wVal})`, compact ? 10.6 : 12.2, P.primaryDark, 'center', '800');
+      drawHaloStr(ctx, rx0 - 14, ry0 + rh / 2, `세로\n3x-2\n(=${hVal})`, compact ? 10 : 11.4, P.amberDark, 'right', '800');
+      drawStr(ctx, cx, ry0 + rh / 2, `2×(가로) + 2×(세로)`, compact ? 10.5 : 12.4, P.ink, 'center', '800', rw - 14);
 
       const ty = area.y + bodyH - (compact ? 14 : 29);
       drawTrackHandle(eng, ctx, area.x + 28, area.x + area.w - 28, ty, 2, 6, st.x, {
@@ -6022,26 +6273,26 @@ async function sendRemoteHintToSelectedStudent() {
       const maxDist = 1800;
       const toX = (d) => rx0 + Math.min(1, d / maxDist) * (rx1 - rx0);
 
-      const lane1 = area.y + (compact ? 22 : 38);
-      const lane2 = area.y + (compact ? 48 : 86);
+      const lane1 = area.y + (compact ? 24 : Math.round(bodyH * 0.28));
+      const lane2 = area.y + (compact ? 52 : Math.round(bodyH * 0.56));
       // Track baselines
-      ctx.strokeStyle = P.border; ctx.lineWidth = 3; ctx.lineCap = 'round';
-      ctx.beginPath(); ctx.moveTo(rx0, lane1 + 10); ctx.lineTo(rx1, lane1 + 10); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(rx0, lane2 + 10); ctx.lineTo(rx1, lane2 + 10); ctx.stroke();
+      ctx.strokeStyle = P.border; ctx.lineWidth = 4; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(rx0, lane1 + 12); ctx.lineTo(rx1, lane1 + 12); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(rx0, lane2 + 12); ctx.lineTo(rx1, lane2 + 12); ctx.stroke();
 
       // Younger brother progress
       const x1 = toX(dBro);
-      ctx.strokeStyle = P.amber; ctx.lineWidth = 4;
-      ctx.beginPath(); ctx.moveTo(rx0, lane1 + 10); ctx.lineTo(x1, lane1 + 10); ctx.stroke();
-      drawWalkerIcon(ctx, x1, lane1 - 2, compact ? 9 : 12, P.amberDark);
-      drawHaloStr(ctx, Math.min(rx1 - 48, Math.max(rx0 + 52, x1)), lane1 - (compact ? 14 : 18), `동생 ${dBro}m`, compact ? 9.6 : 11, P.amberDark, 'center', '800');
+      ctx.strokeStyle = P.amber; ctx.lineWidth = 5;
+      ctx.beginPath(); ctx.moveTo(rx0, lane1 + 12); ctx.lineTo(x1, lane1 + 12); ctx.stroke();
+      drawWalkerIcon(ctx, x1, lane1 - 2, compact ? 9 : 14, P.amberDark);
+      drawHaloStr(ctx, Math.min(rx1 - 54, Math.max(rx0 + 56, x1)), lane1 - (compact ? 15 : 22), `동생 ${dBro}m`, compact ? 10 : 12, P.amberDark, 'center', '800');
 
       // Older brother progress
       const x2 = toX(dOld);
-      ctx.strokeStyle = hit ? P.emerald : P.primary; ctx.lineWidth = 4;
-      ctx.beginPath(); ctx.moveTo(rx0, lane2 + 10); ctx.lineTo(x2, lane2 + 10); ctx.stroke();
-      drawBikeIcon(ctx, x2, lane2 - 2, compact ? 10 : 13, hit ? P.emeraldDark : P.primary);
-      drawHaloStr(ctx, Math.min(rx1 - 48, Math.max(rx0 + 52, x2)), lane2 - (compact ? 14 : 18), `형 ${dOld}m`, compact ? 9.6 : 11, hit ? P.emeraldDark : P.primaryDark, 'center', '800');
+      ctx.strokeStyle = hit ? P.emerald : P.primary; ctx.lineWidth = 5;
+      ctx.beginPath(); ctx.moveTo(rx0, lane2 + 12); ctx.lineTo(x2, lane2 + 12); ctx.stroke();
+      drawBikeIcon(ctx, x2, lane2 - 2, compact ? 10 : 15, hit ? P.emeraldDark : P.primary);
+      drawHaloStr(ctx, Math.min(rx1 - 54, Math.max(rx0 + 56, x2)), lane2 - (compact ? 15 : 22), `형 ${dOld}m`, compact ? 10 : 12, hit ? P.emeraldDark : P.primaryDark, 'center', '800');
 
       if (hit) {
         drawHaloStr(ctx, x2, (lane1 + lane2) / 2 + 4, '만났다! 1200 m', 11.4, P.emeraldDark, 'center', '800');

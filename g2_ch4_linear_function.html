@@ -924,6 +924,39 @@
     .zoom-modal-body { flex: 1; display: grid; grid-template-columns: 1.2fr 1fr; overflow: hidden; }
     .zoom-modal-left { background: #f9fafb; border-right: 1px solid var(--border-color); padding: 14px; display: flex; flex-direction: column; align-items: center; justify-content: center; }
     .zoom-modal-right { padding: 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
+  
+    /* === Readability v2.1 Unified Polish === */
+    .katex { font-size: 1.06em; white-space: nowrap; }
+    .choice-chip .katex { font-size: 1.14em; }
+    header.app-header { min-height: 46px; }
+    .substep-bar { height: 37px; }
+    @media (max-width: 1460px) {
+      header.app-header { padding: 5px 14px; gap: 5px; }
+    }
+    .tab-btn { font-size: 0.83rem; padding: 5px 7px; }
+    .tool-btn { font-size: 0.8rem; padding: 4px 9px; height: 27px; }
+    .coord-readout-pill { font-size: 0.79rem; max-width: 245px; padding: 3px 9px; }
+    .worksheet-eyebrow { font-size: 0.81rem; }
+    #form-work-area { font-size: 0.96rem; line-height: 1.82; }
+    .worksheet-step-title { font-size: 0.96rem; line-height: 1.55; }
+    .worksheet-step-body { font-size: 0.96rem; line-height: 1.88; }
+    .proof-input-text { font-size: 0.95rem; }
+    .choice-chip { line-height: 1.48; text-align: left; }
+    .inline-field {
+      display: inline-flex;
+      align-items: baseline;
+      gap: 3px;
+      white-space: nowrap;
+      max-width: 100%;
+    }
+    .inline-field .proof-input-text { margin: 2px 2px; }
+    .subitem-break { display: block; height: 7px; }
+    .choice-chip-group.is-two-col {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 6px;
+    }
+    .choice-chip-group.is-two-col .choice-chip { width: 100%; }
   </style>
 </head>
 <body class="is-login-view">
@@ -1023,7 +1056,7 @@
               초기화
             </button>
             <div id="dynamic-lab-toolbar" style="display:flex; align-items:center; gap:5px;"></div>
-            <span id="coord-display" class="coord-readout-pill">일차함수와 그래프 탐구 랩</span>
+            <span id="coord-display" class="coord-readout-pill">일차함수와 그래프 랩</span>
           </div>
           <div class="two-plane-wrapper" style="position:relative;">
             <div id="two-container"></div>
@@ -2333,6 +2366,227 @@ function collectSubStepValues(stepDef) {
   return vals;
 }
 
+
+// === Readability v2.1 Canvas Typography Helpers ===
+function rbCanvasDims(ctx) {
+  const cv = ctx && ctx.canvas;
+  if (!cv) return { cw: 500, ch: 500, isFull: true, isShort: false };
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const cw = cv.clientWidth || (cv.width / dpr) || 500;
+  const ch = cv.clientHeight || (cv.height / dpr) || 500;
+  return {
+    cw,
+    ch,
+    isFull: cw >= 300 && ch >= 195,
+    isShort: cw >= 300 && ch >= 195 && ch < 310
+  };
+}
+
+function rbFontPx(ctx, rawSize) {
+  const sz = Number(rawSize);
+  if (!Number.isFinite(sz) || sz <= 0) return 13;
+  const d = rbCanvasDims(ctx);
+  if (!d.isFull) return sz; // preserve 5x5 teacher preview cards
+  if (d.isShort) return Math.round(Math.max(12, sz * 1.08) * 10) / 10; // short-viewport safety
+  const minPx = 13;
+  const boosted = sz >= 16
+    ? Math.min(sz * 1.12, sz + 2.5)
+    : Math.max(minPx, sz * 1.24);
+  return Math.round(boosted * 10) / 10;
+}
+
+function rbBoostFontStr(ctx, fontStr) {
+  const s = String(fontStr || '');
+  return s.replace(/(\d+(?:\.\d+)?)px\b/, (_, n) => `${rbFontPx(ctx, parseFloat(n))}px`);
+}
+
+function rbSplitBalancedLines(ctx, text, maxW) {
+  const raw = String(text == null ? '' : text);
+  const paras = raw.split('\n');
+  if (!maxW || maxW < 85) return paras;
+  const out = [];
+  for (let p = 0; p < paras.length; p++) {
+    const ln = paras[p];
+    if (!ln || ctx.measureText(ln).width <= maxW || !ln.includes(' ')) {
+      out.push(ln);
+      continue;
+    }
+    // Try balanced 2-line split first for clean aesthetic captions/footers
+    const spaces = [];
+    for (let i = 0; i < ln.length; i++) if (ln[i] === ' ') spaces.push(i);
+    const mid = ln.length / 2;
+    let bestIdx = spaces[0];
+    let bestDist = Infinity;
+    for (let i = 0; i < spaces.length; i++) {
+      const dist = Math.abs(spaces[i] - mid);
+      if (dist < bestDist) { bestDist = dist; bestIdx = spaces[i]; }
+    }
+    const a = ln.slice(0, bestIdx).trim();
+    const b = ln.slice(bestIdx + 1).trim();
+    if (a && b && ctx.measureText(a).width <= maxW * 1.04 && ctx.measureText(b).width <= maxW * 1.04) {
+      out.push(a, b);
+      continue;
+    }
+    // Fallback greedy word wrap
+    const words = ln.split(' ');
+    let cur = '';
+    for (let i = 0; i < words.length; i++) {
+      const cand = cur ? cur + ' ' + words[i] : words[i];
+      if (cur && ctx.measureText(cand).width > maxW) {
+        out.push(cur);
+        cur = words[i];
+      } else {
+        cur = cand;
+      }
+    }
+    if (cur) out.push(cur);
+  }
+  return out;
+}
+
+function rbFillTextSafe(ctx, str, x, y, maxW) {
+  const s = String(str == null ? '' : str);
+  if (!maxW || maxW <= 10) {
+    ctx.fillText(s, x, y);
+    return;
+  }
+  const tw = ctx.measureText(s).width;
+  if (tw <= maxW) {
+    ctx.fillText(s, x, y);
+  } else {
+    // Prevent grotesque horizontal squishing (< 0.88x)
+    const safeW = Math.max(maxW, tw * 0.89);
+    ctx.fillText(s, x, y, safeW);
+  }
+}
+
+function rbDrawFooterBox(ctx, fillStrokeBoxFn, area, y, h, bg, border, text, color, isPreview, fontFamily) {
+  if (h < 16) return;
+  const fw = area.w;
+  const ff = fontFamily || "'Pretendard Variable', Pretendard, 'Malgun Gothic', sans-serif";
+  const fz = isPreview ? Math.min(10.5, Math.max(8.5, h * 0.42)) : rbFontPx(ctx, 10.5); // 13.0px on full canvas
+  ctx.save();
+  ctx.font = `700 ${fz}px ${ff}`;
+  const maxTw = Math.max(100, fw - 18);
+  const lines = isPreview ? [String(text == null ? '' : text)] : rbSplitBalancedLines(ctx, text, maxTw);
+  const lh = fz * 1.24;
+  const neededH = lines.length > 1 ? Math.max(h, Math.ceil(lines.length * lh + 10)) : Math.max(h, isPreview ? h : 30);
+  const boxY = y - Math.max(0, neededH - h);
+  fillStrokeBoxFn(ctx, area.x, boxY, fw, neededH, 8, bg || '#eff6ff', border || '#bfdbfe', 1.2);
+  ctx.font = `700 ${fz}px ${ff}`;
+  ctx.fillStyle = color || '#1d4ed8';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const startY = boxY + neededH / 2 - ((lines.length - 1) * lh) / 2;
+  for (let i = 0; i < lines.length; i++) {
+    rbFillTextSafe(ctx, lines[i], area.x + fw / 2, startY + i * lh, maxTw);
+  }
+  ctx.restore();
+}
+
+// === Readability v2.1 Worksheet Formatter ===
+function rbFormatStepHeading(heading) {
+  let h = String(heading == null ? '' : heading);
+  h = h.replace(/\s*\(교과서\s*채점\s*기준\s*\d+%\)/g, '');
+  h = h.replace(/\s*\(배점\s*\d+%\)/g, '');
+  h = h.replace(/\s*\[배점\s*\d+%\]/g, '');
+  return h.trim();
+}
+
+function rbFormatStepBody(bodyHtml) {
+  let html = String(bodyHtml == null ? '' : bodyHtml);
+  // Skip raw HTML tables so cell layouts remain untouched
+  if (/<table\b/i.test(html)) return html;
+  // Split inline sub-item pipe dividers (&nbsp;|&nbsp;) when inputs or choice chips exist
+  if (/<input\b|<select\b|choice-chip-group/i.test(html)) {
+    html = html.replace(/(?:\s|&nbsp;)*&nbsp;\|&nbsp;(?:\s|&nbsp;)*/g, '<span class="subitem-break"></span>');
+    html = html.replace(/\s+\|\s+(?=(?:\(\d+\)|[①-⑩]|[가-하]\.|\$\(|<input|<span|[가-힣A-Za-z]))/g, '<span class="subitem-break"></span>');
+  }
+  return html;
+}
+
+function rbPostProcessWorksheetReadability(area) {
+  if (!area) return;
+  const unitRe = /^(\s*(?:°|℃|%|cm²|cm³|cm|m²|m³|m|km²|km|mm|kg|g|mg|kcal|mL|L|시간|분|초|명|개|회|원|쪽|배|가지|판|칸|점|줄|쌍|각|권|자루|송이|병|봉지|마리|층|일|년|월|주|가구|도|배수|약수|합동|\(cm²\)|\(cm³\)|\(cm\)|\(m²\)|\(m\)|\(분\)|\(초\)|\(명\)|\(개\)|\(원\))(?:\s|$|[.,)\]]))|^\s*°/;
+
+  // 1. Wrap inline inputs together with immediate short prefix (= / :) and trailing unit
+  const inputs = Array.from(area.querySelectorAll('.worksheet-step-body input.proof-input-text'));
+  inputs.forEach((inp) => {
+    if (!inp.parentNode) return;
+    if (inp.closest('td, th, .inline-field')) return;
+    const wStyle = (inp.style && inp.style.width) || '';
+    if (wStyle === '100%' || wStyle === '95%' || wStyle === '90%') return;
+
+    const wrap = document.createElement('span');
+    wrap.className = 'inline-field';
+    const parent = inp.parentNode;
+
+    // Check previous sibling: attach short trailing label ending with = or : (or short KaTeX ending with =/:)
+    const prev = inp.previousSibling;
+    let movedPrev = null;
+    if (prev && prev.nodeType === 1 && prev.classList && prev.classList.contains('katex')) {
+      const kt = (prev.textContent || '').trim();
+      if (kt.length <= 24 && /[=:]$/.test(kt)) {
+        movedPrev = prev;
+      }
+    } else if (prev && prev.nodeType === 3) {
+      const txt = prev.nodeValue || '';
+      const m = txt.match(/((?:[^\s<>]{1,10}\s*)?[=:]\s*)$/);
+      if (m && m[1] && m[1].trim().length <= 14) {
+        const before = txt.slice(0, txt.length - m[1].length);
+        if (before.length > 0) {
+          prev.nodeValue = before;
+          movedPrev = document.createTextNode(m[1].replace(/^\s+/, ''));
+        } else {
+          movedPrev = prev;
+        }
+      }
+    }
+
+    // Check next sibling: attach immediate unit token or KaTeX unit (° / cm² / cm³ / %)
+    const next = inp.nextSibling;
+    let movedNext = null;
+    if (next && next.nodeType === 3) {
+      const ntxt = next.nodeValue || '';
+      const um = ntxt.match(/^(\s*(?:\(cm²\)|\(cm³\)|\(cm\)|\(m²\)|\(m\)|\(분\)|\(초\)|\(명\)|\(개\)|\(원\)|cm²|cm³|cm|m²|m³|m|km²|km|mm|kg|mg|g|kcal|mL|L|시간|분|초|명|개|회|원|쪽|배|가지|판|칸|점|줄|쌍|각|권|자루|송이|병|봉지|마리|층|일|년|월|주|가구|°|℃|%))(?=$|\s|[.,)\];])/);
+      if (um && um[1]) {
+        const rest = ntxt.slice(um[1].length);
+        next.nodeValue = rest;
+        movedNext = document.createTextNode(um[1].replace(/^\s+/, ''));
+      }
+    } else if (next && next.nodeType === 1 && next.classList && next.classList.contains('katex')) {
+      const kt = (next.textContent || '').trim();
+      if (kt.length <= 6 && /^(°|∘|cm²|cm³|cm|m²|m|%|π)$/.test(kt)) {
+        movedNext = next;
+      }
+    }
+
+    // Only wrap if we have something to keep attached (prefix or unit), OR keep input neat
+    if (movedPrev || movedNext) {
+      parent.insertBefore(wrap, inp);
+      if (movedPrev) {
+        if (movedPrev.parentNode) wrap.appendChild(movedPrev);
+        else wrap.appendChild(movedPrev);
+      }
+      wrap.appendChild(inp);
+      if (movedNext) wrap.appendChild(movedNext);
+    }
+  });
+
+  // 2. Apply clean 2-column grid for dense repeated 4-chip choice groups (e.g. G2 ch6 2-4)
+  area.querySelectorAll('.worksheet-step-body').forEach((body) => {
+    const groups = Array.from(body.querySelectorAll('.choice-chip-group:not(.inline-chips)'));
+    if (groups.length >= 3) {
+      groups.forEach((grp) => {
+        const chips = Array.from(grp.querySelectorAll('.choice-chip'));
+        if (chips.length >= 4 && chips.every((c) => (c.textContent || '').trim().length <= 26)) {
+          grp.classList.add('is-two-col');
+        }
+      });
+    }
+  });
+}
+
 function renderWorksheetForm(code) {
   const stepDef = SUBSTEPS_DATA[code];
   const area = document.getElementById('form-work-area');
@@ -2357,8 +2611,8 @@ function renderWorksheetForm(code) {
 
   (stepDef.steps || []).forEach((st) => {
     html += `<div class="worksheet-step">`;
-    html += `<div class="worksheet-step-title"><span>${st.heading}</span></div>`;
-    html += `<div class="worksheet-step-body">${st.bodyHtml}</div>`;
+    html += `<div class="worksheet-step-title"><span>${rbFormatStepHeading(st.heading)}</span></div>`;
+    html += `<div class="worksheet-step-body">${rbFormatStepBody(st.bodyHtml)}</div>`;
     html += `</div>`;
   });
 
@@ -2384,6 +2638,7 @@ function renderWorksheetForm(code) {
   });
 
   renderMathInElementSafe(area);
+  rbPostProcessWorksheetReadability(area);
 }
 
 function buildVerifiedCardHtml(vData) {
@@ -3150,7 +3405,7 @@ async function sendRemoteHintToSelectedStudent() {
 
   function drawMathStr(ctx, x, y, str, size, color, align = 'center', weight = '700') {
     ctx.save();
-    ctx.font = `${weight} ${size}px ${FONT}`;
+    ctx.font = `${weight} ${rbFontPx(ctx, size)}px ${FONT}`;
     ctx.fillStyle = color || P.ink;
     ctx.textAlign = align;
     ctx.textBaseline = 'middle';
@@ -3160,7 +3415,7 @@ async function sendRemoteHintToSelectedStudent() {
 
   function wrapLines(ctx, text, maxW, font) {
     ctx.save();
-    ctx.font = font;
+    ctx.font = rbBoostFontStr(ctx, font);
     const words = String(text || '').split(' ');
     const lines = [];
     let cur = '';
@@ -3597,7 +3852,7 @@ async function sendRemoteHintToSelectedStudent() {
       this.initLabState(code, lab);
       const dyn = document.getElementById('dynamic-lab-toolbar');
       if (dyn) dyn.innerHTML = '';
-      this.setReadout('점·직선·도형을 직접 클릭·드래그해 탐구하세요');
+      this.setReadout('일차함수와 그래프 랩');
       this.resize(true);
     },
 
@@ -3722,13 +3977,13 @@ async function sendRemoteHintToSelectedStudent() {
       const boxH = 34 + subLines.length * 16 + (subLines.length ? 8 : 2);
       fillStrokeBox(ctx, pad, 10, innerW, boxH, 11, P.surface, P.borderLight, 1.2);
       ctx.fillStyle = P.primaryDark;
-      ctx.font = `800 13px ${FONT}`;
+      ctx.font = `800 ${rbFontPx(ctx, 13)}px ${FONT}`;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'top';
       ctx.fillText(lab.title || '일차함수와 그래프 탐구 랩', pad + 12, 20);
       if (subLines.length) {
         ctx.fillStyle = P.sub;
-        ctx.font = `500 11.4px ${FONT}`;
+        ctx.font = `500 ${rbFontPx(ctx, 11.4)}px ${FONT}`;
         subLines.forEach((ln, i) => ctx.fillText(ln, pad + 12, 39 + i * 16));
       }
       return 10 + boxH + 10;
@@ -3739,7 +3994,7 @@ async function sendRemoteHintToSelectedStudent() {
       const chipH = 29, gap = 6;
       items.forEach((item, idx) => {
         const lbl = item.chipLabel || item.label || `${idx + 1}`;
-        ctx.font = `700 11.5px ${FONT}`;
+        ctx.font = `700 ${rbFontPx(ctx, 11.5)}px ${FONT}`;
         const cw = Math.min(w, Math.max(52, Math.ceil(ctx.measureText(lbl).width) + 20));
         if (cx + cw > x + w && cx > x) { cx = x; cy += chipH + 6; }
         const active = idx === selectedIdx;
@@ -3759,16 +4014,16 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = w < 235;
       const btnW = compact ? 24 : 26;
       const gap = compact ? 2 : 3;
-      ctx.font = `800 ${compact ? 10.6 : 11.5}px ${FONT}`;
+      ctx.font = `800 ${rbFontPx(ctx, compact ? 10.6 : 11.5)}px ${FONT}`;
       const valW = Math.max(compact ? 38 : 44, Math.min(76, Math.ceil(ctx.measureText(dispVal).width) + 12));
       const rightX = x + w - (btnW * 2 + valW + gap * 2) - 5;
 
       const maxLabelW = Math.max(36, rightX - (x + 8) - 4);
       let lblSize = compact ? 10.6 : 11.6;
-      ctx.font = `700 ${lblSize}px ${FONT}`;
+      ctx.font = `700 ${rbFontPx(ctx, lblSize)}px ${FONT}`;
       while (lblSize > 9.0 && ctx.measureText(label).width > maxLabelW) {
         lblSize -= 0.6;
-        ctx.font = `700 ${lblSize}px ${FONT}`;
+        ctx.font = `700 ${rbFontPx(ctx, lblSize)}px ${FONT}`;
       }
       let drawLbl = label;
       if (ctx.measureText(drawLbl).width > maxLabelW) {
@@ -3877,7 +4132,7 @@ async function sendRemoteHintToSelectedStudent() {
 
       drawMathStr(ctx, gx + gw + 13, oy + 11, opts.xLabel || 'x', 11.5, P.ink, 'center', '800');
       drawMathStr(ctx, ox - 11, gy - 10, opts.yLabel || 'y', 11.5, P.ink, 'center', '800');
-      drawMathStr(ctx, ox - 10, oy + 11, 'O', 10.5, P.muted, 'center', '700');
+      drawMathStr(ctx, ox - 14, oy + 16, 'O', 11.4, P.ink, 'center', '800');
 
       // Tick labels
       if (!opts.noTicks) {
@@ -3931,9 +4186,9 @@ async function sendRemoteHintToSelectedStudent() {
       if (area.code === '5-1') {
         fillStrokeBox(ctx, area.x, cy, area.w, 50, 11, P.primarySoft, P.primaryBorder, 1.3);
         LinVecArt.drawAiRobot(ctx, area.x + 28, cy + 27, 14);
-        ctx.fillStyle = P.primaryDark; ctx.font = `800 11.6px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+        ctx.fillStyle = P.primaryDark; ctx.font = `800 ${rbFontPx(ctx, 11.6)}px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
         ctx.fillText('AI 로봇과 일차함수 식 예측하기 (교과서 p.121)', area.x + 54, cy + 9);
-        ctx.fillStyle = P.sub; ctx.font = `600 11px ${FONT}`;
+        ctx.fillStyle = P.sub; ctx.font = `600 ${rbFontPx(ctx, 11)}px ${FONT}`;
         ctx.fillText('그래프에서 기울기와 y절편을 찾아 x = 5일 때의 함숫값을 예측해 보세요!', area.x + 54, cy + 28);
         cy += 58;
       }
@@ -4620,45 +4875,46 @@ async function sendRemoteHintToSelectedStudent() {
         seaGrad.addColorStop(0, '#38bdf8'); seaGrad.addColorStop(0.55, '#0284c7'); seaGrad.addColorStop(1, '#1e3a8a');
         ctx.fillStyle = seaGrad; ctx.fillRect(area.x, surfY, area.w, stageH - 26);
 
-        // Depth scale lines on left
+        // Depth scale lines on left (clean bottom clearance above caption bar)
+        const depthSpan = Math.max(100, stageH - 100);
         [0, 5, 10, 15, 20].forEach((dm) => {
-          const dy = surfY + 10 + (dm / 20) * (stageH - 68);
+          const dy = surfY + 14 + (dm / 20) * depthSpan;
           ctx.strokeStyle = 'rgba(255,255,255,0.28)'; ctx.lineWidth = 1;
-          ctx.beginPath(); ctx.moveTo(area.x + 12, dy); ctx.lineTo(area.x + area.w - 110, dy); ctx.stroke();
-          drawMathStr(ctx, area.x + 28, dy, `${dm}m`, 9.8, '#e0f2fe', 'center', '700');
+          ctx.beginPath(); ctx.moveTo(area.x + 12, dy); ctx.lineTo(area.x + area.w - 114, dy); ctx.stroke();
+          drawMathStr(ctx, area.x + 30, dy, `${dm}m`, 11, '#ffffff', 'center', '800');
         });
 
         // Draggable Scuba Diver
-        const diverX = area.x + (area.w - 105) * 0.54;
-        const diverY = surfY + 10 + (depth / 20) * (stageH - 68);
+        const diverX = area.x + (area.w - 108) * 0.54;
+        const diverY = surfY + 14 + (depth / 20) * depthSpan;
         LinVecArt.drawScubaDiver(ctx, diverX, diverY);
-        fillStrokeBox(ctx, diverX - 24, diverY + 14, 48, 16, 7, '#0f172a', '#fde047', 1.2);
-        drawMathStr(ctx, diverX, diverY + 22, '⇅ 끌기', 9.2, '#fde047', 'center', '800');
+        fillStrokeBox(ctx, diverX - 32, diverY + 16, 64, 22, 8, '#0f172a', '#fde047', 1.4);
+        drawMathStr(ctx, diverX, diverY + 27, '⇅ 끌기', 10.6, '#fde047', 'center', '800');
 
         // Pressure Gauge Card on right
         const atm = (1 + 0.1 * depth).toFixed(1);
-        const gx = area.x + area.w - 98;
-        fillStrokeBox(ctx, gx, cy + 36, 86, 98, 10, 'rgba(255,255,255,0.94)', '#7dd3fc', 1.4);
-        drawMathStr(ctx, gx + 43, cy + 52, '수압계', 11, P.sub, 'center', '800');
+        const gx = area.x + area.w - 104;
+        fillStrokeBox(ctx, gx, cy + 42, 92, 108, 10, 'rgba(255,255,255,0.95)', '#7dd3fc', 1.4);
+        drawMathStr(ctx, gx + 46, cy + 60, '수압계', 11.5, P.sub, 'center', '800');
         // Dial arc
         ctx.strokeStyle = '#cbd5e1'; ctx.lineWidth = 5;
-        ctx.beginPath(); ctx.arc(gx + 43, cy + 88, 22, Math.PI, 0); ctx.stroke();
+        ctx.beginPath(); ctx.arc(gx + 46, cy + 98, 22, Math.PI, 0); ctx.stroke();
         const dialAng = Math.PI + (depth / 20) * Math.PI;
         ctx.strokeStyle = P.rose; ctx.lineWidth = 2.4;
-        ctx.beginPath(); ctx.moveTo(gx + 43, cy + 88); ctx.lineTo(gx + 43 + Math.cos(dialAng) * 18, cy + 88 + Math.sin(dialAng) * 18); ctx.stroke();
-        drawMathStr(ctx, gx + 43, cy + 114, `${atm} 기압`, 12.5, P.primaryDark, 'center', '800');
+        ctx.beginPath(); ctx.moveTo(gx + 46, cy + 98); ctx.lineTo(gx + 46 + Math.cos(dialAng) * 18, cy + 98 + Math.sin(dialAng) * 18); ctx.stroke();
+        drawMathStr(ctx, gx + 46, cy + 128, `${atm} 기압`, 12.6, P.primaryDark, 'center', '800');
 
-        fillStrokeBox(ctx, area.x + 12, cy + stageH - 28, area.w - 24, 21, 6, 'rgba(255,255,255,0.92)', null, 0);
-        drawMathStr(ctx, area.x + area.w / 2, cy + stageH - 17.5, `수심 ${depth} m → 해수면 1기압 + 깊이 추가 압력 = ${atm} 기압`, 11.3, P.ink, 'center', '800');
+        fillStrokeBox(ctx, area.x + 12, cy + stageH - 34, area.w - 24, 26, 7, 'rgba(255,255,255,0.95)', '#bae6fd', 1.1);
+        drawMathStr(ctx, area.x + area.w / 2, cy + stageH - 21, `수심 ${depth} m → 해수면 1기압 + 추가 압력 = ${atm} 기압`, 11.4, P.ink, 'center', '800');
         ctx.restore();
         rrect(ctx, area.x, cy, area.w, stageH, 12); ctx.strokeStyle = '#0284c7'; ctx.lineWidth = 1.3; ctx.stroke();
 
         if (!isPreview) {
           this.addHit({
-            x: area.x + 12, y: surfY, w: area.w - 114, h: stageH - 54,
+            x: area.x + 12, y: surfY, w: area.w - 118, h: stageH - 64,
             draggable: true, cx: diverX, cy: diverY,
             onDrag: (_mx, my) => {
-              const r = Math.max(0, Math.min(1, (my - (surfY + 10)) / (stageH - 68)));
+              const r = Math.max(0, Math.min(1, (my - (surfY + 14)) / depthSpan));
               st.val = Math.round(r * 20);
               this.setReadout(`바다 수심 x = ${st.val} m → 수압 ${(1 + 0.1 * st.val).toFixed(1)} 기압`);
             }
@@ -5120,8 +5376,9 @@ async function sendRemoteHintToSelectedStudent() {
     drawOxBoardLab(ctx, area, lab, st, isPreview) {
       const items = lab.items || [];
       if (!st.oxLocal) st.oxLocal = {};
-      const rowH = Math.min(54, Math.floor((area.h - 24) / Math.max(1, items.length)) - 6);
-      let cy = area.y + 4;
+      const rowH = Math.min(82, Math.max(46, Math.floor((area.h - 24) / Math.max(1, items.length)) - 8));
+      const totalH = items.length * rowH + Math.max(0, items.length - 1) * 8;
+      let cy = area.y + Math.max(4, Math.round((area.h - totalH) / 2));
 
       items.forEach((it, idx) => {
         let selVal = st.oxLocal[idx] || '';
@@ -5136,13 +5393,30 @@ async function sendRemoteHintToSelectedStudent() {
         const bd = selVal === 'O' ? P.emerald : (selVal === 'X' ? P.rose : P.border);
         fillStrokeBox(ctx, area.x, cy, area.w, rowH, 10, bg, bd, selVal ? 1.7 : 1.2);
 
-        const maxTxtW = area.w - 94;
-        ctx.font = `700 12px ${FONT}`;
-        const lines = wrapLines(ctx, it.text, maxTxtW, `700 12px ${FONT}`).slice(0, 2);
-        lines.forEach((ln, li) => {
-          const ly = lines.length === 1 ? (cy + rowH / 2) : (cy + rowH / 2 - 8 + li * 16);
-          drawMathStr(ctx, area.x + 12, ly, ln, 12, P.ink, 'left', '700');
-        });
+        // Render stacked fraction cleanly for equations like "(2) y = -5 / x" instead of raw slash
+        const fracM = String(it.text || '').match(/^(.*?y\s*=\s*)([+-−]?\d+)\s*\/\s*([a-zA-Z0-9]+)(.*)$/);
+        if (fracM && rowH >= 52) {
+          const [, pre, numS, denS, post] = fracM;
+          const midY = cy + rowH / 2;
+          ctx.save();
+          ctx.font = `700 ${rbFontPx(ctx, 13)}px ${FONT}`;
+          const preW = ctx.measureText(pre).width;
+          drawMathStr(ctx, area.x + 14, midY, pre, 13, P.ink, 'left', '700');
+          const fx = area.x + 14 + preW + 18;
+          drawMathStr(ctx, fx, midY - 11, numS, 11.4, P.ink, 'center', '800');
+          ctx.strokeStyle = P.ink; ctx.lineWidth = 1.6;
+          ctx.beginPath(); ctx.moveTo(fx - 13, midY); ctx.lineTo(fx + 13, midY); ctx.stroke();
+          drawMathStr(ctx, fx, midY + 12, denS, 11.4, P.ink, 'center', '800');
+          if (post && post.trim()) drawMathStr(ctx, fx + 18, midY, post, 13, P.ink, 'left', '700');
+          ctx.restore();
+        } else {
+          const maxTxtW = area.w - 98;
+          const lines = wrapLines(ctx, it.text, maxTxtW, `700 12.6px ${FONT}`).slice(0, 2);
+          lines.forEach((ln, li) => {
+            const ly = lines.length === 1 ? (cy + rowH / 2) : (cy + rowH / 2 - 10 + li * 20);
+            drawMathStr(ctx, area.x + 14, ly, ln, 12.6, P.ink, 'left', '700');
+          });
+        }
 
         const oxY = cy + (rowH - 28) / 2;
         const oX = area.x + area.w - 78, xX = area.x + area.w - 40;
@@ -5339,7 +5613,7 @@ async function sendRemoteHintToSelectedStudent() {
       ctx.beginPath(); ctx.moveTo(pl.toX(0), pl.gy); ctx.lineTo(pl.toX(0), pl.gy + pl.gh); ctx.stroke();
       const drawHaloLabel = (lx, ly, txt, align) => {
         ctx.save();
-        ctx.font = `800 10.5px ${FONT}`;
+        ctx.font = `800 ${rbFontPx(ctx, 10.5)}px ${FONT}`;
         ctx.textAlign = align || 'center';
         ctx.textBaseline = 'middle';
         ctx.lineWidth = 3.5;
@@ -5357,7 +5631,7 @@ async function sendRemoteHintToSelectedStudent() {
         if (yv === 0) continue;
         drawHaloLabel(pl.toX(0) - 10, pl.toY(yv), String(yv), 'right');
       }
-      drawHaloLabel(pl.toX(0) - 8, pl.toY(0) + 12, 'O', 'right');
+      drawHaloLabel(pl.toX(0) - 12, pl.toY(0) + 15, 'O', 'right');
 
       const selObj = rects.find((r) => r.id === st.selectedRect) || rects[0];
       const fy = area.y + stageH + 6;
@@ -5376,9 +5650,9 @@ async function sendRemoteHintToSelectedStudent() {
         let cy = area.y;
         fillStrokeBox(ctx, area.x, cy, area.w, 64, 12, '#e0f2fe', '#7dd3fc', 1.4);
         LinVecArt.drawGlobeBadge(ctx, area.x + 36, cy + 32, 22);
-        ctx.fillStyle = P.primaryDark; ctx.font = `800 12.5px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+        ctx.fillStyle = P.primaryDark; ctx.font = `800 ${rbFontPx(ctx, 12.5)}px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
         ctx.fillText('4.0 세상의 소식을 전해요 (교과서 p.98~99)', area.x + 68, cy + 12);
-        ctx.fillStyle = P.sub; ctx.font = `600 11px ${FONT}`;
+        ctx.fillStyle = P.sub; ctx.font = `600 ${rbFontPx(ctx, 11)}px ${FONT}`;
         ctx.fillText('날씨·수압·스포츠·경제 뉴스를 표·식·그래프로 표현해요!', area.x + 68, cy + 34);
         cy += 72;
 
@@ -5486,9 +5760,9 @@ async function sendRemoteHintToSelectedStudent() {
       let cy = area.y;
       fillStrokeBox(ctx, area.x, cy, area.w, 52, 11, P.emeraldSoft, P.emeraldBorder, 1.3);
       LinVecArt.drawGlobeBadge(ctx, area.x + 30, cy + 26, 17);
-      ctx.fillStyle = '#065f46'; ctx.font = `800 12px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+      ctx.fillStyle = '#065f46'; ctx.font = `800 ${rbFontPx(ctx, 12)}px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
       ctx.fillText('나의 미래 · 데이터로 소식을 전하는 기자 (교과서 p.142)', area.x + 56, cy + 9);
-      ctx.fillStyle = P.sub; ctx.font = `600 10.8px ${FONT}`;
+      ctx.fillStyle = P.sub; ctx.font = `600 ${rbFontPx(ctx, 10.8)}px ${FONT}`;
       ctx.fillText('수요(청록)·공급(빨강) 직선을 위아래로 끌어 균형 가격·수량 교점을 탐구하세요!', area.x + 56, cy + 29);
       cy += 60;
 

@@ -93,6 +93,66 @@
       .rb-sp-dock.is-hidden {
         display: none !important;
       }
+      .rb-sp-dock.is-in-toolbar {
+        position: static;
+        right: auto;
+        bottom: auto;
+        z-index: 2;
+        padding: 0;
+        max-width: none;
+        flex-wrap: nowrap;
+        justify-content: flex-start;
+        background: transparent;
+        border: none;
+        border-radius: 0;
+        box-shadow: none;
+        backdrop-filter: none;
+        -webkit-backdrop-filter: none;
+        flex-shrink: 0;
+      }
+      .rb-sp-dock.is-in-toolbar .rb-sp-btn {
+        height: 27px;
+        min-width: 27px;
+        padding: 0 7px;
+        border-radius: 6px;
+        font-size: 12.5px;
+      }
+      .rb-sp-dock.is-in-toolbar .rb-sp-toggle {
+        padding: 0 9px;
+        background: #ffffff;
+        color: #334155;
+        border-color: #d1d5db;
+      }
+      .rb-sp-dock.is-in-toolbar .rb-sp-toggle:hover:not(:disabled) {
+        background: #eff6ff;
+        color: #1d4ed8;
+        border-color: #93c5fd;
+      }
+      .rb-sp-dock.is-in-toolbar .rb-sp-toggle.is-active {
+        background: #2563eb;
+        color: #ffffff;
+        border-color: #2563eb;
+      }
+      .rb-sp-dock.is-in-toolbar .rb-sp-swatch,
+      .rb-sp-dock.is-in-toolbar .rb-sp-size-btn,
+      .rb-sp-dock.is-in-toolbar .rb-sp-icon-btn {
+        width: 26px;
+        min-width: 26px;
+        height: 26px;
+        padding: 0;
+        border-radius: 6px;
+      }
+      .rb-sp-dock.is-in-toolbar .rb-sp-swatch-dot {
+        width: 13px;
+        height: 13px;
+      }
+      .rb-sp-dock.is-in-toolbar .rb-sp-sep {
+        height: 16px;
+        margin: 0 1px;
+      }
+      .plane-toolbar.rb-sp-toolbar-active .coord-readout-pill {
+        display: none !important;
+      }
 
       .rb-sp-btn {
         appearance: none;
@@ -238,13 +298,13 @@
       }
 
       @media (max-width: 768px) {
-        .rb-sp-dock {
+        .rb-sp-dock:not(.is-in-toolbar) {
           right: 8px;
           bottom: 8px;
           max-width: calc(100% - 16px);
           border-radius: 16px;
         }
-        .rb-sp-btn {
+        .rb-sp-dock:not(.is-in-toolbar) .rb-sp-btn {
           height: 36px;
           min-width: 36px;
         }
@@ -342,7 +402,26 @@
         </button>
       </div>
     `;
-    host.appendChild(dock);
+    const planeSec = host.closest('.plane-section');
+    const toolbar = (planeSec && planeSec.querySelector('.plane-toolbar')) ||
+      document.querySelector('#view-activity .plane-toolbar, .plane-toolbar');
+    if (toolbar) {
+      dock.classList.add('is-in-toolbar');
+      const dynSlot = toolbar.querySelector('#dynamic-lab-toolbar');
+      const resetEl = toolbar.querySelector('#tool-reset');
+      const readoutEl = toolbar.querySelector('#coord-display, .coord-readout-pill');
+      if (dynSlot && dynSlot.nextSibling) {
+        toolbar.insertBefore(dock, dynSlot.nextSibling);
+      } else if (resetEl && resetEl.nextSibling) {
+        toolbar.insertBefore(dock, resetEl.nextSibling);
+      } else if (readoutEl) {
+        toolbar.insertBefore(dock, readoutEl);
+      } else {
+        toolbar.appendChild(dock);
+      }
+    } else {
+      host.appendChild(dock);
+    }
 
     // State (strictly in-memory; never persisted)
     const sp = {
@@ -543,6 +622,9 @@
 
       toolsWrap.classList.toggle('is-collapsed', !sp.active);
       quickClearBtn.classList.toggle('is-visible', !sp.active && hasInk);
+      if (toolbar) {
+        toolbar.classList.toggle('rb-sp-toolbar-active', sp.active && !dock.classList.contains('is-hidden'));
+      }
 
       swatchBtns.forEach((btn) => {
         const isSel = sp.tool === 'pen' && btn.getAttribute('data-sp-color') === sp.color;
