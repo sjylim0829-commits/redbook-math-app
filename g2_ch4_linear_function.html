@@ -3401,7 +3401,10 @@ async function sendRemoteHintToSelectedStudent() {
     currentCode: '0-1',
     hitRegions: [],
     activeDrag: null,
+    activePointerId: null,
     listenersBound: false,
+    _resizeObserver: null,
+    _windowEventsBound: false,
 
     ensureCanvas() {
       const host = document.getElementById('two-container');
@@ -3418,47 +3421,134 @@ async function sendRemoteHintToSelectedStudent() {
       this.canvas = c;
       this.ctx = c.getContext('2d');
       this.bindPointerEvents();
+      this.bindResizeObservers(host);
       return true;
+    },
+
+    bindResizeObservers(host) {
+      if (this._observedContainer !== host) {
+        if (this._resizeObserver) {
+          try { this._resizeObserver.disconnect(); } catch (e) {}
+          this._resizeObserver = null;
+        }
+        this._observedContainer = host || null;
+        if (typeof ResizeObserver !== 'undefined' && host) {
+          this._resizeObserver = new ResizeObserver(() => this.resize());
+          this._resizeObserver.observe(host);
+        }
+      }
+      if (!this._windowEventsBound) {
+        this._windowEventsBound = true;
+        const onResize = () => this.resize();
+        window.addEventListener('resize', onResize);
+        if (window.visualViewport) window.visualViewport.addEventListener('resize', onResize);
+        if (document.fonts && document.fonts.ready) document.fonts.ready.then(onResize);
+        window.addEventListener('pointermove', (ev) => {
+          if (!this.activeDrag || !this.canvas) return;
+          if (this.activePointerId != null && ev.pointerId !== this.activePointerId) return;
+          if (ev.target === this.canvas) return;
+          if (ev.cancelable) ev.preventDefault();
+          const pt = this.toLocal(ev);
+          this.handlePointerMove(pt.x, pt.y, ev);
+        });
+        const onWinUp = (ev) => {
+          if (!this.activeDrag || !this.canvas) return;
+          if (this.activePointerId != null && ev.pointerId !== this.activePointerId) return;
+          if (ev.target === this.canvas) return;
+          const pt = this.toLocal(ev);
+          this.handlePointerUp(pt.x, pt.y, ev);
+        };
+        window.addEventListener('pointerup', onWinUp);
+        window.addEventListener('pointercancel', onWinUp);
+      }
+    },
+
+    syncSizeIfNeeded() {
+      if (!this.canvas) return;
+      const rect = this.canvas.getBoundingClientRect();
+      if (rect.width >= 10 && rect.height >= 10) {
+        const tw = Math.max(340, Math.round(rect.width));
+        const th = Math.max(400, Math.round(rect.height));
+        if (Math.abs(tw - this.width) > 1.5 || Math.abs(th - this.height) > 1.5) {
+          this.resize();
+        }
+      }
+    },
+
+    toLocal(ev) {
+      const rect = this.canvas.getBoundingClientRect();
+      const sx = rect.width > 0 ? (this.width / rect.width) : 1;
+      const sy = rect.height > 0 ? (this.height / rect.height) : 1;
+      const src = (ev.touches && ev.touches[0]) ? ev.touches[0]
+        : ((ev.changedTouches && ev.changedTouches[0]) ? ev.changedTouches[0] : ev);
+      return { x: (src.clientX - rect.left) * sx, y: (src.clientY - rect.top) * sy };
     },
 
     bindPointerEvents() {
       if (this.listenersBound || !this.canvas) return;
       this.listenersBound = true;
-      const toLocal = (ev) => {
-        const rect = this.canvas.getBoundingClientRect();
-        return { x: ev.clientX - rect.left, y: ev.clientY - rect.top };
-      };
       this.canvas.addEventListener('pointerdown', (ev) => {
-        const pt = toLocal(ev);
+        if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+        if (this.activeDrag && this.activePointerId != null && ev.pointerId !== this.activePointerId) return;
+        this.syncSizeIfNeeded();
+        const pt = this.toLocal(ev);
         this.handlePointerDown(pt.x, pt.y, ev);
       });
       this.canvas.addEventListener('pointermove', (ev) => {
-        const pt = toLocal(ev);
+        if (this.activeDrag && this.activePointerId != null && ev.pointerId !== this.activePointerId) return;
+        if (this.activeDrag && ev.cancelable) ev.preventDefault();
+        const pt = this.toLocal(ev);
         this.handlePointerMove(pt.x, pt.y, ev);
       });
       this.canvas.addEventListener('pointerup', (ev) => {
-        const pt = toLocal(ev);
+        if (this.activeDrag && this.activePointerId != null && ev.pointerId !== this.activePointerId) return;
+        const pt = this.toLocal(ev);
         this.handlePointerUp(pt.x, pt.y, ev);
       });
       this.canvas.addEventListener('pointercancel', (ev) => {
-        const pt = toLocal(ev);
+        if (this.activeDrag && this.activePointerId != null && ev.pointerId !== this.activePointerId) return;
+        const pt = this.toLocal(ev);
         this.handlePointerUp(pt.x, pt.y, ev);
       });
-      window.addEventListener('resize', () => this.resize());
+      this.canvas.addEventListener('touchstart', (ev) => {
+        this.syncSizeIfNeeded();
+        if (ev.touches && ev.touches.length > 0) {
+          const pt = this.toLocal(ev);
+          if (this.activeDrag || this.findHit(pt.x, pt.y)) {
+            if (ev.cancelable) ev.preventDefault();
+          }
+        }
+      }, { passive: false });
+      this.canvas.addEventListener('touchmove', (ev) => {
+        if (this.activeDrag && ev.cancelable) ev.preventDefault();
+      }, { passive: false });
     },
 
-    resize() {
+    resize(forceRender) {
       if (!this.ensureCanvas()) return;
       const host = document.getElementById('two-container');
       if (!host) return;
       const rect = host.getBoundingClientRect();
-      const w = Math.max(320, Math.floor(rect.width));
-      const h = Math.max(380, Math.floor(rect.height));
-      this.dpr = Math.min(2, window.devicePixelRatio || 1);
+      if (rect.width < 10 || rect.height < 10) {
+        if (forceRender) this.render();
+        return;
+      }
+      const w = Math.max(340, Math.round(rect.width));
+      const h = Math.max(400, Math.round(rect.height));
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const cw = Math.round(w * dpr);
+      const ch = Math.round(h * dpr);
+      const changed = (w !== this.width || h !== this.height || dpr !== this.dpr || this.canvas.width !== cw || this.canvas.height !== ch);
+      if (!changed && !forceRender) return;
+      if (changed && this.activeDrag) {
+        this.activeDrag = null;
+        this.activePointerId = null;
+      }
+      this.dpr = dpr;
       this.width = w;
       this.height = h;
-      this.canvas.width = Math.floor(w * this.dpr);
-      this.canvas.height = Math.floor(h * this.dpr);
+      this.canvas.width = cw;
+      this.canvas.height = ch;
       this.render();
     },
 
@@ -3500,13 +3590,15 @@ async function sendRemoteHintToSelectedStudent() {
 
     mount(code) {
       this.currentCode = code;
+      this.activeDrag = null;
+      this.activePointerId = null;
       const def = SUBSTEPS_DATA[code] || {};
       const lab = def.lab || { mode: 'coord_plane_lab', title: def.title || '탐구 랩' };
       this.initLabState(code, lab);
       const dyn = document.getElementById('dynamic-lab-toolbar');
       if (dyn) dyn.innerHTML = '';
       this.setReadout('점·직선·도형을 직접 클릭·드래그해 탐구하세요');
-      this.resize();
+      this.resize(true);
     },
 
     onFormChanged() {
@@ -3518,11 +3610,23 @@ async function sendRemoteHintToSelectedStudent() {
     },
 
     findHit(x, y) {
-      // Check draggable point handles first (higher priority than background grid clicks)
+      // Check draggable point handles first by shortest distance (higher priority than background grid clicks)
+      let bestPrio = null;
+      let bestDist = Infinity;
       for (let i = this.hitRegions.length - 1; i >= 0; i--) {
         const r = this.hitRegions[i];
-        if (r.priority && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) return r;
+        if (r.priority) {
+          const pad = r.draggable ? 8 : 0;
+          if (x >= r.x - pad && x <= r.x + r.w + pad && y >= r.y - pad && y <= r.y + r.h + pad) {
+            const d = Math.hypot(x - (r.x + r.w / 2), y - (r.y + r.h / 2));
+            if (d < bestDist) {
+              bestDist = d;
+              bestPrio = r;
+            }
+          }
+        }
       }
+      if (bestPrio) return bestPrio;
       for (let i = this.hitRegions.length - 1; i >= 0; i--) {
         const r = this.hitRegions[i];
         if (x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) return r;
@@ -3533,8 +3637,11 @@ async function sendRemoteHintToSelectedStudent() {
     handlePointerDown(x, y, ev) {
       const hit = this.findHit(x, y);
       if (!hit) return;
+      if (ev && ev.preventDefault && ev.cancelable) ev.preventDefault();
       if (hit.draggable) {
         this.activeDrag = hit;
+        this.activePointerId = (ev && ev.pointerId != null) ? ev.pointerId : null;
+        if (this.canvas) this.canvas.style.cursor = 'grabbing';
         if (this.canvas && ev && ev.pointerId != null && this.canvas.setPointerCapture) {
           try { this.canvas.setPointerCapture(ev.pointerId); } catch (e) {}
         }
@@ -3567,6 +3674,8 @@ async function sendRemoteHintToSelectedStudent() {
           try { this.canvas.releasePointerCapture(ev.pointerId); } catch (e) {}
         }
         this.activeDrag = null;
+        this.activePointerId = null;
+        if (this.canvas) this.canvas.style.cursor = 'default';
         this.render();
       }
     },

@@ -3366,7 +3366,9 @@ async function sendRemoteHintToSelectedStudent() {
     activeCode: '0-1',
     hitRegions: [],
     dragTarget: null,
+    activePointerId: null,
     resizeBound: false,
+    _resizeObserver: null,
 
     ensureCanvas() {
       const container = document.getElementById('two-container');
@@ -3391,26 +3393,88 @@ async function sendRemoteHintToSelectedStudent() {
         this.ctx = c.getContext('2d');
         this.bindPointerEvents(c);
       }
+      if (this._observedContainer !== container) {
+        if (this._resizeObserver) {
+          try { this._resizeObserver.disconnect(); } catch (e) {}
+          this._resizeObserver = null;
+        }
+        this._observedContainer = container;
+        if (typeof ResizeObserver !== 'undefined') {
+          this._resizeObserver = new ResizeObserver(() => this.resize());
+          this._resizeObserver.observe(container);
+        }
+      }
       if (!this.resizeBound) {
         this.resizeBound = true;
-        window.addEventListener('resize', () => this.resize());
+        const onResize = () => this.resize();
+        window.addEventListener('resize', onResize);
+        if (window.visualViewport) window.visualViewport.addEventListener('resize', onResize);
+        if (document.fonts && document.fonts.ready) document.fonts.ready.then(onResize);
+        window.addEventListener('pointermove', (e) => {
+          if (!this.dragTarget || !this.canvas) return;
+          if (this.activePointerId != null && e.pointerId !== this.activePointerId) return;
+          if (e.target === this.canvas) return;
+          if (e.cancelable) e.preventDefault();
+          const pos = this.getCanvasPos(e);
+          this.handlePointerMove(pos.x, pos.y, e);
+        });
+        const onWinUp = (e) => {
+          if (!this.dragTarget || !this.canvas) return;
+          if (this.activePointerId != null && e.pointerId !== this.activePointerId) return;
+          if (e.target === this.canvas) return;
+          const pos = this.getCanvasPos(e);
+          this.handlePointerUp(pos.x, pos.y, e);
+        };
+        window.addEventListener('pointerup', onWinUp);
+        window.addEventListener('pointercancel', onWinUp);
       }
       this.resize();
       return true;
     },
 
-    resize() {
+    resize(forceRender) {
       const container = document.getElementById('two-container');
       if (!container || !this.canvas) return;
       const rect = container.getBoundingClientRect();
-      const w = Math.max(360, Math.round(rect.width || 680));
-      const h = Math.max(360, Math.round(rect.height || 520));
-      this.dpr = Math.min(2, window.devicePixelRatio || 1);
+      if (rect.width < 10 || rect.height < 10) return;
+      const w = Math.max(360, Math.round(rect.width));
+      const h = Math.max(420, Math.round(rect.height));
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const cw = Math.round(w * dpr);
+      const ch = Math.round(h * dpr);
+      const changed = (w !== this.width || h !== this.height || dpr !== this.dpr || this.canvas.width !== cw || this.canvas.height !== ch);
+      if (!changed && !forceRender) return;
+      if (changed && this.dragTarget) {
+        this.dragTarget = null;
+        this.activePointerId = null;
+      }
+      this.dpr = dpr;
       this.width = w;
       this.height = h;
-      this.canvas.width = Math.round(w * this.dpr);
-      this.canvas.height = Math.round(h * this.dpr);
+      this.canvas.width = cw;
+      this.canvas.height = ch;
       this.render();
+    },
+
+    syncSizeIfNeeded() {
+      if (!this.canvas) return;
+      const rect = this.canvas.getBoundingClientRect();
+      if (rect.width >= 10 && rect.height >= 10) {
+        const tw = Math.max(360, Math.round(rect.width));
+        const th = Math.max(420, Math.round(rect.height));
+        if (Math.abs(tw - this.width) > 1.5 || Math.abs(th - this.height) > 1.5) {
+          this.resize();
+        }
+      }
+    },
+
+    getCanvasPos(e) {
+      const rect = this.canvas.getBoundingClientRect();
+      const sx = rect.width > 0 ? (this.width / rect.width) : 1;
+      const sy = rect.height > 0 ? (this.height / rect.height) : 1;
+      const src = (e.touches && e.touches[0]) ? e.touches[0]
+        : ((e.changedTouches && e.changedTouches[0]) ? e.changedTouches[0] : e);
+      return { x: (src.clientX - rect.left) * sx, y: (src.clientY - rect.top) * sy };
     },
 
     setReadout(text) {
@@ -3504,26 +3568,41 @@ async function sendRemoteHintToSelectedStudent() {
     },
 
     bindPointerEvents(canvas) {
-      const getPos = (e) => {
-        const rect = canvas.getBoundingClientRect();
-        return { x: e.clientX - rect.left, y: e.clientY - rect.top };
-      };
       canvas.addEventListener('pointerdown', (e) => {
-        const pos = getPos(e);
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
+        if (this.dragTarget && this.activePointerId != null && e.pointerId !== this.activePointerId) return;
+        this.syncSizeIfNeeded();
+        const pos = this.getCanvasPos(e);
         this.handlePointerDown(pos.x, pos.y, e);
       });
       canvas.addEventListener('pointermove', (e) => {
-        const pos = getPos(e);
+        if (this.dragTarget && this.activePointerId != null && e.pointerId !== this.activePointerId) return;
+        if (this.dragTarget && e.cancelable) e.preventDefault();
+        const pos = this.getCanvasPos(e);
         this.handlePointerMove(pos.x, pos.y, e);
       });
       canvas.addEventListener('pointerup', (e) => {
-        const pos = getPos(e);
+        if (this.dragTarget && this.activePointerId != null && e.pointerId !== this.activePointerId) return;
+        const pos = this.getCanvasPos(e);
         this.handlePointerUp(pos.x, pos.y, e);
       });
       canvas.addEventListener('pointercancel', (e) => {
-        const pos = getPos(e);
+        if (this.dragTarget && this.activePointerId != null && e.pointerId !== this.activePointerId) return;
+        const pos = this.getCanvasPos(e);
         this.handlePointerUp(pos.x, pos.y, e);
       });
+      canvas.addEventListener('touchstart', (e) => {
+        this.syncSizeIfNeeded();
+        if (e.touches && e.touches.length > 0) {
+          const pos = this.getCanvasPos(e);
+          if (this.dragTarget || this.findHit(pos.x, pos.y)) {
+            if (e.cancelable) e.preventDefault();
+          }
+        }
+      }, { passive: false });
+      canvas.addEventListener('touchmove', (e) => {
+        if (this.dragTarget && e.cancelable) e.preventDefault();
+      }, { passive: false });
     },
 
     addHit(region) {
@@ -3544,11 +3623,14 @@ async function sendRemoteHintToSelectedStudent() {
     handlePointerDown(x, y, e) {
       const hit = this.findHit(x, y);
       if (!hit) return;
-      if (this.canvas && e && e.pointerId != null) {
+      if (e && e.preventDefault && e.cancelable) e.preventDefault();
+      if (this.canvas && e && e.pointerId != null && this.canvas.setPointerCapture) {
         try { this.canvas.setPointerCapture(e.pointerId); } catch (err) {}
       }
       if (hit.draggable) {
+        this.activePointerId = (e && e.pointerId != null) ? e.pointerId : null;
         this.dragTarget = { hit };
+        if (this.canvas) this.canvas.style.cursor = 'grabbing';
         if (typeof hit.onDragStart === 'function') hit.onDragStart(x, y);
         if (typeof hit.onDrag === 'function') hit.onDrag(x, y);
         this.render();
@@ -3571,7 +3653,7 @@ async function sendRemoteHintToSelectedStudent() {
     },
 
     handlePointerUp(x, y, e) {
-      if (this.canvas && e && e.pointerId != null) {
+      if (this.canvas && e && e.pointerId != null && this.canvas.releasePointerCapture) {
         try { this.canvas.releasePointerCapture(e.pointerId); } catch (err) {}
       }
       if (this.dragTarget) {
@@ -3579,6 +3661,8 @@ async function sendRemoteHintToSelectedStudent() {
           this.dragTarget.hit.onDrop(x, y);
         }
         this.dragTarget = null;
+        this.activePointerId = null;
+        if (this.canvas) this.canvas.style.cursor = 'default';
         this.render();
       }
     },

@@ -3552,9 +3552,13 @@ async function sendRemoteHintToSelectedStudent() {
     currentCode: '0-1',
     hitRegions: [],
     dragTarget: null,
+    dragOffset: { x: 0, y: 0 },
+    activePointerId: null,
     width: 520,
     height: 440,
     dpr: 1,
+    _resizeObserver: null,
+    _windowEventsBound: false,
 
     ensureCanvas() {
       const container = document.getElementById('two-container');
@@ -3570,54 +3574,166 @@ async function sendRemoteHintToSelectedStudent() {
       }
       this.canvas = canvas;
       this.ctx = canvas.getContext('2d');
+      this.bindResizeObservers(container);
       this.resize();
       return canvas;
     },
 
-    resize() {
-      if (!this.canvas) return;
+    bindResizeObservers(container) {
+      if (this._observedContainer !== container) {
+        if (this._resizeObserver) {
+          try { this._resizeObserver.disconnect(); } catch (err) {}
+          this._resizeObserver = null;
+        }
+        this._observedContainer = container || null;
+        if (typeof ResizeObserver !== 'undefined' && container) {
+          this._resizeObserver = new ResizeObserver(() => {
+            this.resize();
+          });
+          this._resizeObserver.observe(container);
+        }
+      }
+      if (!this._windowEventsBound) {
+        this._windowEventsBound = true;
+        const onResize = () => this.resize();
+        window.addEventListener('resize', onResize);
+        if (window.visualViewport) {
+          window.visualViewport.addEventListener('resize', onResize);
+        }
+        if (document.fonts && document.fonts.ready) {
+          document.fonts.ready.then(onResize);
+        }
+        window.addEventListener('pointermove', (e) => {
+          if (!this.dragTarget || !this.canvas) return;
+          if (this.activePointerId != null && e.pointerId !== this.activePointerId) return;
+          if (e.target === this.canvas) return;
+          e.preventDefault();
+          const pt = this.getCanvasXY(e);
+          this.handlePointerMove(pt.x, pt.y, e);
+        });
+        const onWinUp = (e) => {
+          if (!this.dragTarget || !this.canvas) return;
+          if (this.activePointerId != null && e.pointerId !== this.activePointerId) return;
+          if (e.target === this.canvas) return;
+          const pt = this.getCanvasXY(e);
+          this.handlePointerUp(pt.x, pt.y, e);
+        };
+        window.addEventListener('pointerup', onWinUp);
+        window.addEventListener('pointercancel', onWinUp);
+      }
+    },
+
+    resize(forceRender) {
+      if (!this.canvas) return false;
       const container = this.canvas.parentElement;
-      if (!container) return;
+      if (!container) return false;
       const rect = container.getBoundingClientRect();
-      const w = Math.max(300, Math.floor(rect.width || 520));
-      const h = Math.max(320, Math.floor(rect.height || 440));
-      this.dpr = Math.min(2, window.devicePixelRatio || 1);
+      if (rect.width < 10 || rect.height < 10) return false;
+      const w = Math.max(120, Math.round(rect.width));
+      const h = Math.max(120, Math.round(rect.height));
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const targetCw = Math.round(w * dpr);
+      const targetCh = Math.round(h * dpr);
+      const changed = (
+        w !== this.width ||
+        h !== this.height ||
+        dpr !== this.dpr ||
+        this.canvas.width !== targetCw ||
+        this.canvas.height !== targetCh
+      );
+      if (!changed && !forceRender) return false;
+      if (changed && this.dragTarget) {
+        this.dragTarget = null;
+        this.activePointerId = null;
+      }
+      this.dpr = dpr;
       this.width = w;
       this.height = h;
-      this.canvas.width = Math.floor(w * this.dpr);
-      this.canvas.height = Math.floor(h * this.dpr);
+      this.canvas.width = targetCw;
+      this.canvas.height = targetCh;
       this.render();
+      return true;
+    },
+
+    syncSizeIfNeeded() {
+      if (!this.canvas) return;
+      const rect = this.canvas.getBoundingClientRect();
+      if (rect.width >= 10 && rect.height >= 10) {
+        if (Math.abs(rect.width - this.width) > 1.5 || Math.abs(rect.height - this.height) > 1.5) {
+          this.resize();
+        }
+      }
     },
 
     getCanvasXY(e) {
       const rect = this.canvas.getBoundingClientRect();
-      return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+      const sx = rect.width > 0 ? (this.width / rect.width) : 1;
+      const sy = rect.height > 0 ? (this.height / rect.height) : 1;
+      const src = (e.touches && e.touches[0]) ? e.touches[0]
+        : ((e.changedTouches && e.changedTouches[0]) ? e.changedTouches[0] : e);
+      return { x: (src.clientX - rect.left) * sx, y: (src.clientY - rect.top) * sy };
     },
 
     bindPointerEvents(canvas) {
       canvas.addEventListener('pointerdown', (e) => {
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
+        if (this.dragTarget && this.activePointerId != null && e.pointerId !== this.activePointerId) return;
+        this.syncSizeIfNeeded();
         const pt = this.getCanvasXY(e);
         this.handlePointerDown(pt.x, pt.y, e);
       });
       canvas.addEventListener('pointermove', (e) => {
+        if (this.dragTarget && this.activePointerId != null && e.pointerId !== this.activePointerId) return;
+        if (this.dragTarget && e.cancelable) e.preventDefault();
         const pt = this.getCanvasXY(e);
         this.handlePointerMove(pt.x, pt.y, e);
       });
       canvas.addEventListener('pointerup', (e) => {
+        if (this.dragTarget && this.activePointerId != null && e.pointerId !== this.activePointerId) return;
         const pt = this.getCanvasXY(e);
         this.handlePointerUp(pt.x, pt.y, e);
       });
       canvas.addEventListener('pointercancel', (e) => {
+        if (this.dragTarget && this.activePointerId != null && e.pointerId !== this.activePointerId) return;
         const pt = this.getCanvasXY(e);
         this.handlePointerUp(pt.x, pt.y, e);
       });
+      canvas.addEventListener('touchstart', (e) => {
+        this.syncSizeIfNeeded();
+        if (e.touches && e.touches.length > 0) {
+          const pt = this.getCanvasXY(e);
+          if (this.dragTarget || this.findHit(pt.x, pt.y)) {
+            if (e.cancelable) e.preventDefault();
+          }
+        }
+      }, { passive: false });
+      canvas.addEventListener('touchmove', (e) => {
+        if (this.dragTarget && e.cancelable) e.preventDefault();
+      }, { passive: false });
     },
 
     findHit(mx, my) {
+      // 1. Prioritize draggable circular handles by shortest Euclidean distance
+      let bestCircle = null;
+      let bestDist = Infinity;
+      for (let i = 0; i < this.hitRegions.length; i++) {
+        const h = this.hitRegions[i];
+        if (h.shape === 'circle' && h.draggable) {
+          const hitR = Math.max(h.r || 24, 34);
+          const d = Math.hypot(mx - h.cx, my - h.cy);
+          if (d <= hitR && d < bestDist) {
+            bestDist = d;
+            bestCircle = h;
+          }
+        }
+      }
+      if (bestCircle) return bestCircle;
+
+      // 2. Fallback to remaining regions in reverse draw order
       for (let i = this.hitRegions.length - 1; i >= 0; i--) {
         const h = this.hitRegions[i];
         if (h.shape === 'circle') {
-          if (Math.hypot(mx - h.cx, my - h.cy) <= (h.r || 24)) return h;
+          if (Math.hypot(mx - h.cx, my - h.cy) <= Math.max(h.r || 24, 30)) return h;
         } else if (mx >= h.x && mx <= h.x + h.w && my >= h.y && my <= h.y + h.h) {
           return h;
         }
@@ -3628,21 +3744,29 @@ async function sendRemoteHintToSelectedStudent() {
     handlePointerDown(mx, my, e) {
       const hit = this.findHit(mx, my);
       if (!hit) return;
+      if (e && e.preventDefault && e.cancelable) e.preventDefault();
       if (hit.draggable) {
         this.dragTarget = hit;
+        this.activePointerId = (e && e.pointerId != null) ? e.pointerId : null;
+        this.dragOffset = {
+          x: hit.cx != null ? (mx - hit.cx) : 0,
+          y: hit.cy != null ? (my - hit.cy) : 0
+        };
+        if (this.canvas) this.canvas.style.cursor = 'grabbing';
         if (this.canvas && e && e.pointerId != null && this.canvas.setPointerCapture) {
           try { this.canvas.setPointerCapture(e.pointerId); } catch (err) {}
         }
-        if (hit.onDrag) { hit.onDrag(mx, my); this.render(); }
       } else if (hit.onClick) {
         hit.onClick(mx, my);
         this.render();
       }
     },
 
-    handlePointerMove(mx, my) {
+    handlePointerMove(mx, my, e) {
       if (this.dragTarget && this.dragTarget.onDrag) {
-        this.dragTarget.onDrag(mx, my);
+        const ax = mx - (this.dragOffset ? this.dragOffset.x : 0);
+        const ay = my - (this.dragOffset ? this.dragOffset.y : 0);
+        this.dragTarget.onDrag(ax, ay);
         this.render();
         return;
       }
@@ -3657,6 +3781,12 @@ async function sendRemoteHintToSelectedStudent() {
           try { this.canvas.releasePointerCapture(e.pointerId); } catch (err) {}
         }
         this.dragTarget = null;
+        this.activePointerId = null;
+        this.dragOffset = { x: 0, y: 0 };
+        if (this.canvas) {
+          const hit = this.findHit(mx, my);
+          this.canvas.style.cursor = hit ? (hit.draggable ? 'grab' : 'pointer') : 'default';
+        }
         this.render();
       }
     },
@@ -3694,6 +3824,8 @@ async function sendRemoteHintToSelectedStudent() {
     mount(code) {
       this.currentCode = code;
       this.dragTarget = null;
+      this.activePointerId = null;
+      this.dragOffset = { x: 0, y: 0 };
       this.ensureCanvas();
       this.setReadout('꼭짓점·도형을 직접 클릭·드래그해 탐구하세요');
       this.render();
@@ -3795,10 +3927,10 @@ async function sendRemoteHintToSelectedStudent() {
       const lab = stepDef.lab;
       const st = this.getStepState(code);
 
-      const pad = 12;
+      const pad = h < 240 ? 6 : 12;
       let curY = pad;
-      if (lab.title) curY = this.drawHeaderBanner(ctx, pad, curY, w - pad * 2, lab.title, lab.subtitle);
-      const area = { x: pad, y: curY, w: w - pad * 2, h: Math.max(210, h - curY - pad) };
+      if (lab.title && h >= 220) curY = this.drawHeaderBanner(ctx, pad, curY, w - pad * 2, lab.title, lab.subtitle);
+      const area = { x: pad, y: curY, w: w - pad * 2, h: Math.max(72, h - curY - pad) };
 
       const mode = lab.mode || 'diagram_inspector_lab';
       if (mode === 'dynamic_triangle_lab') this.drawDynamicTriangleLab(ctx, area, lab, st, isPreview);
@@ -3816,7 +3948,8 @@ async function sendRemoteHintToSelectedStudent() {
 
       // --- 0-1: Triangle Angle Classifier (Drag Vertex A freely, snaps to 90°) ---
       if (v === 'triangle_types') {
-        const stageH = Math.max(200, area.h - 44);
+        const showFoot = area.h >= 165;
+        const stageH = Math.max(72, area.h - (showFoot ? 44 : 0));
         fillStrokeBox(ctx, area.x, area.y, area.w, stageH, 12, '#f8fafc', P.border, 1.3);
         const B = { x: area.x + area.w * 0.24, y: area.y + stageH * 0.78 };
         const C = { x: area.x + area.w * 0.76, y: area.y + stageH * 0.78 };
@@ -3850,10 +3983,12 @@ async function sendRemoteHintToSelectedStudent() {
 
         if (!isPreview) {
           this.addHit({
-            shape: 'circle', cx: A.x, cy: A.y, r: 28, draggable: true, role: 'drag_A',
+            shape: 'circle', cx: A.x, cy: A.y, r: 34, draggable: true, role: 'drag_A',
             onDrag: (mx, my) => {
-              let nx = Math.max(area.x + 28, Math.min(area.x + area.w - 28, mx));
-              let ny = Math.max(area.y + 28, Math.min(B.y - 36, my));
+              const minY = area.y + Math.min(28, stageH * 0.16);
+              const maxY = Math.max(minY + 8, B.y - Math.min(36, stageH * 0.22));
+              let nx = Math.max(area.x + 24, Math.min(area.x + area.w - 24, mx));
+              let ny = Math.max(minY, Math.min(maxY, my));
               // Magnetic snap to right angle at B or C
               if (Math.abs(nx - B.x) < 12) nx = B.x;
               if (Math.abs(nx - C.x) < 12) nx = C.x;
@@ -3863,15 +3998,18 @@ async function sendRemoteHintToSelectedStudent() {
             }
           });
         }
-        const fy = area.y + stageH + 6;
-        fillStrokeBox(ctx, area.x, fy, area.w, 36, 9, kind === '직각삼각형' ? P.emeraldSoft : (kind === '둔각삼각형' ? P.roseSoft : P.primarySoft), col, 1.3);
-        drawStr(ctx, area.x + area.w / 2, fy + 18, `현재 모양: ${kind} (∠A=${Math.round(angA)}°, ∠B=${Math.round(angB)}°, ∠C=${Math.round(angC)}°)`, 11.6, col, 'center', '800');
+        if (showFoot) {
+          const fy = area.y + stageH + 6;
+          fillStrokeBox(ctx, area.x, fy, area.w, 36, 9, kind === '직각삼각형' ? P.emeraldSoft : (kind === '둔각삼각형' ? P.roseSoft : P.primarySoft), col, 1.3);
+          drawStr(ctx, area.x + area.w / 2, fy + 18, `현재 모양: ${kind} (∠A=${Math.round(angA)}°, ∠B=${Math.round(angB)}°, ∠C=${Math.round(angC)}°)`, 11.6, col, 'center', '800');
+        }
         return;
       }
 
       // --- 1-3 (p.148 AlgeoMath): Drag A to make ∠B = ∠C and watch AB = AC ---
       if (v === 'isosceles_equal_angles') {
-        const stageH = Math.max(200, area.h - 44);
+        const showFoot = area.h >= 165;
+        const stageH = Math.max(72, area.h - (showFoot ? 44 : 0));
         fillStrokeBox(ctx, area.x, area.y, area.w, stageH, 12, '#ffffff', P.border, 1.3);
         const B = { x: area.x + area.w * 0.20, y: area.y + stageH * 0.78 };
         const C = { x: area.x + area.w * 0.80, y: area.y + stageH * 0.78 };
@@ -3908,10 +4046,12 @@ async function sendRemoteHintToSelectedStudent() {
 
         if (!isPreview) {
           this.addHit({
-            shape: 'circle', cx: A.x, cy: A.y, r: 30, draggable: true, role: 'drag_A',
+            shape: 'circle', cx: A.x, cy: A.y, r: 34, draggable: true, role: 'drag_A',
             onDrag: (mx, my) => {
-              let nx = Math.max(area.x + 30, Math.min(area.x + area.w - 30, mx));
-              let ny = Math.max(area.y + 30, Math.min(B.y - 45, my));
+              const minY = area.y + Math.min(28, stageH * 0.16);
+              const maxY = Math.max(minY + 8, B.y - Math.min(45, stageH * 0.25));
+              let nx = Math.max(area.x + 26, Math.min(area.x + area.w - 26, mx));
+              let ny = Math.max(minY, Math.min(maxY, my));
               if (Math.abs(nx - midX) < 14) nx = midX;
               st.ax = (nx - area.x) / area.w;
               st.ay = (ny - area.y) / stageH;
@@ -3919,11 +4059,13 @@ async function sendRemoteHintToSelectedStudent() {
             }
           });
         }
-        const fy = area.y + stageH + 6;
-        fillStrokeBox(ctx, area.x, fy, area.w, 36, 9, isIso ? P.emeraldSoft : P.amberSoft, isIso ? P.emeraldBorder : P.amberBorder, 1.3);
-        drawStr(ctx, area.x + area.w / 2, fy + 18,
-          isIso ? `★ ∠B = ∠C = ${angB.toFixed(1)}° 일 때 두 변 AB = AC = ${lenAB.toFixed(2)} (이등변삼각형!)` : `꼭짓점 A를 가운데 점선 쪽으로 끌어 ∠B = ∠C가 되게 맞춰 보세요!`,
-          11.2, isIso ? '#065f46' : '#92400e', 'center', '800');
+        if (showFoot) {
+          const fy = area.y + stageH + 6;
+          fillStrokeBox(ctx, area.x, fy, area.w, 36, 9, isIso ? P.emeraldSoft : P.amberSoft, isIso ? P.emeraldBorder : P.amberBorder, 1.3);
+          drawStr(ctx, area.x + area.w / 2, fy + 18,
+            isIso ? `★ ∠B = ∠C = ${angB.toFixed(1)}° 일 때 두 변 AB = AC = ${lenAB.toFixed(2)} (이등변삼각형!)` : `꼭짓점 A를 가운데 점선 쪽으로 끌어 ∠B = ∠C가 되게 맞춰 보세요!`,
+            11.2, isIso ? '#065f46' : '#92400e', 'center', '800');
+        }
         return;
       }
 
@@ -3931,12 +4073,13 @@ async function sendRemoteHintToSelectedStudent() {
       if (v === 'perp_bisector_drag') {
         const tabs = [{ chipLabel: '① 수직이등분선 점 O 끌기' }, { chipLabel: '② 문제 2 (1)(2)' }, { chipLabel: '③ 문제 3 (황금삼각형)' }];
         let cy = this.drawTabChips(ctx, area.x, area.y, area.w, tabs, st.pageIdx || 0, (i) => { st.pageIdx = i; }, isPreview);
-        const subArea = { x: area.x, y: cy, w: area.w, h: Math.max(180, area.y + area.h - cy) };
+        const subArea = { x: area.x, y: cy, w: area.w, h: Math.max(72, area.y + area.h - cy) };
         if ((st.pageIdx || 0) > 0 && lab.diagrams && lab.diagrams[(st.pageIdx || 0) - 1]) {
           this.drawSingleDiagram(ctx, subArea, lab.diagrams[(st.pageIdx || 0) - 1], st, isPreview);
           return;
         }
-        const stageH = Math.max(175, subArea.h - 40);
+        const showFoot = subArea.h >= 155;
+        const stageH = Math.max(72, subArea.h - (showFoot ? 40 : 0));
         fillStrokeBox(ctx, subArea.x, subArea.y, subArea.w, stageH, 12, '#fffbeb', '#fde68a', 1.3);
         const A = { x: subArea.x + subArea.w * 0.22, y: subArea.y + stageH * 0.78 };
         const B = { x: subArea.x + subArea.w * 0.78, y: subArea.y + stageH * 0.78 };
@@ -3968,17 +4111,21 @@ async function sendRemoteHintToSelectedStudent() {
 
         if (!isPreview) {
           this.addHit({
-            shape: 'circle', cx: O.x, cy: O.y, r: 28, draggable: true, role: 'drag_O',
+            shape: 'circle', cx: O.x, cy: O.y, r: 34, draggable: true, role: 'drag_O',
             onDrag: (_mx, my) => {
-              const ny = Math.max(subArea.y + 24, Math.min(M.y - 28, my));
+              const minY = subArea.y + Math.min(24, stageH * 0.15);
+              const maxY = Math.max(minY + 8, M.y - Math.min(28, stageH * 0.22));
+              const ny = Math.max(minY, Math.min(maxY, my));
               st.ay = (ny - subArea.y) / stageH;
               this.setReadout(`OA = OB = ${(GeomMath.dist({ x: M.x, y: ny }, A) * sc).toFixed(2)} (△OAM ≡ △OBM, SAS 합동)`);
             }
           });
         }
-        const fy = subArea.y + stageH + 6;
-        fillStrokeBox(ctx, subArea.x, fy, subArea.w, 34, 9, P.emeraldSoft, P.emeraldBorder, 1.2);
-        drawStr(ctx, subArea.x + subArea.w / 2, fy + 17, `점 O를 위아래로 옮겨도 항상 OA = OB = ${lenOA} (△OAB는 이등변삼각형!)`, 11.1, '#065f46', 'center', '800');
+        if (showFoot) {
+          const fy = subArea.y + stageH + 6;
+          fillStrokeBox(ctx, subArea.x, fy, subArea.w, 34, 9, P.emeraldSoft, P.emeraldBorder, 1.2);
+          drawStr(ctx, subArea.x + subArea.w / 2, fy + 17, `점 O를 위아래로 옮겨도 항상 OA = OB = ${lenOA} (△OAB는 이등변삼각형!)`, 11.1, '#065f46', 'center', '800');
+        }
         return;
       }
 
@@ -3986,12 +4133,13 @@ async function sendRemoteHintToSelectedStudent() {
       if (v === 'angle_bisector_drag') {
         const tabs = [{ chipLabel: '① [문제 3] 합동 6도형 관찰' }, { chipLabel: '② [생각 넓히기] 각의 이등분선 점 P 끌기' }];
         let cy = this.drawTabChips(ctx, area.x, area.y, area.w, tabs, st.pageIdx || 0, (i) => { st.pageIdx = i; }, isPreview);
-        const subArea = { x: area.x, y: cy, w: area.w, h: Math.max(190, area.y + area.h - cy) };
+        const subArea = { x: area.x, y: cy, w: area.w, h: Math.max(72, area.y + area.h - cy) };
         if ((st.pageIdx || 0) === 0) {
           this.drawSixRightTrianglesBoard(ctx, subArea, st, isPreview);
           return;
         }
-        const stageH = Math.max(175, subArea.h - 40);
+        const showFoot = subArea.h >= 155;
+        const stageH = Math.max(72, subArea.h - (showFoot ? 40 : 0));
         fillStrokeBox(ctx, subArea.x, subArea.y, subArea.w, stageH, 12, '#f0fdf4', P.emeraldBorder, 1.3);
         const O = { x: subArea.x + 48, y: subArea.y + stageH * 0.78 };
         const rayTop = { x: O.x + Math.cos(-1.12) * 240, y: O.y + Math.sin(-1.12) * 240 };
@@ -4035,17 +4183,21 @@ async function sendRemoteHintToSelectedStudent() {
 
         if (!isPreview) {
           this.addHit({
-            shape: 'circle', cx: Pt.x, cy: Pt.y, r: 28, draggable: true, role: 'drag_P',
+            shape: 'circle', cx: Pt.x, cy: Pt.y, r: 34, draggable: true, role: 'drag_P',
             onDrag: (mx, my) => {
               const proj = (mx - O.x) * Math.cos(bisAng) + (my - O.y) * Math.sin(bisAng);
               st.val = Math.max(70, Math.min(Math.min(subArea.w - 95, stageH * 1.15), proj));
-              this.setReadout(`PA = PB = ${(GeomMath.dist({ x: O.x + Math.cos(bisAng) * st.val, y: O.y + Math.sin(bisAng) * st.val }, A) / 25).toFixed(2)} (RHA 합동)`);
+              const nPt = { x: O.x + Math.cos(bisAng) * st.val, y: O.y + Math.sin(bisAng) * st.val };
+              const nA = GeomMath.projFoot(nPt, O, rayTop);
+              this.setReadout(`PA = PB = ${(GeomMath.dist(nPt, nA) / 25).toFixed(2)} (RHA 합동)`);
             }
           });
         }
-        const fy = subArea.y + stageH + 6;
-        fillStrokeBox(ctx, subArea.x, fy, subArea.w, 34, 9, P.primarySoft, P.primaryBorder, 1.2);
-        drawStr(ctx, subArea.x + subArea.w / 2, fy + 17, `점 P를 각의 이등분선 위로 끌어보세요 — 항상 PA = PB = ${dPA}`, 11.2, P.primaryDark, 'center', '800');
+        if (showFoot) {
+          const fy = subArea.y + stageH + 6;
+          fillStrokeBox(ctx, subArea.x, fy, subArea.w, 34, 9, P.primarySoft, P.primaryBorder, 1.2);
+          drawStr(ctx, subArea.x + subArea.w / 2, fy + 17, `점 P를 각의 이등분선 위로 끌어보세요 — 항상 PA = PB = ${dPA}`, 11.2, P.primaryDark, 'center', '800');
+        }
         return;
       }
 
@@ -4056,7 +4208,9 @@ async function sendRemoteHintToSelectedStudent() {
           { label: st.showCircle ? '✓ 외접원' : '외접원', active: !!st.showCircle, role: 'tog_circ', onClick: () => { st.showCircle = !st.showCircle; } },
           { label: st.showRadii ? '✓ OA=OB=OC' : 'OA=OB=OC', active: !!st.showRadii, bg: P.emeraldSoft, col: P.emerald, textCol: '#065f46', role: 'tog_rad', onClick: () => { st.showRadii = !st.showRadii; } }
         ], isPreview);
-        const stageH = Math.max(200, area.y + area.h - cy - 42);
+        const availH = Math.max(72, area.y + area.h - cy);
+        const showFoot = availH >= 155;
+        const stageH = Math.max(72, availH - (showFoot ? 42 : 0));
         fillStrokeBox(ctx, area.x, cy, area.w, stageH, 12, '#ffffff', P.border, 1.3);
         const clipR = { x: area.x + 2, y: cy + 2, w: area.w - 4, h: stageH - 4 };
 
@@ -4109,27 +4263,37 @@ async function sendRemoteHintToSelectedStudent() {
         ctx.restore();
 
         // Draggable vertices A, B, C
+        const padM = Math.min(22, Math.floor(Math.min(area.w, stageH) * 0.14));
         [['A', A, 'ax', 'ay'], ['B', B, 'bx', 'by'], ['C', C, 'cx', 'cy']].forEach(([lbl, pt, kx, ky]) => {
           GeomDraw.dragVertex(ctx, pt.x, pt.y, lbl, P.primary, '#ffffff');
           if (!isPreview) {
             this.addHit({
-              shape: 'circle', cx: pt.x, cy: pt.y, r: 24, draggable: true, role: `drag_${lbl}`,
+              shape: 'circle', cx: pt.x, cy: pt.y, r: 34, draggable: true, role: `drag_${lbl}`,
               onDrag: (mx, my) => {
-                let nx = Math.max(area.x + 22, Math.min(area.x + area.w - 22, mx));
-                let ny = Math.max(cy + 22, Math.min(cy + stageH - 22, my));
-                if (lbl === 'A' && Math.abs(nx - B.x) < 10) nx = B.x; // snap right angle at B
+                let nx = Math.max(area.x + padM, Math.min(area.x + area.w - padM, mx));
+                let ny = Math.max(cy + padM, Math.min(cy + stageH - padM, my));
+                const curBx = area.x + st.bx * area.w;
+                if (lbl === 'A' && Math.abs(nx - curBx) < 10) nx = curBx; // snap right angle at B
                 st[kx] = (nx - area.x) / area.w;
                 st[ky] = (ny - cy) / stageH;
-                this.setReadout(`외심 O 탐색 — ∠A=${Math.round(angA)}°, ∠B=${Math.round(angB)}°, ∠C=${Math.round(angC)}°`);
+                const nA = { x: area.x + st.ax * area.w, y: cy + st.ay * stageH };
+                const nB = { x: area.x + st.bx * area.w, y: cy + st.by * stageH };
+                const nC = { x: area.x + st.cx * area.w, y: cy + st.cy * stageH };
+                const na = Math.round(GeomMath.angleDeg(nB, nA, nC));
+                const nb = Math.round(GeomMath.angleDeg(nA, nB, nC));
+                const nc = Math.round(GeomMath.angleDeg(nA, nC, nB));
+                this.setReadout(`외심 O 탐색 — ∠A=${na}°, ∠B=${nb}°, ∠C=${nc}°`);
               }
             });
           }
         });
 
-        const fy = cy + stageH + 6;
-        fillStrokeBox(ctx, area.x, fy, area.w, 36, 9, Math.abs(maxAng - 90) < 2.2 ? P.emeraldSoft : (maxAng > 90 ? P.roseSoft : P.primarySoft), locCol, 1.3);
-        const rTxt = cc ? `R=${(cc.r / 24).toFixed(1)}` : '';
-        drawStr(ctx, area.x + area.w / 2, fy + 18, `${locKind} (${Math.round(angA)}°, ${Math.round(angB)}°, ${Math.round(angC)}°) ${rTxt}`, 11.1, locCol, 'center', '800');
+        if (showFoot) {
+          const fy = cy + stageH + 6;
+          fillStrokeBox(ctx, area.x, fy, area.w, 36, 9, Math.abs(maxAng - 90) < 2.2 ? P.emeraldSoft : (maxAng > 90 ? P.roseSoft : P.primarySoft), locCol, 1.3);
+          const rTxt = cc ? `R=${(cc.r / 24).toFixed(1)}` : '';
+          drawStr(ctx, area.x + area.w / 2, fy + 18, `${locKind} (${Math.round(angA)}°, ${Math.round(angB)}°, ${Math.round(angC)}°) ${rTxt}`, 11.1, locCol, 'center', '800');
+        }
         return;
       }
 
@@ -4139,7 +4303,9 @@ async function sendRemoteHintToSelectedStudent() {
         { label: st.showCircle ? '✓ 내접원' : '내접원', active: !!st.showCircle, role: 'tog_incirc', onClick: () => { st.showCircle = !st.showCircle; } },
         { label: st.showRadii ? '✓ ID=IE=IF' : 'ID=IE=IF', active: !!st.showRadii, bg: P.emeraldSoft, col: P.emerald, textCol: '#065f46', role: 'tog_inrad', onClick: () => { st.showRadii = !st.showRadii; } }
       ], isPreview);
-      const stageH = Math.max(200, area.y + area.h - cy - 42);
+      const availH = Math.max(72, area.y + area.h - cy);
+      const showFoot = availH >= 155;
+      const stageH = Math.max(72, availH - (showFoot ? 42 : 0));
       fillStrokeBox(ctx, area.x, cy, area.w, stageH, 12, '#ffffff', P.border, 1.3);
 
       if (st.ax == null) { st.ax = 0.54; st.ay = 0.18; }
@@ -4184,19 +4350,25 @@ async function sendRemoteHintToSelectedStudent() {
         GeomDraw.dragVertex(ctx, pt.x, pt.y, lbl, P.emerald, '#ffffff');
         if (!isPreview) {
           this.addHit({
-            shape: 'circle', cx: pt.x, cy: pt.y, r: 24, draggable: true, role: `drag_${lbl}`,
+            shape: 'circle', cx: pt.x, cy: pt.y, r: 34, draggable: true, role: `drag_${lbl}`,
             onDrag: (mx, my) => {
               st[kx] = Math.max(0.08, Math.min(0.92, (mx - area.x) / area.w));
               st[ky] = Math.max(0.10, Math.min(0.90, (my - cy) / stageH));
-              this.setReadout(`내접원 반지름 r = ${(ic ? ic.r / 24 : 0).toFixed(2)} — 내심 I는 항상 삼각형 내부!`);
+              const nA = { x: area.x + st.ax * area.w, y: cy + st.ay * stageH };
+              const nB = { x: area.x + st.bx * area.w, y: cy + st.by * stageH };
+              const nC = { x: area.x + st.cx * area.w, y: cy + st.cy * stageH };
+              const nic = GeomMath.incenter(nA, nB, nC);
+              this.setReadout(`내접원 반지름 r = ${(nic ? nic.r / 24 : 0).toFixed(2)} — 내심 I는 항상 삼각형 내부!`);
             }
           });
         }
       });
 
-      const fy = cy + stageH + 6;
-      fillStrokeBox(ctx, area.x, fy, area.w, 36, 9, P.emeraldSoft, P.emeraldBorder, 1.3);
-      drawStr(ctx, area.x + area.w / 2, fy + 18, `내심 I는 예각·직각·둔각 관계없이 항상 내부! 세 변까지 거리 r = ${(ic ? ic.r / 24 : 0).toFixed(2)}`, 11.1, '#065f46', 'center', '800');
+      if (showFoot) {
+        const fy = cy + stageH + 6;
+        fillStrokeBox(ctx, area.x, fy, area.w, 36, 9, P.emeraldSoft, P.emeraldBorder, 1.3);
+        drawStr(ctx, area.x + area.w / 2, fy + 18, `내심 I는 예각·직각·둔각 관계없이 항상 내부! 세 변까지 거리 r = ${(ic ? ic.r / 24 : 0).toFixed(2)}`, 11.1, '#065f46', 'center', '800');
+      }
     },
 
     // =========================================================================
@@ -4208,7 +4380,8 @@ async function sendRemoteHintToSelectedStudent() {
 
       // --- 0-3 (p.145 준비해요 3): Drag & Dock △FED onto △ABC ---
       if (v === 'congruence_dock') {
-        const stageH = Math.max(210, area.h - 44);
+        const showFoot = area.h >= 165;
+        const stageH = Math.max(72, area.h - (showFoot ? 44 : 0));
         fillStrokeBox(ctx, area.x, area.y, area.w, stageH, 12, '#f8fafc', P.border, 1.3);
         const B1 = { x: area.x + area.w * 0.14, y: area.y + stageH * 0.78 };
         const C1 = { x: area.x + area.w * 0.42, y: area.y + stageH * 0.78 };
@@ -4260,11 +4433,13 @@ async function sendRemoteHintToSelectedStudent() {
             }
           });
         }
-        const fy = area.y + stageH + 6;
-        fillStrokeBox(ctx, area.x, fy, area.w, 36, 9, fold > 0.92 ? P.emeraldSoft : P.amberSoft, fold > 0.92 ? P.emeraldBorder : P.amberBorder, 1.2);
-        drawStr(ctx, area.x + area.w / 2, fy + 18,
-          fold > 0.92 ? '★ 완벽히 포개어졌습니다! 어느 꼭짓점이 A, B, C와 만났는지 확인하세요.' : '오른쪽 삼각형을 왼쪽으로 직접 끌어 포개어 보세요!',
-          11.2, fold > 0.92 ? '#065f46' : '#92400e', 'center', '800');
+        if (showFoot) {
+          const fy = area.y + stageH + 6;
+          fillStrokeBox(ctx, area.x, fy, area.w, 36, 9, fold > 0.92 ? P.emeraldSoft : P.amberSoft, fold > 0.92 ? P.emeraldBorder : P.amberBorder, 1.2);
+          drawStr(ctx, area.x + area.w / 2, fy + 18,
+            fold > 0.92 ? '★ 완벽히 포개어졌습니다! 어느 꼭짓점이 A, B, C와 만났는지 확인하세요.' : '오른쪽 삼각형을 왼쪽으로 직접 끌어 포개어 보세요!',
+            11.2, fold > 0.92 ? '#065f46' : '#92400e', 'center', '800');
+        }
         return;
       }
 
@@ -4272,7 +4447,9 @@ async function sendRemoteHintToSelectedStudent() {
       if (v === 'iso_cut_fold') {
         const tabs = [{ chipLabel: '① 종이접기로 ∠B, ∠C 포개기' }, { chipLabel: '② SAS 합동 증명 도형' }];
         let cy = this.drawTabChips(ctx, area.x, area.y, area.w, tabs, st.pageIdx || 0, (i) => { st.pageIdx = i; }, isPreview);
-        const stageH = Math.max(195, area.y + area.h - cy - 40);
+        const availH = Math.max(72, area.y + area.h - cy);
+        const showFoot = availH >= 155;
+        const stageH = Math.max(72, availH - (showFoot ? 40 : 0));
         fillStrokeBox(ctx, area.x, cy, area.w, stageH, 12, '#f8fafc', P.border, 1.3);
 
         const A = { x: area.x + area.w * 0.50, y: cy + stageH * 0.16 };
@@ -4298,9 +4475,11 @@ async function sendRemoteHintToSelectedStudent() {
           drawHaloStr(ctx, B.x - 14, B.y + 6, 'B', 12.5, P.ink);
           drawHaloStr(ctx, C.x + 14, C.y + 6, 'C', 12.5, P.ink);
           drawHaloStr(ctx, D.x, D.y + 15, 'D', 12.5, P.primaryDark);
-          const fy = cy + stageH + 6;
-          fillStrokeBox(ctx, area.x, fy, area.w, 34, 9, P.primarySoft, P.primaryBorder, 1.2);
-          drawStr(ctx, area.x + area.w / 2, fy + 17, 'AB = AC, AD는 공통인 변, ∠BAD = ∠CAD → △ABD ≡ △ACD', 11.1, P.primaryDark, 'center', '800');
+          if (showFoot) {
+            const fy = cy + stageH + 6;
+            fillStrokeBox(ctx, area.x, fy, area.w, 34, 9, P.primarySoft, P.primaryBorder, 1.2);
+            drawStr(ctx, area.x + area.w / 2, fy + 17, 'AB = AC, AD는 공통인 변, ∠BAD = ∠CAD → △ABD ≡ △ACD', 11.1, P.primaryDark, 'center', '800');
+          }
           return;
         }
 
@@ -4335,11 +4514,13 @@ async function sendRemoteHintToSelectedStudent() {
             }
           });
         }
-        const fy = cy + stageH + 6;
-        fillStrokeBox(ctx, area.x, fy, area.w, 34, 9, fold > 0.9 ? P.emeraldSoft : P.amberSoft, fold > 0.9 ? P.emeraldBorder : P.amberBorder, 1.2);
-        drawStr(ctx, area.x + area.w / 2, fy + 17,
-          fold > 0.9 ? '★ 두 밑각 ∠B와 ∠C가 완전히 포개어져 크기가 같습니다!' : '오른쪽 꼭짓점 C를 왼쪽 점 B 쪽으로 직접 끌어 종이를 접어 보세요!',
-          11.2, fold > 0.9 ? '#065f46' : '#92400e', 'center', '800');
+        if (showFoot) {
+          const fy = cy + stageH + 6;
+          fillStrokeBox(ctx, area.x, fy, area.w, 34, 9, fold > 0.9 ? P.emeraldSoft : P.amberSoft, fold > 0.9 ? P.emeraldBorder : P.amberBorder, 1.2);
+          drawStr(ctx, area.x + area.w / 2, fy + 17,
+            fold > 0.9 ? '★ 두 밑각 ∠B와 ∠C가 완전히 포개어져 크기가 같습니다!' : '오른쪽 꼭짓점 C를 왼쪽 점 B 쪽으로 직접 끌어 종이를 접어 보세요!',
+            11.2, fold > 0.9 ? '#065f46' : '#92400e', 'center', '800');
+        }
         return;
       }
 
@@ -4347,12 +4528,13 @@ async function sendRemoteHintToSelectedStudent() {
       if (v === 'rhs_flip_dock') {
         const tabs = [{ chipLabel: '① [RHS 증명] 뒤집어 맞붙이기' }, { chipLabel: '② 문제 1 (RHA)' }, { chipLabel: '③ 문제 2 (RHS)' }];
         let cy = this.drawTabChips(ctx, area.x, area.y, area.w, tabs, st.pageIdx || 0, (i) => { st.pageIdx = i; }, isPreview);
-        const subArea = { x: area.x, y: cy, w: area.w, h: Math.max(190, area.y + area.h - cy) };
+        const subArea = { x: area.x, y: cy, w: area.w, h: Math.max(72, area.y + area.h - cy) };
         if ((st.pageIdx || 0) > 0 && lab.diagrams && lab.diagrams[(st.pageIdx || 0) - 1]) {
           this.drawSingleDiagram(ctx, subArea, lab.diagrams[(st.pageIdx || 0) - 1], st, isPreview);
           return;
         }
-        const stageH = Math.max(175, subArea.h - 40);
+        const showFoot = subArea.h >= 155;
+        const stageH = Math.max(72, subArea.h - (showFoot ? 40 : 0));
         fillStrokeBox(ctx, subArea.x, subArea.y, subArea.w, stageH, 12, '#ffffff', P.border, 1.3);
 
         const C = { x: subArea.x + subArea.w * 0.45, y: subArea.y + stageH * 0.80 };
@@ -4403,16 +4585,19 @@ async function sendRemoteHintToSelectedStudent() {
             }
           });
         }
-        const fy = subArea.y + stageH + 6;
-        fillStrokeBox(ctx, subArea.x, fy, subArea.w, 34, 9, fold > 0.92 ? P.emeraldSoft : P.amberSoft, fold > 0.92 ? P.emeraldBorder : P.amberBorder, 1.2);
-        drawStr(ctx, subArea.x + subArea.w / 2, fy + 17,
-          fold > 0.92 ? '★ AB=AE인 이등변삼각형 △ABE → ∠B=∠E → RHA에 의해 합동(RHS)!' : '뒤집은 △DEF를 왼쪽 AC 변에 직접 끌어 맞붙여 보세요!',
-          11, fold > 0.92 ? '#065f46' : '#92400e', 'center', '800');
+        if (showFoot) {
+          const fy = subArea.y + stageH + 6;
+          fillStrokeBox(ctx, subArea.x, fy, subArea.w, 34, 9, fold > 0.92 ? P.emeraldSoft : P.amberSoft, fold > 0.92 ? P.emeraldBorder : P.amberBorder, 1.2);
+          drawStr(ctx, subArea.x + subArea.w / 2, fy + 17,
+            fold > 0.92 ? '★ AB=AE인 이등변삼각형 △ABE → ∠B=∠E → RHA에 의해 합동(RHS)!' : '뒤집은 △DEF를 왼쪽 AC 변에 직접 끌어 맞붙여 보세요!',
+            11, fold > 0.92 ? '#065f46' : '#92400e', 'center', '800');
+        }
         return;
       }
 
       // --- 5-4 (p.165 단원 마무리 03): Fold vertex A down onto vertex B! ---
-      const stageH = Math.max(205, area.h - 44);
+      const showFoot = area.h >= 165;
+      const stageH = Math.max(72, area.h - (showFoot ? 44 : 0));
       fillStrokeBox(ctx, area.x, area.y, area.w, stageH, 12, '#f8fafc', P.border, 1.3);
       const A = { x: area.x + area.w * 0.50, y: area.y + stageH * 0.12 };
       const B = { x: area.x + area.w * 0.30, y: area.y + stageH * 0.84 };
@@ -4456,11 +4641,13 @@ async function sendRemoteHintToSelectedStudent() {
           }
         });
       }
-      const fy = area.y + stageH + 6;
-      fillStrokeBox(ctx, area.x, fy, area.w, 36, 9, fold > 0.9 ? P.emeraldSoft : P.amberSoft, fold > 0.9 ? P.emeraldBorder : P.amberBorder, 1.2);
-      drawStr(ctx, area.x + area.w / 2, fy + 18,
-        fold > 0.9 ? '★ 점 A를 B로 접었으므로 ∠DBE = x → 밑각 ∠ABC = x + 30°!' : '빨간 점(접)을 아래 꼭짓점 B로 직접 끌어 종이를 접어 보세요!',
-        11.2, fold > 0.9 ? '#065f46' : '#92400e', 'center', '800');
+      if (showFoot) {
+        const fy = area.y + stageH + 6;
+        fillStrokeBox(ctx, area.x, fy, area.w, 36, 9, fold > 0.9 ? P.emeraldSoft : P.amberSoft, fold > 0.9 ? P.emeraldBorder : P.amberBorder, 1.2);
+        drawStr(ctx, area.x + area.w / 2, fy + 18,
+          fold > 0.9 ? '★ 점 A를 B로 접었으므로 ∠DBE = x → 밑각 ∠ABC = x + 30°!' : '빨간 점(접)을 아래 꼭짓점 B로 직접 끌어 종이를 접어 보세요!',
+          11.2, fold > 0.9 ? '#065f46' : '#92400e', 'center', '800');
+      }
     },
 
     // =========================================================================
@@ -4472,7 +4659,8 @@ async function sendRemoteHintToSelectedStudent() {
 
       // --- 0-4 (p.144~145): Aomori Cable-Stayed Bridge + Sailboats + A-Frame Building ---
       if (v === 'city_bridge_opener') {
-        const stageH = Math.max(210, area.h - 42);
+        const showFoot = area.h >= 165;
+        const stageH = Math.max(72, area.h - (showFoot ? 42 : 0));
         ctx.save(); rrect(ctx, area.x, area.y, area.w, stageH, 12); ctx.clip();
         const sky = ctx.createLinearGradient(0, area.y, 0, area.y + stageH * 0.65);
         sky.addColorStop(0, '#bae6fd'); sky.addColorStop(1, '#e0f2fe');
@@ -4518,17 +4706,21 @@ async function sendRemoteHintToSelectedStudent() {
 
         if (!isPreview) {
           this.addHit({
-            shape: 'circle', cx: towerX, cy: apexY, r: 28, draggable: true, role: 'drag_tower',
+            shape: 'circle', cx: towerX, cy: apexY, r: 34, draggable: true, role: 'drag_tower',
             onDrag: (_mx, my) => {
-              const ny = Math.max(area.y + 22, Math.min(deckY - 45, my));
+              const minY = area.y + Math.min(22, stageH * 0.14);
+              const maxY = Math.max(minY + 8, deckY - Math.min(45, stageH * 0.25));
+              const ny = Math.max(minY, Math.min(maxY, my));
               st.ay = (ny - area.y) / stageH;
               this.setReadout(`사장교 주탑 높이 조절 — 대칭 삼각형 케이블로 하중 균등 분산!`);
             }
           });
         }
-        const fy = area.y + stageH + 6;
-        fillStrokeBox(ctx, area.x, fy, area.w, 36, 9, P.primarySoft, P.primaryBorder, 1.2);
-        drawStr(ctx, area.x + area.w / 2, fy + 18, '사장교 주탑 꼭짓점(⇅)을 위아래로 끌어 삼각형 케이블 구조를 체험하세요!', 11.1, P.primaryDark, 'center', '800');
+        if (showFoot) {
+          const fy = area.y + stageH + 6;
+          fillStrokeBox(ctx, area.x, fy, area.w, 36, 9, P.primarySoft, P.primaryBorder, 1.2);
+          drawStr(ctx, area.x + area.w / 2, fy + 18, '사장교 주탑 꼭짓점(⇅)을 위아래로 끌어 삼각형 케이블 구조를 체험하세요!', 11.1, P.primaryDark, 'center', '800');
+        }
         return;
       }
 
@@ -4541,7 +4733,9 @@ async function sendRemoteHintToSelectedStudent() {
           { label: '△AFG (z m)', desc: '평각 180°로 ∠AFG = y°를 구하고 ∠AGF와 비교해 보세요!' }
         ];
         let cy = this.drawTabChips(ctx, area.x, area.y, area.w, subTris.map((t) => ({ chipLabel: t.label })), st.pageIdx || 0, (i) => { st.pageIdx = i; }, isPreview);
-        const stageH = Math.max(195, area.y + area.h - cy - 40);
+        const availH = Math.max(72, area.y + area.h - cy);
+        const showFoot = availH >= 155;
+        const stageH = Math.max(72, availH - (showFoot ? 40 : 0));
         fillStrokeBox(ctx, area.x, cy, area.w, stageH, 12, '#fffbeb', '#fde68a', 1.3);
 
         const A = { x: area.x + area.w * 0.50, y: cy + stageH * 0.18 };
@@ -4593,16 +4787,19 @@ async function sendRemoteHintToSelectedStudent() {
             onClick: () => { st.pageIdx = ((st.pageIdx || 0) + 1) % subTris.length; this.setReadout(subTris[st.pageIdx].label + ' 강조됨'); }
           });
         }
-        const fy = cy + stageH + 6;
-        fillStrokeBox(ctx, area.x, fy, area.w, 34, 9, P.amberSoft, P.amberBorder, 1.2);
-        drawStr(ctx, area.x + area.w / 2, fy + 17, subTris[idx].desc, 11, '#92400e', 'center', '800');
+        if (showFoot) {
+          const fy = cy + stageH + 6;
+          fillStrokeBox(ctx, area.x, fy, area.w, 34, 9, P.amberSoft, P.amberBorder, 1.2);
+          drawStr(ctx, area.x + area.w / 2, fy + 17, subTris[idx].desc, 11, '#92400e', 'center', '800');
+        }
         return;
       }
 
       // --- 2-1 (p.151 생각해요): Twin Bridge Towers Forming RHA Right Triangles ---
       if (v === 'bridge_rha_lab') {
         const fold = Math.max(0, Math.min(1, Number(st.fold || 0)));
-        const stageH = Math.max(205, area.h - 44);
+        const showFoot = area.h >= 165;
+        const stageH = Math.max(72, area.h - (showFoot ? 44 : 0));
         ctx.save(); rrect(ctx, area.x, area.y, area.w, stageH, 12); ctx.clip();
         ctx.fillStyle = '#e0f2fe'; ctx.fillRect(area.x, area.y, area.w, stageH * 0.72);
         ctx.fillStyle = '#0369a1'; ctx.fillRect(area.x, area.y + stageH * 0.72, area.w, stageH * 0.28);
@@ -4665,11 +4862,13 @@ async function sendRemoteHintToSelectedStudent() {
             }
           });
         }
-        const fy = area.y + stageH + 6;
-        fillStrokeBox(ctx, area.x, fy, area.w, 36, 9, fold > 0.9 ? P.emeraldSoft : P.primarySoft, fold > 0.9 ? P.emeraldBorder : P.primaryBorder, 1.2);
-        drawStr(ctx, area.x + area.w / 2, fy + 18,
-          fold > 0.9 ? '★ ∠A = ∠D = 65°이므로 ASA 합동 → 직각삼각형의 RHA 합동!' : '오른쪽 파란 △DEF를 왼쪽 빨간 △ABC 위로 끌어 겹쳐 보세요!',
-          11.1, fold > 0.9 ? '#065f46' : P.primaryDark, 'center', '800');
+        if (showFoot) {
+          const fy = area.y + stageH + 6;
+          fillStrokeBox(ctx, area.x, fy, area.w, 36, 9, fold > 0.9 ? P.emeraldSoft : P.primarySoft, fold > 0.9 ? P.emeraldBorder : P.primaryBorder, 1.2);
+          drawStr(ctx, area.x + area.w / 2, fy + 18,
+            fold > 0.9 ? '★ ∠A = ∠D = 65°이므로 ASA 합동 → 직각삼각형의 RHA 합동!' : '오른쪽 파란 △DEF를 왼쪽 빨간 △ABC 위로 끌어 겹쳐 보세요!',
+            11.1, fold > 0.9 ? '#065f46' : P.primaryDark, 'center', '800');
+        }
         return;
       }
 
@@ -4679,7 +4878,9 @@ async function sendRemoteHintToSelectedStudent() {
           { label: st.showPerp ? '✓ 수직이등분선' : '수직이등분선', active: !!st.showPerp, role: 'tog_perp', onClick: () => { st.showPerp = !st.showPerp; } },
           { label: st.showCircle ? '✓ 원형 테두리 복원' : '원형 테두리 복원', active: !!st.showCircle, bg: P.amberSoft, col: P.amber, textCol: '#92400e', role: 'tog_circ', onClick: () => { st.showCircle = !st.showCircle; } }
         ], isPreview);
-        const stageH = Math.max(205, area.y + area.h - cy - 40);
+        const availH = Math.max(72, area.y + area.h - cy);
+        const showFoot = availH >= 155;
+        const stageH = Math.max(72, availH - (showFoot ? 40 : 0));
         fillStrokeBox(ctx, area.x, cy, area.w, stageH, 12, '#fafaf9', '#d6d3d1', 1.3);
         const clipR = { x: area.x + 2, y: cy + 2, w: area.w - 4, h: stageH - 4 };
 
@@ -4715,7 +4916,7 @@ async function sendRemoteHintToSelectedStudent() {
           GeomDraw.dragVertex(ctx, pt.x, pt.y, lbl, P.primary, '#ffffff');
           if (!isPreview) {
             this.addHit({
-              shape: 'circle', cx: pt.x, cy: pt.y, r: 24, draggable: true, role: `drag_${lbl}`,
+              shape: 'circle', cx: pt.x, cy: pt.y, r: 34, draggable: true, role: `drag_${lbl}`,
               onDrag: (mx, my) => {
                 let ang = Math.atan2(my - tCy, mx - tCx);
                 if (ang < 0) ang += Math.PI * 2;
@@ -4726,9 +4927,11 @@ async function sendRemoteHintToSelectedStudent() {
             });
           }
         });
-        const fy = cy + stageH + 6;
-        fillStrokeBox(ctx, area.x, fy, area.w, 34, 9, P.roseSoft, P.roseBorder, 1.2);
-        drawStr(ctx, area.x + area.w / 2, fy + 17, '훼손되지 않은 호 위 A, B, C를 끌어 수막새 원형 테두리가 항상 일치함을 확인하세요!', 10.9, P.rose, 'center', '800');
+        if (showFoot) {
+          const fy = cy + stageH + 6;
+          fillStrokeBox(ctx, area.x, fy, area.w, 34, 9, P.roseSoft, P.roseBorder, 1.2);
+          drawStr(ctx, area.x + area.w / 2, fy + 17, '훼손되지 않은 호 위 A, B, C를 끌어 수막새 원형 테두리가 항상 일치함을 확인하세요!', 10.9, P.rose, 'center', '800');
+        }
         return;
       }
 
@@ -4737,7 +4940,9 @@ async function sendRemoteHintToSelectedStudent() {
         let cy = this.drawToggleBar(ctx, area.x, area.y, area.w, [
           { label: st.showAux ? '✓ 삼각형 3분할 (△IAB+△IBC+△ICA)' : '삼각형 3분할 보기', active: !!st.showAux, bg: P.emeraldSoft, col: P.emerald, textCol: '#065f46', role: 'tog_split', onClick: () => { st.showAux = !st.showAux; } }
         ], isPreview);
-        const stageH = Math.max(200, area.y + area.h - cy - 40);
+        const availH = Math.max(72, area.y + area.h - cy);
+        const showFoot = availH >= 155;
+        const stageH = Math.max(72, availH - (showFoot ? 40 : 0));
         fillStrokeBox(ctx, area.x, cy, area.w, stageH, 12, '#f0fdf4', P.emeraldBorder, 1.3);
 
         const padX = area.w * 0.14;
@@ -4785,7 +4990,7 @@ async function sendRemoteHintToSelectedStudent() {
         GeomDraw.dragVertex(ctx, hX, hY, '↔', over ? P.rose : P.primary, '#ffffff');
         if (!isPreview) {
           this.addHit({
-            shape: 'circle', cx: hX, cy: hY, r: 26, draggable: true, role: 'drag_r',
+            shape: 'circle', cx: hX, cy: hY, r: 34, draggable: true, role: 'drag_r',
             onDrag: (mx) => {
               let nr = Math.max(0.8, Math.min(2.6, (ic.x - mx) / unit));
               nr = Math.round(nr * 10) / 10;
@@ -4794,11 +4999,13 @@ async function sendRemoteHintToSelectedStudent() {
             }
           });
         }
-        const fy = cy + stageH + 6;
-        fillStrokeBox(ctx, area.x, fy, area.w, 34, 9, isMax ? P.emeraldSoft : (over ? P.roseSoft : P.amberSoft), isMax ? P.emeraldBorder : (over ? P.roseBorder : P.amberBorder), 1.2);
-        drawStr(ctx, area.x + area.w / 2, fy + 17,
-          isMax ? '★ 세 변에 정확히 접하는 내접원 완성! 넓이 식으로 반지름 r을 구해 보세요.' : (over ? '꽃밭이 잔디밭 밖으로 나갔어요! 반지름(↔)을 줄여 세 변에 접하게 맞춰 보세요.' : `원 테두리(↔)를 끌어 잔디밭 세 변에 꼭 맞게 키워 보세요 (현재 r = ${rM.toFixed(1)} m)`),
-          10.8, isMax ? '#065f46' : (over ? P.rose : '#92400e'), 'center', '800');
+        if (showFoot) {
+          const fy = cy + stageH + 6;
+          fillStrokeBox(ctx, area.x, fy, area.w, 34, 9, isMax ? P.emeraldSoft : (over ? P.roseSoft : P.amberSoft), isMax ? P.emeraldBorder : (over ? P.roseBorder : P.amberBorder), 1.2);
+          drawStr(ctx, area.x + area.w / 2, fy + 17,
+            isMax ? '★ 세 변에 정확히 접하는 내접원 완성! 넓이 식으로 반지름 r을 구해 보세요.' : (over ? '꽃밭이 잔디밭 밖으로 나갔어요! 반지름(↔)을 줄여 세 변에 접하게 맞춰 보세요.' : `원 테두리(↔)를 끌어 잔디밭 세 변에 꼭 맞게 키워 보세요 (현재 r = ${rM.toFixed(1)} m)`),
+            10.8, isMax ? '#065f46' : (over ? P.rose : '#92400e'), 'center', '800');
+        }
         return;
       }
 
@@ -4808,7 +5015,9 @@ async function sendRemoteHintToSelectedStudent() {
           { label: st.showAux ? '✓ 삼각형 & 수직이등분선' : '수직이등분선 긋기', active: !!st.showAux, role: 'tog_map_perp', onClick: () => { st.showAux = !st.showAux; } },
           { label: st.showCircle ? '✓ 신호 반경 원 보기' : '신호 반경 원 보기', active: !!st.showCircle, bg: P.emeraldSoft, col: P.emerald, textCol: '#065f46', role: 'tog_map_circ', onClick: () => { st.showCircle = !st.showCircle; } }
         ], isPreview);
-        const stageH = Math.max(200, area.y + area.h - cy - 40);
+        const availH = Math.max(72, area.y + area.h - cy);
+        const showFoot = availH >= 155;
+        const stageH = Math.max(72, availH - (showFoot ? 40 : 0));
         ctx.save(); rrect(ctx, area.x, cy, area.w, stageH, 12); ctx.clip();
         // Map base (parks, river, streets)
         ctx.fillStyle = '#f1f5f9'; ctx.fillRect(area.x, cy, area.w, stageH);
@@ -4851,7 +5060,7 @@ async function sendRemoteHintToSelectedStudent() {
           drawHaloStr(ctx, pt.x, pt.y - 17, lbl, 10.2, P.rose, 'center', '800');
           if (!isPreview) {
             this.addHit({
-              shape: 'circle', cx: pt.x, cy: pt.y, r: 24, draggable: true, role: `drag_${lbl}`,
+              shape: 'circle', cx: pt.x, cy: pt.y, r: 34, draggable: true, role: `drag_${lbl}`,
               onDrag: (mx, my) => {
                 st[kx] = Math.max(0.10, Math.min(0.90, (mx - area.x) / area.w));
                 st[ky] = Math.max(0.12, Math.min(0.88, (my - cy) / stageH));
@@ -4862,9 +5071,11 @@ async function sendRemoteHintToSelectedStudent() {
         });
         ctx.restore();
         fillStrokeBox(ctx, area.x, cy, area.w, stageH, 12, null, P.border, 1.3);
-        const fy = cy + stageH + 6;
-        fillStrokeBox(ctx, area.x, fy, area.w, 34, 9, P.primarySoft, P.primaryBorder, 1.2);
-        drawStr(ctx, area.x + area.w / 2, fy + 17, '세 지점(✕)을 끌어 보고 [수직이등분선]과 [신호 반경 원]으로 이어폰 위치를 찾아보세요!', 10.8, P.primaryDark, 'center', '800');
+        if (showFoot) {
+          const fy = cy + stageH + 6;
+          fillStrokeBox(ctx, area.x, fy, area.w, 34, 9, P.primarySoft, P.primaryBorder, 1.2);
+          drawStr(ctx, area.x + area.w / 2, fy + 17, '세 지점(✕)을 끌어 보고 [수직이등분선]과 [신호 반경 원]으로 이어폰 위치를 찾아보세요!', 10.8, P.primaryDark, 'center', '800');
+        }
         return;
       }
 
@@ -4878,7 +5089,9 @@ async function sendRemoteHintToSelectedStudent() {
         ], mc === 'circum' ? 0 : (mc === 'in' ? 1 : 2), (idx) => {
           st.modeChoice = idx === 0 ? 'circum' : (idx === 1 ? 'in' : 'both');
         }, isPreview);
-        const stageH = Math.max(205, area.y + area.h - cy - 40);
+        const availH = Math.max(72, area.y + area.h - cy);
+        const showFoot = availH >= 155;
+        const stageH = Math.max(72, availH - (showFoot ? 40 : 0));
         ctx.save(); rrect(ctx, area.x, cy, area.w, stageH, 12); ctx.clip();
         ctx.fillStyle = '#fefce8'; ctx.fillRect(area.x, cy, area.w, stageH);
 
@@ -4915,7 +5128,7 @@ async function sendRemoteHintToSelectedStudent() {
           GeomVecArt.drawHouse(ctx, pt.x, pt.y, rc, lbl);
           if (!isPreview) {
             this.addHit({
-              shape: 'circle', cx: pt.x, cy: pt.y, r: 24, draggable: true, role: `drag_${lbl}`,
+              shape: 'circle', cx: pt.x, cy: pt.y, r: 34, draggable: true, role: `drag_${lbl}`,
               onDrag: (mx, my) => {
                 st[kx] = Math.max(0.10, Math.min(0.90, (mx - area.x) / area.w));
                 st[ky] = Math.max(0.14, Math.min(0.86, (my - cy) / stageH));
@@ -4926,14 +5139,17 @@ async function sendRemoteHintToSelectedStudent() {
         });
         ctx.restore();
         fillStrokeBox(ctx, area.x, cy, area.w, stageH, 12, null, '#fcd34d', 1.3);
-        const fy = cy + stageH + 6;
-        fillStrokeBox(ctx, area.x, fy, area.w, 34, 9, P.amberSoft, P.amberBorder, 1.2);
-        drawStr(ctx, area.x + area.w / 2, fy + 17, '세 마을(집)을 직접 끌어 외심(세 마을 직선거리 동일) vs 내심(큰길 접근성)을 비교하세요!', 10.7, '#92400e', 'center', '800');
+        if (showFoot) {
+          const fy = cy + stageH + 6;
+          fillStrokeBox(ctx, area.x, fy, area.w, 34, 9, P.amberSoft, P.amberBorder, 1.2);
+          drawStr(ctx, area.x + area.w / 2, fy + 17, '세 마을(집)을 직접 끌어 외심(세 마을 직선거리 동일) vs 내심(큰길 접근성)을 비교하세요!', 10.7, '#92400e', 'center', '800');
+        }
         return;
       }
 
       // --- 5-16 (p.170 나의 미래): Structural Engineer Crane & Isosceles Truss Load Lab ---
-      const stageH = Math.max(205, area.h - 42);
+      const showFoot = area.h >= 165;
+      const stageH = Math.max(72, area.h - (showFoot ? 42 : 0));
       ctx.save(); rrect(ctx, area.x, area.y, area.w, stageH, 12); ctx.clip();
       ctx.fillStyle = '#eff6ff'; ctx.fillRect(area.x, area.y, area.w, stageH);
       GeomVecArt.drawCrane(ctx, area.x + 28, area.y + 34, stageH - 44);
@@ -4968,17 +5184,21 @@ async function sendRemoteHintToSelectedStudent() {
 
       if (!isPreview) {
         this.addHit({
-          shape: 'circle', cx: A.x, cy: A.y, r: 28, draggable: true, role: 'drag_truss',
+          shape: 'circle', cx: A.x, cy: A.y, r: 34, draggable: true, role: 'drag_truss',
           onDrag: (_mx, my) => {
-            const ny = Math.max(area.y + 50, Math.min(baseY - 40, my));
+            const minY = area.y + Math.min(50, stageH * 0.24);
+            const maxY = Math.max(minY + 8, baseY - Math.min(40, stageH * 0.22));
+            const ny = Math.max(minY, Math.min(maxY, my));
             st.ay = (ny - area.y) / stageH;
             this.setReadout(`트러스 밑각 ${Math.round(GeomMath.angleDeg({ x: M.x, y: ny }, B, C))}° — 양쪽 빗변에 하중 50% : 50% 균등 분산!`);
           }
         });
       }
-      const fy = area.y + stageH + 6;
-      fillStrokeBox(ctx, area.x, fy, area.w, 36, 9, P.emeraldSoft, P.emeraldBorder, 1.2);
-      drawStr(ctx, area.x + area.w / 2, fy + 18, `트러스 꼭짓점(⇅)을 위아래로 끌어 이등변삼각형의 대칭 하중 분산을 체험하세요!`, 11, '#065f46', 'center', '800');
+      if (showFoot) {
+        const fy = area.y + stageH + 6;
+        fillStrokeBox(ctx, area.x, fy, area.w, 36, 9, P.emeraldSoft, P.emeraldBorder, 1.2);
+        drawStr(ctx, area.x + area.w / 2, fy + 18, `트러스 꼭짓점(⇅)을 위아래로 끌어 이등변삼각형의 대칭 하중 분산을 체험하세요!`, 11, '#065f46', 'center', '800');
+      }
     },
 
     // =========================================================================
@@ -4994,7 +5214,7 @@ async function sendRemoteHintToSelectedStudent() {
       }
       const diag = diagrams[st.pageIdx || 0] || diagrams[0];
       if (!diag) return;
-      const subArea = { x: area.x, y: cy, w: area.w, h: Math.max(190, area.y + area.h - cy) };
+      const subArea = { x: area.x, y: cy, w: area.w, h: Math.max(72, area.y + area.h - cy) };
       this.drawSingleDiagram(ctx, subArea, diag, st, isPreview);
     },
 
