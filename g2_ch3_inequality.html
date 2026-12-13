@@ -2373,6 +2373,311 @@ function rbDrawFooterBox(ctx, fillStrokeBoxFn, area, y, h, bg, border, text, col
   ctx.restore();
 }
 
+// === Dynamic Mathematical Motion Engine v1.0 (rbMotion) ===
+(function () {
+  if (typeof window === 'undefined' || window.rbMotion) return;
+
+  const ENGINE_NAMES = [
+    'AlgebraLabEngine', 'IntegerLabEngine', 'PrimeLabEngine', 'CoordLabEngine',
+    'GeomBaseEngine', 'PlaneGeomEngine', 'SolidGeomEngine', 'StatsLabEngine',
+    'RationalLabEngine', 'PolyLabEngine', 'IneqSysLabEngine', 'LinearFuncLabEngine',
+    'TriGeomLabEngine', 'QuadGeomLabEngine', 'SimPythagLabEngine', 'ProbLabEngine'
+  ];
+
+  const EASINGS = {
+    linear: (t) => t,
+    outQuad: (t) => 1 - (1 - t) * (1 - t),
+    outCubic: (t) => 1 - Math.pow(1 - t, 3),
+    inOutCubic: (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2),
+    outBack: (t) => {
+      const c1 = 1.55, c3 = c1 + 1;
+      return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+    },
+    springDamped: (t) => 1 - Math.cos(t * Math.PI * 2.5) * Math.exp(-4.2 * t)
+  };
+
+  const _followMap = new Map();
+  const _tweens = new Map();
+  const _progs = new Map();
+  const _bursts = [];
+  let _rafId = 0;
+
+  function _curSub() {
+    try {
+      if (typeof state !== 'undefined' && state && state.subStep) return String(state.subStep);
+    } catch (e) {}
+    return 'g';
+  }
+
+  function _sk(key) {
+    return _curSub() + '::' + String(key);
+  }
+
+  function _notifyRender() {
+    for (let i = 0; i < ENGINE_NAMES.length; i++) {
+      const eng = window[ENGINE_NAMES[i]];
+      if (eng) {
+        if (typeof eng.scheduleRender === 'function') { eng.scheduleRender(); return; }
+        if (typeof eng.render === 'function') { eng.render(); return; }
+      }
+    }
+  }
+
+  function _tick(now) {
+    _rafId = 0;
+    let active = false;
+
+    _tweens.forEach((tw, k) => {
+      const raw = Math.min(1, Math.max(0, (now - tw.start) / tw.dur));
+      const fn = EASINGS[tw.ease] || EASINGS.outCubic;
+      const e = raw >= 1 ? 1 : fn(raw);
+      tw.rec.cur = tw.from + (tw.to - tw.from) * e;
+      if (raw >= 1) {
+        tw.rec.cur = tw.to;
+        _tweens.delete(k);
+      } else {
+        active = true;
+      }
+    });
+
+    _progs.forEach((pr) => {
+      if (pr.done) return;
+      const raw = Math.min(1, Math.max(0, (now - pr.start) / pr.dur));
+      const fn = EASINGS[pr.ease] || EASINGS.outCubic;
+      pr.val = raw >= 1 ? 1 : fn(raw);
+      if (raw >= 1) {
+        pr.val = 1;
+        pr.done = true;
+      } else {
+        active = true;
+      }
+    });
+
+    for (let i = _bursts.length - 1; i >= 0; i--) {
+      const b = _bursts[i];
+      if (now - b.start >= b.dur) _bursts.splice(i, 1);
+      else active = true;
+    }
+
+    _notifyRender();
+    if (active) _rafId = requestAnimationFrame(_tick);
+  }
+
+  function _ensureLoop() {
+    if (!_rafId) _rafId = requestAnimationFrame(_tick);
+  }
+
+  function _rrectPath(ctx, x, y, w, h, r) {
+    const rr = Math.max(0, Math.min(r || 0, Math.abs(w) / 2, Math.abs(h) / 2));
+    ctx.beginPath();
+    ctx.moveTo(x + rr, y);
+    ctx.arcTo(x + w, y, x + w, y + h, rr);
+    ctx.arcTo(x + w, y + h, x, y + h, rr);
+    ctx.arcTo(x, y + h, x, y, rr);
+    ctx.arcTo(x, y, x + w, y, rr);
+    ctx.closePath();
+  }
+
+  window.rbMotion = {
+    easings: EASINGS,
+
+    follow(key, targetVal, durMs, easeName, isPreview) {
+      const tgt = Number(targetVal);
+      if (!Number.isFinite(tgt)) return 0;
+      if (isPreview || window.__RB_INSTANT_MOTION__) return tgt;
+      const k = _sk(key);
+      if (!_followMap.has(k)) {
+        _followMap.set(k, { cur: tgt, target: tgt });
+        return tgt;
+      }
+      const rec = _followMap.get(k);
+      if (Math.abs(rec.target - tgt) > 1e-5) {
+        rec.target = tgt;
+        _tweens.set(k, {
+          from: rec.cur,
+          to: tgt,
+          start: performance.now(),
+          dur: Math.max(90, durMs || 460),
+          ease: easeName || 'outCubic',
+          rec
+        });
+        _ensureLoop();
+      }
+      return rec.cur;
+    },
+
+    snap(key, val) {
+      const tgt = Number(val) || 0;
+      const k = _sk(key);
+      _tweens.delete(k);
+      _followMap.set(k, { cur: tgt, target: tgt });
+    },
+
+    trigger(key, durMs, easeName) {
+      if (window.__RB_INSTANT_MOTION__) return;
+      const k = _sk(key);
+      _progs.set(k, {
+        val: 0,
+        start: performance.now(),
+        dur: Math.max(100, durMs || 560),
+        ease: easeName || 'outCubic',
+        done: false
+      });
+      _ensureLoop();
+      _notifyRender();
+    },
+
+    prog(key, settledVal, isPreview) {
+      const def = settledVal != null ? settledVal : 1;
+      if (isPreview || window.__RB_INSTANT_MOTION__) return def;
+      const k = _sk(key);
+      const pr = _progs.get(k);
+      if (!pr) return def;
+      return pr.done ? def : pr.val;
+    },
+
+    isRunning(key) {
+      const k = _sk(key);
+      if (_tweens.has(k)) return true;
+      const pr = _progs.get(k);
+      return !!(pr && !pr.done);
+    },
+
+    burst(x, y, color, label, durMs) {
+      if (window.__RB_INSTANT_MOTION__) return;
+      if (_bursts.length > 14) _bursts.shift();
+      _bursts.push({
+        sub: _curSub(),
+        x, y,
+        color: color || '#2563eb',
+        label: label || '',
+        start: performance.now(),
+        dur: Math.max(220, durMs || 560)
+      });
+      _ensureLoop();
+    },
+
+    drawBursts(ctx, isPreview) {
+      if (isPreview || !_bursts.length) return;
+      const now = performance.now();
+      const sub = _curSub();
+      const ff = "'Pretendard Variable', Pretendard, -apple-system, BlinkMacSystemFont, sans-serif";
+      ctx.save();
+      for (let i = 0; i < _bursts.length; i++) {
+        const b = _bursts[i];
+        if (b.sub !== sub) continue;
+        const t = Math.min(1, Math.max(0, (now - b.start) / b.dur));
+        const e = EASINGS.outCubic(t);
+        const alpha = Math.max(0, 1 - t);
+        const rad = 10 + 30 * e;
+        ctx.save();
+        ctx.globalAlpha = alpha * 0.72;
+        ctx.strokeStyle = b.color;
+        ctx.lineWidth = 2.6 * (1 - 0.5 * t);
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, rad, 0, Math.PI * 2);
+        ctx.stroke();
+        if (b.label) {
+          ctx.globalAlpha = Math.min(1, alpha * 1.25);
+          const fz = typeof rbFontPx === 'function' ? rbFontPx(ctx, 12.2) : 13;
+          ctx.font = `800 ${fz}px ${ff}`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.lineWidth = 4;
+          ctx.strokeStyle = 'rgba(255,255,255,0.95)';
+          ctx.lineJoin = 'round';
+          const ly = b.y - 12 - 18 * e;
+          ctx.strokeText(b.label, b.x, ly);
+          ctx.fillStyle = b.color;
+          ctx.fillText(b.label, b.x, ly);
+        }
+        ctx.restore();
+      }
+      ctx.restore();
+    },
+
+    quadPt(x0, y0, cx, cy, x1, y1, t) {
+      const u = Math.max(0, Math.min(1, t));
+      const m = 1 - u;
+      return {
+        x: m * m * x0 + 2 * m * u * cx + u * u * x1,
+        y: m * m * y0 + 2 * m * u * cy + u * u * y1
+      };
+    },
+
+    drawPartialQuad(ctx, x0, y0, cx, cy, x1, y1, tEnd, opts) {
+      const u = Math.max(0, Math.min(1, tEnd));
+      if (u <= 0.01) return null;
+      const o = opts || {};
+      const q0x = x0 + (cx - x0) * u;
+      const q0y = y0 + (cy - y0) * u;
+      const m = 1 - u;
+      const ex = m * m * x0 + 2 * m * u * cx + u * u * x1;
+      const ey = m * m * y0 + 2 * m * u * cy + u * u * y1;
+      ctx.save();
+      ctx.strokeStyle = o.color || '#e11d48';
+      ctx.lineWidth = o.lw || 2.4;
+      if (o.dash) ctx.setLineDash(o.dash);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.quadraticCurveTo(q0x, q0y, ex, ey);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      if (o.arrow !== false && u > 0.07) {
+        const ang = Math.atan2(ey - q0y, ex - q0x);
+        const ah = o.arrowSize || 7.5;
+        ctx.fillStyle = o.color || '#e11d48';
+        ctx.beginPath();
+        ctx.moveTo(ex, ey);
+        ctx.lineTo(ex - ah * Math.cos(ang - 0.45), ey - ah * Math.sin(ang - 0.45));
+        ctx.lineTo(ex - ah * Math.cos(ang + 0.45), ey - ah * Math.sin(ang + 0.45));
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+      return { x: ex, y: ey };
+    },
+
+    drawFlipToken(ctx, cx, cy, w, h, flipT, front, back, opts) {
+      const p = Math.max(0, Math.min(1, flipT));
+      const o = opts || {};
+      const face = p < 0.5 ? front : back;
+      const sx = Math.max(0.08, Math.abs(Math.cos(Math.PI * p)));
+      const lift = Math.sin(Math.PI * p) * (o.liftPx != null ? o.liftPx : 6);
+      const r = o.r != null ? o.r : 9;
+      const ff = "'Pretendard Variable', Pretendard, -apple-system, BlinkMacSystemFont, sans-serif";
+      ctx.save();
+      if (lift > 0.6 || o.dragging) {
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.13)';
+        _rrectPath(ctx, cx - (w * sx) / 2 + 1.5, cy - h / 2 + 3.5, w * sx, h, r);
+        ctx.fill();
+      }
+      ctx.translate(cx, cy - lift);
+      ctx.scale(sx, 1);
+      _rrectPath(ctx, -w / 2, -h / 2, w, h, r);
+      ctx.fillStyle = face.bg || '#ffffff';
+      ctx.fill();
+      const midFlash = p > 0.34 && p < 0.66;
+      ctx.strokeStyle = midFlash ? (o.flashColor || '#f59e0b') : (face.border || '#2563eb');
+      ctx.lineWidth = midFlash ? 2.6 : (o.lw || 1.8);
+      ctx.stroke();
+
+      const fz = typeof rbFontPx === 'function' ? rbFontPx(ctx, o.fontSize || 13.8) : (o.fontSize || 14);
+      ctx.font = `800 ${fz}px ${ff}`;
+      ctx.fillStyle = face.color || '#0f172a';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      if (typeof rbFillTextSafe === 'function') {
+        rbFillTextSafe(ctx, face.text || '', 0, 0, w - 10);
+      } else {
+        ctx.fillText(face.text || '', 0, 0);
+      }
+      ctx.restore();
+    }
+  };
+})();
+
 // === Readability v2.1 Worksheet Formatter ===
 function rbFormatStepHeading(heading) {
   let h = String(heading == null ? '' : heading);
@@ -4176,7 +4481,8 @@ async function sendRemoteHintToSelectedStudent() {
       st.boundVal = Math.max(minV, Math.min(maxV, st.boundVal != null ? st.boundVal : 0));
       const bx = valToX(st.boundVal);
       const rayH = 26;
-      const endX = st.dirRight ? (x2 - 4) : (x1 + 4);
+      const targetEndX = st.dirRight ? (x2 - 4) : (x1 + 4);
+      const endX = window.rbMotion ? window.rbMotion.follow('g2_u3_rayEnd', targetEndX, 360, 'outBack', isPreview) : targetEndX;
 
       ctx.fillStyle = st.dirRight ? 'rgba(37, 99, 235, 0.14)' : 'rgba(2, 132, 199, 0.14)';
       ctx.fillRect(Math.min(bx, endX), nlCenterY - rayH, Math.abs(endX - bx), rayH);
@@ -4260,18 +4566,21 @@ async function sendRemoteHintToSelectedStudent() {
         { chipLabel: '양변 ÷(−2) (음수)', fn: (v) => v / -2, desc: '양변을 음수로 나누면 화살표가 X자로 교차 → 부등호 방향 반전!', neg: true }
       ];
       let cy = this.drawTabChips(ctx, area.x, area.y, area.w, ops, st.selectedOp || 0, (idx) => {
-        st.selectedOp = idx; this.setReadout(ops[idx].desc);
+        st.selectedOp = idx;
+        if (window.rbMotion) window.rbMotion.trigger('g2_u3_scale', 780, 'inOutCubic');
+        this.setReadout(ops[idx].desc);
       }, isPreview);
 
       const stageH = Math.max(185, area.y + area.h - cy);
       fillStrokeBox(ctx, area.x, cy, area.w, stageH, 12, '#ffffff', P.border, 1.3);
 
       const curOp = ops[st.selectedOp || 0];
+      const p = window.rbMotion ? window.rbMotion.prog('g2_u3_scale', 1, isPreview) : 1;
       const a0 = 2, b0 = 4, a1 = curOp.fn(a0), b1 = curOp.fn(b0);
       const x1 = area.x + 36, x2 = area.x + area.w - 36;
       const valToX = (v) => x1 + ((v - (-9)) / 18) * (x2 - x1);
-      const yTop = cy + Math.max(52, Math.round(stageH * 0.25));
-      const yBot = cy + Math.max(132, Math.round(stageH * 0.62));
+      const yTop = cy + Math.max(58, Math.round(stageH * 0.25));
+      const yBot = cy + Math.max(146, Math.round(stageH * 0.66));
 
       const drawAxis = (yy, tag) => {
         ctx.strokeStyle = P.ink; ctx.lineWidth = 2;
@@ -4281,24 +4590,77 @@ async function sendRemoteHintToSelectedStudent() {
           ctx.beginPath(); ctx.moveTo(tx, yy - 5); ctx.lineTo(tx, yy + 5); ctx.stroke();
           drawMathStr(ctx, tx, yy + 18, String(v), 11.4, '#334155', 'center', '700');
         }
-        drawMathStr(ctx, x1, yy - 22, tag, 12.6, P.ink, 'left', '800');
+        drawMathStr(ctx, x1, yy - 31, tag, 12.2, P.ink, 'left', '800');
       };
 
       drawAxis(yTop, '변환 전:  2 < 4');
-      drawAxis(yBot, `변환 후 (${curOp.chipLabel})`);
+      drawAxis(yBot, `변환 후 (${curOp.chipLabel}):  ${a1} ${curOp.neg ? '>' : '<'} ${b1}`);
+
+      // Replay pill in top-right of stage
+      fillStrokeBox(ctx, area.x + area.w - 118, cy + 10, 106, 24, 12, P.subtle, P.border, 1.1);
+      drawMathStr(ctx, area.x + area.w - 65, cy + 22, '모션 다시 보기 ↻', 10.6, P.sub, 'center', '700');
+      if (!isPreview) {
+        this.addHit({
+          x: area.x, y: cy, w: area.w, h: stageH, role: 'replay_scale_map',
+          onClick: () => { if (window.rbMotion) window.rbMotion.trigger('g2_u3_scale', 780, 'inOutCubic'); }
+        });
+      }
 
       const ax0 = valToX(a0), bx0 = valToX(b0), ax1 = valToX(a1), bx1 = valToX(b1);
-      ctx.strokeStyle = P.primary; ctx.lineWidth = 2.2;
-      ctx.beginPath(); ctx.moveTo(ax0, yTop); ctx.lineTo(ax1, yBot); ctx.stroke();
-      ctx.strokeStyle = P.rose; ctx.lineWidth = 2.2;
-      ctx.beginPath(); ctx.moveTo(bx0, yTop); ctx.lineTo(bx1, yBot); ctx.stroke();
+      // Faint full guide lines
+      ctx.save();
+      ctx.setLineDash([4, 4]);
+      ctx.strokeStyle = 'rgba(148,163,184,0.45)'; ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.moveTo(ax0, yTop); ctx.lineTo(ax1, yBot); ctx.moveTo(bx0, yTop); ctx.lineTo(bx1, yBot); ctx.stroke();
+      ctx.restore();
 
-      [[ax0, yTop, P.primary, String(a0)], [bx0, yTop, P.rose, String(b0)],
-       [ax1, yBot, P.primary, String(a1)], [bx1, yBot, P.rose, String(b1)]].forEach(([px, py, col, lbl]) => {
+      // Progressive animated mapping rays & traveling dots!
+      const cAx = ax0 + (ax1 - ax0) * p, cAy = yTop + (yBot - yTop) * p;
+      const cBx = bx0 + (bx1 - bx0) * p, cBy = yTop + (yBot - yTop) * p;
+      ctx.strokeStyle = P.primary; ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.moveTo(ax0, yTop); ctx.lineTo(cAx, cAy); ctx.stroke();
+      ctx.strokeStyle = P.rose; ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.moveTo(bx0, yTop); ctx.lineTo(cBx, cBy); ctx.stroke();
+
+      // Top origin points
+      [[ax0, yTop, P.primary, String(a0)], [bx0, yTop, P.rose, String(b0)]].forEach(([px, py, col, lbl]) => {
         ctx.fillStyle = col;
-        ctx.beginPath(); ctx.arc(px, py, 6, 0, Math.PI * 2); ctx.fill();
-        drawMathStr(ctx, px, py - 13, lbl, 12.5, col, 'center', '800');
+        ctx.beginPath(); ctx.arc(px, py, 5.5, 0, Math.PI * 2); ctx.fill();
+        drawMathStr(ctx, px, py - 13, lbl, 12.2, col, 'center', '800');
       });
+      // Traveling / settled mapped points
+      [[cAx, cAy, P.primary, p > 0.85 ? String(a1) : `${a0}→${a1}`], [cBx, cBy, P.rose, p > 0.85 ? String(b1) : `${b0}→${b1}`]].forEach(([px, py, col, lbl]) => {
+        ctx.fillStyle = col;
+        ctx.beginPath(); ctx.arc(px, py, 6.5, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.8; ctx.stroke();
+        drawMathStr(ctx, px, py - 14, lbl, 12.2, col, 'center', '800');
+      });
+
+      // Dynamic 3D-flipping inequality direction badge (< -> > when neg!)
+      const midY = (yTop + yBot) / 2;
+      const badgeX = area.x + area.w - 64;
+      if (window.rbMotion) {
+        const flipP = curOp.neg ? Math.min(1, Math.max(0, (p - 0.25) / 0.5)) : 0;
+        window.rbMotion.drawFlipToken(
+          ctx, badgeX, midY, 84, 32, flipP,
+          { text: '부등호 < 유지', bg: P.emeraldSoft, border: P.emerald, color: '#065f46' },
+          { text: '부등호 > 반전!', bg: P.roseSoft, border: P.rose, color: P.rose },
+          { fontSize: 11.4, liftPx: 5 }
+        );
+      }
+
+      // Highlight exact X-crossover point when multiplying/dividing by negative
+      if (curOp.neg && p > 0.42) {
+        const dTop = bx0 - ax0;
+        const dBot = ax1 - bx1;
+        const tCross = dTop / Math.max(1, dTop + dBot);
+        const ix = ax0 + (ax1 - ax0) * tCross;
+        const iy = yTop + (yBot - yTop) * tCross;
+        ctx.save();
+        ctx.strokeStyle = P.rose; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(ix, iy, 9 + (1 - Math.min(1, (p - 0.42) / 0.58)) * 8, 0, Math.PI * 2); ctx.stroke();
+        ctx.restore();
+      }
 
       const bannerY = cy + stageH - 46;
       fillStrokeBox(ctx, area.x + 14, bannerY, area.w - 28, 34, 8, curOp.neg ? P.roseSoft : P.emeraldSoft, curOp.neg ? P.roseBorder : P.emeraldBorder, 1.2);
@@ -4859,63 +5221,98 @@ async function sendRemoteHintToSelectedStudent() {
     // =========================================================================
     drawElimSubstLab(ctx, area, lab, st, isPreview) {
       if (lab.variant === 'jam_subst') {
-        // 5-1 (p.82): Grape Jam Glass Jars with Gingham Lids!
+        // 5-1 (p.82): Grape Jam Glass Jars — Dynamic Substitution Morph (Large Jar y -> 5 Small Jars 5x)!
         const stageH = area.h;
         fillStrokeBox(ctx, area.x, area.y, area.w, stageH, 12, '#ffffff', P.border, 1.3);
         const sub = !!st.substituted;
+        const p = window.rbMotion ? window.rbMotion.follow('g2_u3_jam', sub ? 1 : 0, 620, 'outBack', isPreview) : (sub ? 1 : 0);
+        const pClamped = Math.max(0, Math.min(1, p));
 
         fillStrokeBox(ctx, area.x + 14, area.y + 14, area.w - 28, 52, 10, P.violetSoft, P.violetBorder, 1.3);
         drawMathStr(ctx, area.x + area.w / 2, area.y + 40, '조건 ㉠:  포도잼 큰 병 1개 (y mL)  =  작은 병 5개 (5x mL)', 13, '#5b21b6', 'center', '800');
 
-        const midY = area.y + stageH * 0.52;
+        const midY = area.y + stageH * 0.54;
         for (let i = 0; i < 3; i++) {
           IneqVecArt.drawJamJar(ctx, area.x + 36 + i * 36, midY, false, 'x');
         }
         drawMathStr(ctx, area.x + 138, midY + 4, '+', 18, P.ink, 'center', '800');
 
-        if (!sub) {
-          IneqVecArt.drawJamJar(ctx, area.x + 188, midY - 2, true, 'y');
-          drawMathStr(ctx, area.x + 236, midY + 4, '=  1600 mL', 15, P.ink, 'left', '800');
-          // Make the large jar itself directly clickable too!
-          if (!isPreview) {
-            this.addHit({ x: area.x + 156, y: midY - 36, w: 66, h: 72, onClick: () => { st.substituted = true; this.setReadout('큰 병 y를 작은 병 5개(5x)로 대입!'); } });
-          }
-        } else {
+        // Animated substitution arc from top rule card down into the y-slot
+        if (window.rbMotion && pClamped > 0.03) {
+          window.rbMotion.drawPartialQuad(ctx, area.x + area.w * 0.62, area.y + 66, area.x + 250, area.y + 94, area.x + 245, midY - 30, pClamped, { color: P.emerald, lw: 2.3 });
+        }
+
+        // Large jar dissolving as 5 small jars fan out smoothly from its center!
+        if (pClamped < 0.6) {
+          ctx.save();
+          ctx.globalAlpha = Math.max(0, 1 - pClamped / 0.55);
+          IneqVecArt.drawJamJar(ctx, area.x + 188, midY - 2 - pClamped * 14, true, 'y');
+          ctx.restore();
+        }
+        if (pClamped > 0.15) {
+          const fan = Math.min(1.06, (p - 0.15) / 0.85);
+          ctx.save();
+          ctx.globalAlpha = Math.min(1, (pClamped - 0.15) / 0.35);
           fillStrokeBox(ctx, area.x + 154, midY - 28, 182, 60, 10, P.emeraldSoft, P.emerald, 1.6);
           for (let j = 0; j < 5; j++) {
-            IneqVecArt.drawJamJar(ctx, area.x + 174 + j * 35, midY, false, 'x');
+            const targetX = area.x + 174 + j * 35;
+            const curX = (area.x + 188) + (targetX - (area.x + 188)) * fan;
+            IneqVecArt.drawJamJar(ctx, curX, midY, false, 'x');
           }
-          drawMathStr(ctx, area.x + 344, midY + 4, '= 1600', 14, P.ink, 'left', '800');
+          ctx.restore();
+        }
+
+        const eqX = (area.x + 236) + ((area.x + 344) - (area.x + 236)) * pClamped;
+        drawMathStr(ctx, eqX, midY + 4, pClamped > 0.5 ? '= 1600' : '=  1600 mL', 14.5, P.ink, 'left', '800');
+
+        if (!isPreview) {
+          this.addHit({
+            x: area.x + 152, y: midY - 36, w: sub ? 186 : 74, h: 72,
+            onClick: () => {
+              st.substituted = !st.substituted;
+              if (window.rbMotion && st.substituted) window.rbMotion.burst(area.x + 245, midY, P.emerald, 'y → 5x 대입!');
+              this.setReadout(st.substituted ? '큰 병 y를 작은 병 5개(5x)로 대입!' : '대입 전 상태');
+            }
+          });
         }
 
         const btnW = 248, btnH = 34;
         const btnX = area.x + (area.w - btnW) / 2, btnY = area.y + stageH - 48;
         fillStrokeBox(ctx, btnX, btnY, btnW, btnH, 9, sub ? P.emerald : P.primary, null, 0);
         drawMathStr(ctx, btnX + btnW / 2, btnY + 17,
-          sub ? '대입 완료: 작은 병 총 8개 (3x + 5x = 1600)' : '큰 병 y 자리에 작은 병 5개(5x) 대입하기',
+          sub ? '대입 완료: 작은 병 총 8개 (되돌리기 ↺)' : '큰 병 y 자리에 작은 병 5개(5x) 대입하기',
           12.2, '#ffffff', 'center', '700');
         if (!isPreview) {
           this.addHit({
             x: btnX, y: btnY, w: btnW, h: btnH,
             onClick: () => {
               st.substituted = !st.substituted;
+              if (window.rbMotion && st.substituted) window.rbMotion.burst(area.x + 245, midY, P.emerald, 'y = 5x 대입 완료!');
               this.setReadout(st.substituted ? 'y = 5x를 3x + y = 1600에 대입 → 미지수 y 소거!' : '대입 전 상태');
             }
           });
         }
+        if (window.rbMotion) window.rbMotion.drawBursts(ctx, isPreview);
         return;
       }
 
-      // General Elimination Multiplier Workbench (ZERO SLIDERS!)
+      // General Elimination Multiplier Workbench — Animated Vertical Term Collision & 0-Annihilation!
       const sysList = lab.systems || [{ chipLabel: '연립방정식', a1: 5, b1: -3, c1: 4, a2: 3, b2: 2, c2: -9 }];
       let cy = this.drawTabChips(ctx, area.x, area.y, area.w, sysList, st.selectedIdx || 0, (idx) => {
         st.selectedIdx = idx; st.mult1 = 1; st.mult2 = 1;
+        if (window.rbMotion) window.rbMotion.trigger('g2_u3_elim', 520, 'outBack');
       }, isPreview);
 
       const sys = sysList[st.selectedIdx || 0] || sysList[0];
       const halfW = (area.w - 8) / 2;
-      this.drawStepperChip(ctx, area.x, cy, halfW, '식 ㉠ × m', st.mult1 || 1, 1, 12, 1, (v) => { st.mult1 = v; }, isPreview);
-      cy = this.drawStepperChip(ctx, area.x + halfW + 8, cy, halfW, '식 ㉡ × n', st.mult2 || 1, 1, 12, 1, (v) => { st.mult2 = v; }, isPreview);
+      this.drawStepperChip(ctx, area.x, cy, halfW, '식 ㉠ × m', st.mult1 || 1, 1, 12, 1, (v) => {
+        st.mult1 = v;
+        if (window.rbMotion) window.rbMotion.trigger('g2_u3_elim', 520, 'outBack');
+      }, isPreview);
+      cy = this.drawStepperChip(ctx, area.x + halfW + 8, cy, halfW, '식 ㉡ × n', st.mult2 || 1, 1, 12, 1, (v) => {
+        st.mult2 = v;
+        if (window.rbMotion) window.rbMotion.trigger('g2_u3_elim', 520, 'outBack');
+      }, isPreview);
 
       const stageH = Math.max(165, area.y + area.h - cy);
       fillStrokeBox(ctx, area.x, cy, area.w, stageH, 12, '#ffffff', P.border, 1.3);
@@ -4937,7 +5334,26 @@ async function sendRemoteHintToSelectedStudent() {
       const Br = isAdd ? (B1 + B2) : (B1 - B2);
       const Cr = isAdd ? (C1 + C2) : (C1 - C2);
 
+      const elimX = Math.abs(Ar) < 1e-8 && Math.abs(Br) > 1e-8;
+      const elimY = Math.abs(Br) < 1e-8 && Math.abs(Ar) > 1e-8;
+      const eliminated = elimX || elimY;
+      const pE = window.rbMotion ? window.rbMotion.prog('g2_u3_elim', 1, isPreview) : 1;
+
       const rx = area.x + area.w * 0.56;
+      // Highlight vertically aligned eliminated column + slash animation!
+      if (eliminated) {
+        const colX = elimX ? (rx - 44) : (rx + 18);
+        fillStrokeBox(ctx, colX - 28, cy + 12, 56, 62, 8, P.emeraldSoft, P.emeraldBorder, 1.4);
+        ctx.save();
+        ctx.strokeStyle = P.rose; ctx.lineWidth = 2.4;
+        const slashP = Math.min(1, Math.max(0, pE));
+        ctx.beginPath();
+        ctx.moveTo(colX - 18, cy + 18);
+        ctx.lineTo(colX - 18 + 36 * slashP, cy + 18 + 50 * slashP);
+        ctx.stroke();
+        ctx.restore();
+      }
+
       drawMathStr(ctx, rx, cy + 28, `㉠ × ${m1} :   ${fmtCoeff(A1, 'x', true)} ${fmtCoeff(B1, 'y', false)} = ${Number(C1.toFixed(3))}`, 13.5, P.ink, 'center', '700');
       drawMathStr(ctx, rx, cy + 58, `㉡ × ${m2} :   ${fmtCoeff(A2, 'x', true)} ${fmtCoeff(B2, 'y', false)} = ${Number(C2.toFixed(3))}`, 13.5, P.ink, 'center', '700');
 
@@ -4947,20 +5363,41 @@ async function sendRemoteHintToSelectedStudent() {
       if (!isPreview) {
         this.addHit({
           x: opBtnX, y: opBtnY, w: 64, h: 28,
-          onClick: () => { st.opMode = isAdd ? 'sub' : 'add'; this.setReadout(st.opMode === 'add' ? '두 식을 변끼리 더합니다 (+)' : '두 식을 변끼리 뺍니다 (−)'); }
+          onClick: () => {
+            st.opMode = isAdd ? 'sub' : 'add';
+            if (window.rbMotion) {
+              window.rbMotion.trigger('g2_u3_elim', 560, 'outBack');
+              const nAdd = st.opMode === 'add';
+              const nAr = nAdd ? (A1 + A2) : (A1 - A2);
+              const nBr = nAdd ? (B1 + B2) : (B1 - B2);
+              if ((Math.abs(nAr) < 1e-8 && Math.abs(nBr) > 1e-8) || (Math.abs(nBr) < 1e-8 && Math.abs(nAr) > 1e-8)) {
+                window.rbMotion.burst(rx, cy + 104, P.emerald, '미지수 0으로 소거!');
+              }
+            }
+            this.setReadout(st.opMode === 'add' ? '두 식을 변끼리 더합니다 (+)' : '두 식을 변끼리 뺍니다 (−)');
+          }
         });
       }
 
       ctx.strokeStyle = P.ink; ctx.lineWidth = 1.8;
       ctx.beginPath(); ctx.moveTo(area.x + 18, cy + 78); ctx.lineTo(area.x + area.w - 18, cy + 78); ctx.stroke();
 
-      const eliminated = (Math.abs(Ar) < 1e-8 && Math.abs(Br) > 1e-8) || (Math.abs(Br) < 1e-8 && Math.abs(Ar) > 1e-8);
-      drawMathStr(ctx, rx, cy + 104,
-        `결과:   ${fmtCoeff(Ar, 'x', true)} ${fmtCoeff(Br, 'y', false)} = ${Number(Cr.toFixed(3))}`,
-        14.5, eliminated ? P.emerald : P.primaryDark, 'center', '800');
+      const cleanRes = elimX
+        ? `${fmtCoeff(Br, 'y', true)} = ${Number(Cr.toFixed(3))}   (x항 소거 완료!)`
+        : (elimY
+          ? `${fmtCoeff(Ar, 'x', true)} = ${Number(Cr.toFixed(3))}   (y항 소거 완료!)`
+          : `${fmtCoeff(Ar, 'x', true)} ${fmtCoeff(Br, 'y', false)} = ${Number(Cr.toFixed(3))}`);
 
+      ctx.save();
+      ctx.globalAlpha = Math.max(0.25, Math.min(1, pE));
+      drawMathStr(ctx, rx, cy + 104 + (1 - Math.min(1, pE)) * -12,
+        `결과:   ${cleanRes}`,
+        14.2, eliminated ? P.emerald : P.primaryDark, 'center', '800');
+      ctx.restore();
+
+      if (window.rbMotion) window.rbMotion.drawBursts(ctx, isPreview);
       drawMathStr(ctx, area.x + area.w / 2, cy + stageH - 18,
-        eliminated ? '미지수 하나가 소거되었습니다! 남은 일차방정식을 풀어 해를 구하세요.' : '배율 버튼(m, n)과 [변끼리 +/−] 버튼으로 x 또는 y를 소거해 보세요.',
+        eliminated ? '미지수 하나가 상하 연산으로 0이 되어 소거되었습니다!' : '배율 버튼(m, n)과 [변끼리 +/−] 버튼으로 x 또는 y를 소거해 보세요.',
         11.5, eliminated ? '#065f46' : P.sub, 'center', '700');
     },
 

@@ -2226,6 +2226,311 @@ function rbDrawFooterBox(ctx, fillStrokeBoxFn, area, y, h, bg, border, text, col
   ctx.restore();
 }
 
+// === Dynamic Mathematical Motion Engine v1.0 (rbMotion) ===
+(function () {
+  if (typeof window === 'undefined' || window.rbMotion) return;
+
+  const ENGINE_NAMES = [
+    'AlgebraLabEngine', 'IntegerLabEngine', 'PrimeLabEngine', 'CoordLabEngine',
+    'GeomBaseEngine', 'PlaneGeomEngine', 'SolidGeomEngine', 'StatsLabEngine',
+    'RationalLabEngine', 'PolyLabEngine', 'IneqSysLabEngine', 'LinearFuncLabEngine',
+    'TriGeomLabEngine', 'QuadGeomLabEngine', 'SimPythagLabEngine', 'ProbLabEngine'
+  ];
+
+  const EASINGS = {
+    linear: (t) => t,
+    outQuad: (t) => 1 - (1 - t) * (1 - t),
+    outCubic: (t) => 1 - Math.pow(1 - t, 3),
+    inOutCubic: (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2),
+    outBack: (t) => {
+      const c1 = 1.55, c3 = c1 + 1;
+      return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+    },
+    springDamped: (t) => 1 - Math.cos(t * Math.PI * 2.5) * Math.exp(-4.2 * t)
+  };
+
+  const _followMap = new Map();
+  const _tweens = new Map();
+  const _progs = new Map();
+  const _bursts = [];
+  let _rafId = 0;
+
+  function _curSub() {
+    try {
+      if (typeof state !== 'undefined' && state && state.subStep) return String(state.subStep);
+    } catch (e) {}
+    return 'g';
+  }
+
+  function _sk(key) {
+    return _curSub() + '::' + String(key);
+  }
+
+  function _notifyRender() {
+    for (let i = 0; i < ENGINE_NAMES.length; i++) {
+      const eng = window[ENGINE_NAMES[i]];
+      if (eng) {
+        if (typeof eng.scheduleRender === 'function') { eng.scheduleRender(); return; }
+        if (typeof eng.render === 'function') { eng.render(); return; }
+      }
+    }
+  }
+
+  function _tick(now) {
+    _rafId = 0;
+    let active = false;
+
+    _tweens.forEach((tw, k) => {
+      const raw = Math.min(1, Math.max(0, (now - tw.start) / tw.dur));
+      const fn = EASINGS[tw.ease] || EASINGS.outCubic;
+      const e = raw >= 1 ? 1 : fn(raw);
+      tw.rec.cur = tw.from + (tw.to - tw.from) * e;
+      if (raw >= 1) {
+        tw.rec.cur = tw.to;
+        _tweens.delete(k);
+      } else {
+        active = true;
+      }
+    });
+
+    _progs.forEach((pr) => {
+      if (pr.done) return;
+      const raw = Math.min(1, Math.max(0, (now - pr.start) / pr.dur));
+      const fn = EASINGS[pr.ease] || EASINGS.outCubic;
+      pr.val = raw >= 1 ? 1 : fn(raw);
+      if (raw >= 1) {
+        pr.val = 1;
+        pr.done = true;
+      } else {
+        active = true;
+      }
+    });
+
+    for (let i = _bursts.length - 1; i >= 0; i--) {
+      const b = _bursts[i];
+      if (now - b.start >= b.dur) _bursts.splice(i, 1);
+      else active = true;
+    }
+
+    _notifyRender();
+    if (active) _rafId = requestAnimationFrame(_tick);
+  }
+
+  function _ensureLoop() {
+    if (!_rafId) _rafId = requestAnimationFrame(_tick);
+  }
+
+  function _rrectPath(ctx, x, y, w, h, r) {
+    const rr = Math.max(0, Math.min(r || 0, Math.abs(w) / 2, Math.abs(h) / 2));
+    ctx.beginPath();
+    ctx.moveTo(x + rr, y);
+    ctx.arcTo(x + w, y, x + w, y + h, rr);
+    ctx.arcTo(x + w, y + h, x, y + h, rr);
+    ctx.arcTo(x, y + h, x, y, rr);
+    ctx.arcTo(x, y, x + w, y, rr);
+    ctx.closePath();
+  }
+
+  window.rbMotion = {
+    easings: EASINGS,
+
+    follow(key, targetVal, durMs, easeName, isPreview) {
+      const tgt = Number(targetVal);
+      if (!Number.isFinite(tgt)) return 0;
+      if (isPreview || window.__RB_INSTANT_MOTION__) return tgt;
+      const k = _sk(key);
+      if (!_followMap.has(k)) {
+        _followMap.set(k, { cur: tgt, target: tgt });
+        return tgt;
+      }
+      const rec = _followMap.get(k);
+      if (Math.abs(rec.target - tgt) > 1e-5) {
+        rec.target = tgt;
+        _tweens.set(k, {
+          from: rec.cur,
+          to: tgt,
+          start: performance.now(),
+          dur: Math.max(90, durMs || 460),
+          ease: easeName || 'outCubic',
+          rec
+        });
+        _ensureLoop();
+      }
+      return rec.cur;
+    },
+
+    snap(key, val) {
+      const tgt = Number(val) || 0;
+      const k = _sk(key);
+      _tweens.delete(k);
+      _followMap.set(k, { cur: tgt, target: tgt });
+    },
+
+    trigger(key, durMs, easeName) {
+      if (window.__RB_INSTANT_MOTION__) return;
+      const k = _sk(key);
+      _progs.set(k, {
+        val: 0,
+        start: performance.now(),
+        dur: Math.max(100, durMs || 560),
+        ease: easeName || 'outCubic',
+        done: false
+      });
+      _ensureLoop();
+      _notifyRender();
+    },
+
+    prog(key, settledVal, isPreview) {
+      const def = settledVal != null ? settledVal : 1;
+      if (isPreview || window.__RB_INSTANT_MOTION__) return def;
+      const k = _sk(key);
+      const pr = _progs.get(k);
+      if (!pr) return def;
+      return pr.done ? def : pr.val;
+    },
+
+    isRunning(key) {
+      const k = _sk(key);
+      if (_tweens.has(k)) return true;
+      const pr = _progs.get(k);
+      return !!(pr && !pr.done);
+    },
+
+    burst(x, y, color, label, durMs) {
+      if (window.__RB_INSTANT_MOTION__) return;
+      if (_bursts.length > 14) _bursts.shift();
+      _bursts.push({
+        sub: _curSub(),
+        x, y,
+        color: color || '#2563eb',
+        label: label || '',
+        start: performance.now(),
+        dur: Math.max(220, durMs || 560)
+      });
+      _ensureLoop();
+    },
+
+    drawBursts(ctx, isPreview) {
+      if (isPreview || !_bursts.length) return;
+      const now = performance.now();
+      const sub = _curSub();
+      const ff = "'Pretendard Variable', Pretendard, -apple-system, BlinkMacSystemFont, sans-serif";
+      ctx.save();
+      for (let i = 0; i < _bursts.length; i++) {
+        const b = _bursts[i];
+        if (b.sub !== sub) continue;
+        const t = Math.min(1, Math.max(0, (now - b.start) / b.dur));
+        const e = EASINGS.outCubic(t);
+        const alpha = Math.max(0, 1 - t);
+        const rad = 10 + 30 * e;
+        ctx.save();
+        ctx.globalAlpha = alpha * 0.72;
+        ctx.strokeStyle = b.color;
+        ctx.lineWidth = 2.6 * (1 - 0.5 * t);
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, rad, 0, Math.PI * 2);
+        ctx.stroke();
+        if (b.label) {
+          ctx.globalAlpha = Math.min(1, alpha * 1.25);
+          const fz = typeof rbFontPx === 'function' ? rbFontPx(ctx, 12.2) : 13;
+          ctx.font = `800 ${fz}px ${ff}`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.lineWidth = 4;
+          ctx.strokeStyle = 'rgba(255,255,255,0.95)';
+          ctx.lineJoin = 'round';
+          const ly = b.y - 12 - 18 * e;
+          ctx.strokeText(b.label, b.x, ly);
+          ctx.fillStyle = b.color;
+          ctx.fillText(b.label, b.x, ly);
+        }
+        ctx.restore();
+      }
+      ctx.restore();
+    },
+
+    quadPt(x0, y0, cx, cy, x1, y1, t) {
+      const u = Math.max(0, Math.min(1, t));
+      const m = 1 - u;
+      return {
+        x: m * m * x0 + 2 * m * u * cx + u * u * x1,
+        y: m * m * y0 + 2 * m * u * cy + u * u * y1
+      };
+    },
+
+    drawPartialQuad(ctx, x0, y0, cx, cy, x1, y1, tEnd, opts) {
+      const u = Math.max(0, Math.min(1, tEnd));
+      if (u <= 0.01) return null;
+      const o = opts || {};
+      const q0x = x0 + (cx - x0) * u;
+      const q0y = y0 + (cy - y0) * u;
+      const m = 1 - u;
+      const ex = m * m * x0 + 2 * m * u * cx + u * u * x1;
+      const ey = m * m * y0 + 2 * m * u * cy + u * u * y1;
+      ctx.save();
+      ctx.strokeStyle = o.color || '#e11d48';
+      ctx.lineWidth = o.lw || 2.4;
+      if (o.dash) ctx.setLineDash(o.dash);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.quadraticCurveTo(q0x, q0y, ex, ey);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      if (o.arrow !== false && u > 0.07) {
+        const ang = Math.atan2(ey - q0y, ex - q0x);
+        const ah = o.arrowSize || 7.5;
+        ctx.fillStyle = o.color || '#e11d48';
+        ctx.beginPath();
+        ctx.moveTo(ex, ey);
+        ctx.lineTo(ex - ah * Math.cos(ang - 0.45), ey - ah * Math.sin(ang - 0.45));
+        ctx.lineTo(ex - ah * Math.cos(ang + 0.45), ey - ah * Math.sin(ang + 0.45));
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+      return { x: ex, y: ey };
+    },
+
+    drawFlipToken(ctx, cx, cy, w, h, flipT, front, back, opts) {
+      const p = Math.max(0, Math.min(1, flipT));
+      const o = opts || {};
+      const face = p < 0.5 ? front : back;
+      const sx = Math.max(0.08, Math.abs(Math.cos(Math.PI * p)));
+      const lift = Math.sin(Math.PI * p) * (o.liftPx != null ? o.liftPx : 6);
+      const r = o.r != null ? o.r : 9;
+      const ff = "'Pretendard Variable', Pretendard, -apple-system, BlinkMacSystemFont, sans-serif";
+      ctx.save();
+      if (lift > 0.6 || o.dragging) {
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.13)';
+        _rrectPath(ctx, cx - (w * sx) / 2 + 1.5, cy - h / 2 + 3.5, w * sx, h, r);
+        ctx.fill();
+      }
+      ctx.translate(cx, cy - lift);
+      ctx.scale(sx, 1);
+      _rrectPath(ctx, -w / 2, -h / 2, w, h, r);
+      ctx.fillStyle = face.bg || '#ffffff';
+      ctx.fill();
+      const midFlash = p > 0.34 && p < 0.66;
+      ctx.strokeStyle = midFlash ? (o.flashColor || '#f59e0b') : (face.border || '#2563eb');
+      ctx.lineWidth = midFlash ? 2.6 : (o.lw || 1.8);
+      ctx.stroke();
+
+      const fz = typeof rbFontPx === 'function' ? rbFontPx(ctx, o.fontSize || 13.8) : (o.fontSize || 14);
+      ctx.font = `800 ${fz}px ${ff}`;
+      ctx.fillStyle = face.color || '#0f172a';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      if (typeof rbFillTextSafe === 'function') {
+        rbFillTextSafe(ctx, face.text || '', 0, 0, w - 10);
+      } else {
+        ctx.fillText(face.text || '', 0, 0);
+      }
+      ctx.restore();
+    }
+  };
+})();
+
 // === Readability v2.1 Worksheet Formatter ===
 function rbFormatStepHeading(heading) {
   let h = String(heading == null ? '' : heading);
@@ -3445,6 +3750,8 @@ async function sendRemoteHintToSelectedStudent() {
 
     onPointerUp(e) {
       if (this.activeDrag) {
+        const pt = this.toCanvasXY(e);
+        if (this.activeDrag.onDrop) this.activeDrag.onDrop(pt.x, pt.y);
         this.activeDrag = null;
         try { this.canvas.releasePointerCapture(e.pointerId); } catch (err) {}
         this.scheduleRender();
@@ -4044,16 +4351,85 @@ async function sendRemoteHintToSelectedStudent() {
     // 2-4: Distributive Law Arrows & Chalkboard Error (-3(x-1)) Lab (p.79)
     u3_linear_dist_lab(eng, ctx, area, st, isPreview) {
       const sub = drawTabBar(eng, ctx, area, ['① 분배법칙 전개 화살표', '② 생각 나누기 · 칠판 오류 -3(x-1)'], st.tabIdx || 0, (i) => { st.tabIdx = i; }, isPreview);
-      const footH = sub.compact ? 0 : 28;
+      const compact = sub.compact || sub.h < 155;
+      const footH = compact ? 0 : 28;
       const bodyH = Math.max(70, sub.h - footH - (footH ? 6 : 0));
 
       if ((st.tabIdx || 0) === 0) {
+        if (st.exIdx == null) st.exIdx = 0;
+        const exs = [
+          { chip: '예1: -2(3a + 1)', mult: '-2', op: '×', t1: '3a', t2: '+ 1', r1: '(-2)×3a = -6a', r2: '(-2)×(+1) = -2', final: '-6a - 2' },
+          { chip: '예2: (-10y+15)÷(-5)', mult: '×(-1/5)', op: '분배', t1: '-10y', t2: '+ 15', r1: '(-10y)×(-1/5) = 2y', r2: '15×(-1/5) = -3', final: '2y - 3' }
+        ];
+        const cur = exs[st.exIdx] || exs[0];
         fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
-        drawStr(ctx, sub.x + sub.w / 2, sub.y + bodyH * 0.34, '-2(3a + 1)  =  (-2)×3a + (-2)×1  =  -6a - 2', 14.5, P.primaryDark, 'center', '800', sub.w - 20);
-        drawStr(ctx, sub.x + sub.w / 2, sub.y + bodyH * 0.68, '(-10y + 15) ÷ (-5)  =  (-10y + 15) × (-1/5)', 14, P.emeraldDark, 'center', '800', sub.w - 20);
-        if (!isPreview) eng.addHit({ x: sub.x, y: sub.y, w: sub.w, h: bodyH, onClick: () => { st.tabIdx = 1; } });
+        const cx = sub.x + sub.w / 2;
+
+        if (!compact) {
+          const cw = 148;
+          exs.forEach((ex, idx) => {
+            drawBtn(eng, ctx, sub.x + 12 + idx * (cw + 6), sub.y + 8, cw, 24, ex.chip, {
+              active: st.exIdx === idx, size: 10.4, role: `dist_ex_${idx}`,
+              onClick: () => {
+                st.exIdx = idx;
+                if (window.rbMotion) window.rbMotion.trigger('u3_24_wave', 720, 'outCubic');
+              }
+            }, isPreview);
+          });
+          drawBtn(eng, ctx, sub.x + sub.w - 118, sub.y + 8, 106, 24, '화살표 발사 ↻', {
+            active: true, bg: P.rose, border: P.roseDark, color: '#ffffff', size: 10.4, role: 'dist_fire',
+            onClick: () => {
+              if (window.rbMotion) window.rbMotion.trigger('u3_24_wave', 760, 'outCubic');
+            }
+          }, isPreview);
+        }
+
+        const p = window.rbMotion ? window.rbMotion.prog('u3_24_wave', 1, isPreview) : 1;
+        const p1 = Math.min(1, Math.max(0, p / 0.52));
+        const p2 = Math.min(1, Math.max(0, (p - 0.34) / 0.66));
+
+        const rowY = sub.y + (compact ? bodyH * 0.44 : bodyH * 0.48);
+        const multX = cx - (compact ? 112 : 128);
+        const t1X = cx - (compact ? 12 : 14);
+        const t2X = cx + (compact ? 74 : 86);
+        const boxH = compact ? 26 : 36;
+
+        // Multiplier token & Parenthesized terms
+        fillStrokeBox(ctx, multX - 38, rowY - boxH / 2, 76, boxH, 9, P.roseSoft, P.rose, 1.8);
+        drawStr(ctx, multX, rowY, cur.mult, compact ? 12 : 14.5, P.roseDark, 'center', '800');
+
+        drawStr(ctx, t1X - 46, rowY, '(', compact ? 16 : 20, P.sub, 'center', '800');
+        fillStrokeBox(ctx, t1X - 34, rowY - boxH / 2, 68, boxH, 9, p1 > 0.7 ? P.primarySoft : '#ffffff', p1 > 0.7 ? P.primary : P.border, p1 > 0.7 ? 1.9 : 1.3);
+        drawStr(ctx, t1X, rowY, cur.t1, compact ? 12 : 14.5, P.primaryDark, 'center', '800');
+
+        fillStrokeBox(ctx, t2X - 34, rowY - boxH / 2, 68, boxH, 9, p2 > 0.7 ? P.amberSoft : '#ffffff', p2 > 0.7 ? P.amber : P.border, p2 > 0.7 ? 1.9 : 1.3);
+        drawStr(ctx, t2X, rowY, cur.t2, compact ? 12 : 14.5, P.amberDark, 'center', '800');
+        drawStr(ctx, t2X + 46, rowY, ')', compact ? 16 : 20, P.sub, 'center', '800');
+
+        // Animated progressive Bezier distribution arcs!
+        if (window.rbMotion) {
+          window.rbMotion.drawPartialQuad(ctx, multX + 6, rowY - boxH / 2 - 2, (multX + t1X) / 2, rowY - boxH / 2 - (compact ? 22 : 34), t1X, rowY - boxH / 2 - 2, p1, { color: P.primary, lw: 2.4 });
+          window.rbMotion.drawPartialQuad(ctx, multX + 12, rowY - boxH / 2 - 2, (multX + t2X) / 2, rowY - boxH / 2 - (compact ? 32 : 52), t2X, rowY - boxH / 2 - 2, p2, { color: P.rose, lw: 2.4 });
+        }
+
+        // Resulting distributed products sliding/fading in sequentially
+        const resY = sub.y + (compact ? bodyH * 0.80 : bodyH * 0.80);
+        ctx.save();
+        ctx.globalAlpha = Math.max(0.15, p1);
+        drawStr(ctx, cx - (compact ? 72 : 92), resY + (1 - p1) * 8, `① ${cur.r1}`, compact ? 10.6 : 12.6, P.primaryDark, 'center', '800');
+        ctx.globalAlpha = Math.max(0.15, p2);
+        drawStr(ctx, cx + (compact ? 76 : 92), resY + (1 - p2) * 8, `② ${cur.r2}`, compact ? 10.6 : 12.6, P.roseDark, 'center', '800');
+        ctx.restore();
+
+        if (!isPreview) {
+          eng.addHit({
+            x: sub.x, y: sub.y + (compact ? 0 : 36), w: sub.w, h: Math.max(30, bodyH - (compact ? 0 : 36)),
+            role: 'dist_stage_replay',
+            onClick: () => { if (window.rbMotion) window.rbMotion.trigger('u3_24_wave', 760, 'outCubic'); }
+          });
+        }
         if (footH > 0) drawFooter(ctx, area, sub.y + bodyH + 6, footH, P.primarySoft, P.primaryBorder,
-          '괄호 앞 음수를 곱하거나 나눌 때 뒤쪽 상수항의 부호까지 빠짐없이 반전하세요!', P.primaryDark, isPreview);
+          `전개 결과: ${cur.final} — 음수를 곱하거나 나눌 때 뒤쪽 항의 부호까지 빠짐없이 반전됩니다!`, P.primaryDark, isPreview);
       } else {
         fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.chalkBg, P.chalkFrame, 3);
         const bw = (sub.w - 30) / 2;
@@ -4198,44 +4574,151 @@ async function sendRemoteHintToSelectedStudent() {
         '두 카페의 1시간당 이용 금액을 기약분수(또는 소수)로 비교해 더 저렴한 곳을 고르세요!', P.primaryDark, isPreview);
     },
 
-    // 3-1: Like Terms Rectangle Join Lab (p.81)
+    // 3-1: Like Terms Rectangle Join Lab (p.81) — Smooth Glide & Direct Drag Merge
     u3_liketerms_snack_lab(eng, ctx, area, st, isPreview) {
       const compact = area.h < 190;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(78, area.h - footH - (footH ? 8 : 0));
       fillStrokeBox(ctx, area.x, area.y, area.w, bodyH, 12, P.surface, P.borderLight, 1.3);
 
-      const gap = st.joined ? 0 : 18;
-      const w1 = Math.min(72, area.w * 0.2), w2 = Math.min(180, area.w * 0.48);
+      const maxGap = compact ? 22 : 38;
+      const t = (st.dragT != null)
+        ? st.dragT
+        : (window.rbMotion ? window.rbMotion.follow('u3_31_join', st.joined ? 1 : 0, 480, 'outBack', isPreview) : (st.joined ? 1 : 0));
+      const gap = Math.max(0, (1 - Math.min(1.06, t)) * maxGap);
+      const w1 = Math.min(76, area.w * 0.21), w2 = Math.min(184, area.w * 0.47);
       const sx = area.x + (area.w - w1 - w2 - gap) / 2;
-      const ry = area.y + (compact ? 12 : 24);
-      const rh = Math.max(32, bodyH - (compact ? 48 : 74));
-      fillStrokeBox(ctx, sx, ry, w1, rh, 5, P.primarySoft, P.primary, 1.6);
-      drawStr(ctx, sx + w1 / 2, ry + rh / 2, '2x', 14, P.primaryDark, 'center', '800');
-      fillStrokeBox(ctx, sx + w1 + gap, ry, w2, rh, 5, P.emeraldSoft, P.emerald, 1.6);
-      drawStr(ctx, sx + w1 + gap + w2 / 2, ry + rh / 2, '5x', 14, P.emeraldDark, 'center', '800');
-      drawStr(ctx, sx - 12, ry + rh / 2, 'x', 12, P.ink, 'right', '800');
+      const ry = area.y + (compact ? 14 : 34);
+      const rh = Math.max(32, bodyH - (compact ? 48 : 86));
 
-      drawBtn(eng, ctx, area.x + area.w / 2 - 88, area.y + bodyH - 30, 176, 24, st.joined ? '다시 나누어 보기 (2x + 5x)' : '직사각형 붙이기 → (2+5)x', {
-        active: !!st.joined, size: 10.6, onClick: () => { st.joined = !st.joined; }
+      fillStrokeBox(ctx, sx, ry, w1, rh, 5, P.primarySoft, P.primary, 1.8);
+      drawStr(ctx, sx + w1 / 2, ry + rh / 2, '2x', 15, P.primaryDark, 'center', '800');
+
+      const r2x = sx + w1 + gap;
+      fillStrokeBox(ctx, r2x, ry, w2, rh, 5, P.emeraldSoft, P.emerald, 1.8);
+      drawStr(ctx, r2x + w2 / 2, ry + rh / 2, '5x', 15, P.emeraldDark, 'center', '800');
+      drawStr(ctx, sx - 12, ry + rh / 2, 'x', 13, P.ink, 'right', '800');
+
+      if (!compact) {
+        if (t < 0.65) {
+          drawStr(ctx, sx + w1 + gap / 2, ry + rh / 2, '+', 16, P.sub, 'center', '800');
+          drawStr(ctx, sx + w1 / 2, ry - 13, '가로 2', 11.4, P.primaryDark, 'center', '800');
+          drawStr(ctx, r2x + w2 / 2, ry - 13, '가로 5 (← 끌어서 합치기)', 11.4, P.emeraldDark, 'center', '800');
+        } else {
+          ctx.save();
+          ctx.globalAlpha = Math.min(1, (t - 0.55) / 0.45);
+          drawStr(ctx, sx + (w1 + w2) / 2, ry - 14, '합쳐진 가로: (2 + 5) = 7  →  전체 넓이 = 7x', 12.4, P.emeraldDark, 'center', '800');
+          ctx.restore();
+        }
+      }
+
+      if (!isPreview) {
+        const hx = Math.max(area.x + 2, r2x);
+        const hw = Math.max(12, Math.min(area.x + area.w - 2 - hx, w2));
+        eng.addHit({
+          x: hx, y: ry, w: hw, h: rh, draggable: true, role: 'drag_5x_tile',
+          onDrag: (mx) => {
+            const targetStart = sx + w1;
+            const rawGap = Math.max(0, Math.min(maxGap, (mx - w2 / 2) - targetStart));
+            st.dragT = 1 - rawGap / maxGap;
+          },
+          onDrop: () => {
+            const shouldJoin = st.dragT != null ? st.dragT >= 0.45 : !st.joined;
+            st.dragT = null;
+            st.joined = shouldJoin;
+            if (window.rbMotion && shouldJoin) {
+              window.rbMotion.burst(sx + w1, ry + rh / 2, P.emerald, '2x + 5x = 7x 결합!');
+            }
+          }
+        });
+      }
+
+      drawBtn(eng, ctx, area.x + area.w / 2 - 96, area.y + bodyH - 30, 192, 24, st.joined ? '다시 나누어 보기 (2x + 5x)' : '직사각형 붙이기 → (2+5)x', {
+        active: !!st.joined, size: 10.6, role: 'join_liketerms_btn',
+        onClick: () => {
+          st.dragT = null;
+          st.joined = !st.joined;
+          if (window.rbMotion && st.joined) {
+            window.rbMotion.burst(sx + w1, ry + rh / 2, P.emerald, '(2 + 5)x = 7x!');
+          }
+        }
       }, isPreview);
+      if (window.rbMotion) window.rbMotion.drawBursts(ctx, isPreview);
       if (footH > 0) drawFooter(ctx, area, area.y + bodyH + 8, footH, P.primarySoft, P.primaryBorder,
-        '동류항끼리는 계수끼리 더하거나 빼고 문자 부분을 그대로 붙이면 간단히 정리됩니다!', P.primaryDark, isPreview);
+        '동류항끼리는 높이가 같은 직사각형을 붙이듯 계수끼리 더하거나 빼서 정리합니다!', P.primaryDark, isPreview);
     },
 
-    // 3-2: Parenthesis Flip & Hyunwoo Common-Denominator Error Lab (p.82)
+    // 3-2: Parenthesis Flip & Hyunwoo Common-Denominator Error Lab (p.82) — Animated Sign-Flip Wave
     u3_addsub_hyunwoo_lab(eng, ctx, area, st, isPreview) {
       const sub = drawTabBar(eng, ctx, area, ['① 괄호 앞 (-) 부호 반전', '② 생각 나누기 · 현우 풀이 오류'], st.tabIdx || 0, (i) => { st.tabIdx = i; }, isPreview);
-      const footH = sub.compact ? 0 : 28;
+      const compact = sub.compact || sub.h < 155;
+      const footH = compact ? 0 : 28;
       const bodyH = Math.max(66, sub.h - footH - (footH ? 6 : 0));
       fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
 
       if ((st.tabIdx || 0) === 0) {
-        drawStr(ctx, sub.x + sub.w / 2, sub.y + bodyH * 0.36, '예제:  (2x - 3) - (x - 4)  =  2x - 3 - x + 4', 15, P.primaryDark, 'center', '800', sub.w - 22);
-        drawStr(ctx, sub.x + sub.w / 2, sub.y + bodyH * 0.7, '주의! -(x - 4) 에서 -(-4) = +4 로 부호가 반전됩니다!', 12, P.roseDark, 'center', '800', sub.w - 22);
-        if (!isPreview) eng.addHit({ x: sub.x, y: sub.y, w: sub.w, h: bodyH, onClick: () => { st.tabIdx = 1; } });
+        if (st.flipped == null) st.flipped = false;
+        const p = window.rbMotion ? window.rbMotion.follow('u3_32_flip', st.flipped ? 1 : 0, 620, 'inOutCubic', isPreview) : (st.flipped ? 1 : 0);
+        const cx = sub.x + sub.w / 2;
+        const rowY = sub.y + (compact ? bodyH * 0.44 : bodyH * 0.45);
+        const th = compact ? 26 : 36;
+
+        // First group: 2x - 3
+        const g1X = cx - (compact ? 118 : 136);
+        fillStrokeBox(ctx, g1X - 48, rowY - th / 2, 96, th, 8, '#ffffff', P.border, 1.3);
+        drawStr(ctx, g1X, rowY, p > 0.5 ? '2x - 3' : '(2x - 3)', compact ? 12 : 14.5, P.ink, 'center', '800');
+
+        // Minus distributor sign badge
+        const minusX = cx - (compact ? 42 : 48);
+        if (p < 0.85) {
+          ctx.save();
+          ctx.globalAlpha = Math.max(0.18, 1 - p * 0.85);
+          fillStrokeBox(ctx, minusX - 16, rowY - 15, 32, 30, 8, P.roseSoft, P.rose, 1.8);
+          drawStr(ctx, minusX, rowY, '−', 17, P.roseDark, 'center', '800');
+          ctx.restore();
+        }
+
+        // Two inner terms inside -( +x  -4 ) undergoing 3D sign-flip!
+        const t1X = cx + (compact ? 22 : 30);
+        const t2X = cx + (compact ? 96 : 114);
+        if (p < 0.5) {
+          drawStr(ctx, t1X - 38, rowY, '(', 18, P.sub, 'center', '800');
+          drawStr(ctx, t2X + 38, rowY, ')', 18, P.sub, 'center', '800');
+        }
+
+        const f1 = Math.min(1, Math.max(0, p / 0.72));
+        const f2 = Math.min(1, Math.max(0, (p - 0.22) / 0.78));
+        if (window.rbMotion && p > 0.02) {
+          window.rbMotion.drawPartialQuad(ctx, minusX, rowY - 16, (minusX + t1X) / 2, rowY - (compact ? 30 : 44), t1X, rowY - th / 2 - 2, f1, { color: P.rose, lw: 2.2 });
+          window.rbMotion.drawPartialQuad(ctx, minusX + 4, rowY - 16, (minusX + t2X) / 2, rowY - (compact ? 38 : 58), t2X, rowY - th / 2 - 2, f2, { color: P.rose, lw: 2.2 });
+          window.rbMotion.drawFlipToken(ctx, t1X, rowY, 58, th, f1,
+            { text: '+x', bg: P.primarySoft, border: P.primary, color: P.primaryDark },
+            { text: '−x', bg: P.roseSoft, border: P.rose, color: P.roseDark },
+            { fontSize: compact ? 12 : 14.5, liftPx: 7 });
+          window.rbMotion.drawFlipToken(ctx, t2X, rowY, 58, th, f2,
+            { text: '−4', bg: P.roseSoft, border: P.rose, color: P.roseDark },
+            { text: '+4', bg: P.emeraldSoft, border: P.emerald, color: P.emeraldDark },
+            { fontSize: compact ? 12 : 14.5, liftPx: 7 });
+        } else {
+          fillStrokeBox(ctx, t1X - 29, rowY - th / 2, 58, th, 8, P.primarySoft, P.primary, 1.6);
+          drawStr(ctx, t1X, rowY, '+x', compact ? 12 : 14.5, P.primaryDark, 'center', '800');
+          fillStrokeBox(ctx, t2X - 29, rowY - th / 2, 58, th, 8, P.roseSoft, P.rose, 1.6);
+          drawStr(ctx, t2X, rowY, '−4', compact ? 12 : 14.5, P.roseDark, 'center', '800');
+        }
+
+        const btnH = compact ? 22 : 28;
+        drawBtn(eng, ctx, cx - 104, sub.y + bodyH - btnH - (compact ? 3 : 8), 208, btnH,
+          st.flipped ? '괄호 풀기 전으로 되돌리기' : '괄호 앞 (−) 분배 → 부호 반전!', {
+            active: !st.flipped, bg: st.flipped ? '#ffffff' : P.rose, border: P.roseDark,
+            color: st.flipped ? P.roseDark : '#ffffff', size: compact ? 10 : 11, role: 'paren_flip_btn',
+            onClick: () => {
+              st.flipped = !st.flipped;
+              if (window.rbMotion && st.flipped) window.rbMotion.burst(t2X, rowY, P.emerald, '−(−4) = +4!');
+            }
+          }, isPreview);
+        if (window.rbMotion) window.rbMotion.drawBursts(ctx, isPreview);
         if (footH > 0) drawFooter(ctx, area, sub.y + bodyH + 6, footH, P.primarySoft, P.primaryBorder,
-          '괄호 앞에 음의 부호가 있을 때는 괄호 안 모든 항의 부호를 반대로 바꾸세요!', P.primaryDark, isPreview);
+          '괄호 앞 (−)가 안쪽 모든 항으로 날아가 (+x → −x), (−4 → +4)로 부호를 모두 뒤집습니다!', P.primaryDark, isPreview);
       } else {
         drawStr(ctx, sub.x + sub.w / 2, sub.y + bodyH * 0.32, '현우:  (x+1)/2 - (x-2)/3  =  (3x+3 - 2x - 4) / 6  ← 오류!', 13.5, P.roseDark, 'center', '800', sub.w - 20);
         drawStr(ctx, sub.x + sub.w / 2, sub.y + bodyH * 0.68, '바른 통분:  { 3(x+1) - 2(x-2) } / 6  →  -2×(-2) = +4!', 13.5, P.emeraldDark, 'center', '800', sub.w - 20);
@@ -4731,27 +5214,81 @@ async function sendRemoteHintToSelectedStudent() {
         'x 손잡이를 -3부터 +3까지 움직여 보세요. 항등식은 양변을 정리하면 완전히 같은 식이 됩니다!', P.primaryDark, isPreview);
     },
 
-    // 4-4: 4 Properties of Equality Balance Scale Lab (p.88~89)
+    // 4-4: 4 Properties of Equality Balance Scale Lab (p.88~89) — 2-Beat Tilt & Damped Spring Equilibrium
     u3_balance_props_lab(eng, ctx, area, st, isPreview) {
       if (st.opIdx == null) st.opIdx = 0;
       const ops = [
-        { btn: '기본 a = b', left: 'a', right: 'b', rule: '원래 등식: a = b (양팔 저울 수평)' },
-        { btn: '① 양변 +2', left: 'a + 2', right: 'b + 2', rule: '① 양변에 같은 수 c를 더해도 등식은 성립 (a+c = b+c)' },
-        { btn: '② 양변 -2', left: 'a - 2', right: 'b - 2', rule: '② 양변에서 같은 수 c를 빼도 등식은 성립 (a-c = b-c)' },
-        { btn: '③ 양변 ×2', left: '2a', right: '2b', rule: '③ 양변에 같은 수 c를 곱해도 등식은 성립 (ac = bc)' },
-        { btn: '④ 양변 ÷2', left: 'a / 2', right: 'b / 2', rule: '④ 양변을 0이 아닌 같은 수 c로 나누어도 성립 (a/c = b/c)' }
+        { btn: '기본 a = b', left: 'a', right: 'b', badge: '', tiltDir: 0, rule: '원래 등식: a = b (양팔 저울 수평)' },
+        { btn: '① 양변 +2', left: 'a + 2', right: 'b + 2', badge: '+2', tiltDir: -1, rule: '① 좌변에 +2를 올리면 기울어지고, 우변에도 +2를 올려야 다시 수평이 됩니다!' },
+        { btn: '② 양변 -2', left: 'a - 2', right: 'b - 2', badge: '−2', tiltDir: 1, rule: '② 좌변에서 2를 빼면 기울어지고, 우변에서도 2를 빼야 다시 수평이 됩니다!' },
+        { btn: '③ 양변 ×2', left: '2a', right: '2b', badge: '×2', tiltDir: -1, rule: '③ 좌변을 2배 하면 기울어지고, 우변도 똑같이 2배 해야 수평이 유지됩니다!' },
+        { btn: '④ 양변 ÷2', left: 'a / 2', right: 'b / 2', badge: '÷2', tiltDir: 1, rule: '④ 좌변을 2로 나누면 기울어지고, 우변도 0이 아닌 2로 나누어야 수평이 됩니다!' }
       ];
-      const sub = drawTabBar(eng, ctx, area, ops.map((o) => o.btn), st.opIdx, (i) => { st.opIdx = i; }, isPreview);
+      const sub = drawTabBar(eng, ctx, area, ops.map((o) => o.btn), st.opIdx, (i) => {
+        st.opIdx = i;
+        if (i > 0 && window.rbMotion) window.rbMotion.trigger('u3_44_seq', 860, 'linear');
+      }, isPreview);
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 8 : 0));
       const cur = ops[st.opIdx] || ops[0];
 
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.emeraldSoft, P.emeraldBorder, 1.3);
+      const running = window.rbMotion && window.rbMotion.isRunning('u3_44_seq');
+      const seq = running ? window.rbMotion.prog('u3_44_seq', 1, isPreview) : 1;
+      let tilt = 0;
+      let leftTxt = cur.left;
+      let rightTxt = cur.right;
+      let balanced = true;
+
+      if (cur.tiltDir !== 0 && seq < 0.995) {
+        if (seq < 0.44) {
+          const u = seq / 0.44;
+          tilt = cur.tiltDir * 0.16 * Math.sin(u * Math.PI * 0.5);
+          rightTxt = 'b';
+          balanced = false;
+        } else {
+          const u = (seq - 0.44) / 0.56;
+          tilt = cur.tiltDir * 0.16 * Math.cos(u * Math.PI * 2.2) * Math.exp(-3.8 * u);
+          balanced = Math.abs(tilt) < 0.035;
+        }
+      }
+
+      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, balanced ? P.emeraldSoft : P.amberSoft, balanced ? P.emeraldBorder : P.amberBorder, 1.3);
       const cx = sub.x + sub.w / 2;
-      drawStr(ctx, cx, sub.y + (compact ? 16 : Math.max(36, bodyH * 0.18)), `${cur.left}  =  ${cur.right}`, compact ? 14 : 20, P.emeraldDark, 'center', '800');
+      const headTxt = balanced
+        ? `${leftTxt}  =  ${rightTxt}`
+        : `좌변 먼저 ${cur.badge} 적용 중:  ${leftTxt}  ≠  ${rightTxt} (기울어짐!)`;
+      drawStr(ctx, cx, sub.y + (compact ? 16 : Math.max(30, bodyH * 0.16)), headTxt, compact ? 13 : 17.5, balanced ? P.emeraldDark : P.amberDark, 'center', '800', sub.w - 24);
+
       const scaleY = sub.y + (compact ? bodyH * 0.64 : bodyH * 0.58);
-      VecArt.drawBalanceScale(ctx, cx, scaleY, Math.min(sub.w - 32, 400), 0, cur.left, cur.right, true);
+      const span = Math.min(sub.w - 32, 400);
+      VecArt.drawBalanceScale(ctx, cx, scaleY, span, tilt, leftTxt, rightTxt, balanced);
+
+      // Animated dropping operation badges onto Left pan (0..0.44) then Right pan (0.44..0.75)
+      if (!compact && cur.badge) {
+        const dropL = Math.min(1, seq / 0.36);
+        const dropR = seq < 0.44 ? 0 : Math.min(1, (seq - 0.44) / 0.34);
+        const lx = cx - span * 0.36, rx = cx + span * 0.36;
+        const drawOpPill = (px, py, prog, col, bg) => {
+          if (prog <= 0.02) return;
+          ctx.save();
+          ctx.globalAlpha = Math.min(1, prog * 1.4);
+          const yOff = (1 - prog) * -28;
+          fillStrokeBox(ctx, px - 24, py + yOff - 12, 48, 24, 12, bg, col, 1.7);
+          drawStr(ctx, px, py + yOff, cur.badge, 12, col, 'center', '800');
+          ctx.restore();
+        };
+        drawOpPill(lx, scaleY - 54, dropL, P.primaryDark, P.primarySoft);
+        drawOpPill(rx, scaleY - 54, dropR, P.emeraldDark, P.emeraldSoft);
+
+        drawBtn(eng, ctx, sub.x + sub.w - 116, sub.y + 10, 104, 24, '모션 다시 보기 ↻', {
+          active: false, size: 10.2, role: 'bal_prop_replay',
+          onClick: () => {
+            if (st.opIdx === 0) st.opIdx = 1;
+            if (window.rbMotion) window.rbMotion.trigger('u3_44_seq', 860, 'linear');
+          }
+        }, isPreview);
+      }
 
       if (footH > 0) drawFooter(ctx, sub, sub.y + bodyH + 8, footH, P.primarySoft, P.primaryBorder,
         cur.rule, P.primaryDark, isPreview);
@@ -4882,46 +5419,62 @@ async function sendRemoteHintToSelectedStudent() {
         'a = b 값을 여러 수로 바꿔 보며 양변에 똑같은 연산이 적용되었는지 직접 판단해 보세요!', P.primaryDark, isPreview);
     },
 
-    // 4-8: Check 3.4 #4 Transform -3x + 6 = -3(y - 1) -> x = y + □ (p.90)
+    // 4-8: Check 3.4 #4 Transform -3x + 6 = -3(y - 1) -> x = y + □ (p.90) — Animated Stage Cascade
     u3_c34_4_xy_lab(eng, ctx, area, st, isPreview) {
       if (st.stepIdx == null) st.stepIdx = 0;
       const stages = [
-        { btn: '원래 식', eq: '-3x + 6  =  -3(y - 1)', desc: '양변이 모두 -3의 배수 꼴임을 관찰하세요.' },
-        { btn: '1단계: 양변 ÷(-3)', eq: '(-3x + 6) ÷ (-3)  =  -3(y - 1) ÷ (-3)', desc: '좌변은 x - 2, 우변은 y - 1로 간단해집니다.' },
-        { btn: '2단계: 양변 +2', eq: '(x - 2) + 2  =  (y - 1) + 2', desc: '우변의 상수항 (-1) + 2를 계산해 □ 값을 구하세요!' }
+        { btn: '원래 식', badge: '출발', eq: '-3x + 6  =  -3(y - 1)', desc: '양변이 모두 -3의 배수 꼴임을 관찰하세요.' },
+        { btn: '1단계: 양변 ÷(-3)', badge: '÷ (−3)', eq: 'x - 2  =  y - 1', desc: '양변을 똑같이 -3으로 나누어 좌변은 x - 2, 우변은 y - 1이 됩니다!' },
+        { btn: '2단계: 양변 +2', badge: '+ 2 (소거)', eq: '(x - 2) + 2  =  (y - 1) + 2', desc: '좌변의 -2가 소거되어 x만 남고, 우변 (-1) + 2를 계산해 □를 구하세요!' }
       ];
-      const sub = drawTabBar(eng, ctx, area, stages.map((s) => s.btn), st.stepIdx, (i) => { st.stepIdx = i; }, isPreview);
+      const sub = drawTabBar(eng, ctx, area, stages.map((s) => s.btn), st.stepIdx, (i) => {
+        st.stepIdx = i;
+        if (window.rbMotion) window.rbMotion.trigger('u3_48_step', 520, 'outBack');
+      }, isPreview);
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 8 : 0));
       const cur = stages[st.stepIdx] || stages[0];
+      const p = window.rbMotion ? window.rbMotion.prog('u3_48_step', 1, isPreview) : 1;
 
       fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.primarySoft, P.primaryBorder, 1.4);
       const cx = sub.x + sub.w / 2;
-      drawStr(ctx, cx, sub.y + bodyH * 0.25, `현재 단계: ${cur.btn}`, compact ? 11 : 12.6, P.primaryDark, 'center', '800');
-      fillStrokeBox(ctx, sub.x + 18, sub.y + bodyH * 0.38, sub.w - 36, Math.max(32, bodyH * 0.32), 10, '#ffffff', P.primary, 1.5);
-      drawStr(ctx, cx, sub.y + bodyH * 0.54, cur.eq, compact ? 11.4 : 14.5, P.ink, 'center', '800', sub.w - 50);
-      drawStr(ctx, cx, sub.y + bodyH * 0.84, cur.desc, compact ? 10 : 11.6, P.sub, 'center', '700', sub.w - 24);
+      drawStr(ctx, cx, sub.y + bodyH * 0.22, `현재 단계: ${cur.btn}`, compact ? 11 : 12.6, P.primaryDark, 'center', '800');
+
+      const ySlide = (1 - Math.min(1, p)) * -14;
+      ctx.save();
+      ctx.globalAlpha = Math.max(0.25, Math.min(1, p));
+      fillStrokeBox(ctx, sub.x + 18, sub.y + bodyH * 0.36 + ySlide, sub.w - 36, Math.max(32, bodyH * 0.34), 10, '#ffffff', P.primary, 1.7);
+      drawStr(ctx, cx, sub.y + bodyH * 0.53 + ySlide, cur.eq, compact ? 11.8 : 15.2, P.ink, 'center', '800', sub.w - 50);
+      if (!compact && st.stepIdx > 0) {
+        fillStrokeBox(ctx, sub.x + 26, sub.y + bodyH * 0.36 + ySlide - 12, 74, 22, 11, P.emeraldSoft, P.emerald, 1.5);
+        drawStr(ctx, sub.x + 63, sub.y + bodyH * 0.36 + ySlide - 1, `양변 ${cur.badge}`, 10.6, P.emeraldDark, 'center', '800');
+      }
+      ctx.restore();
+      drawStr(ctx, cx, sub.y + bodyH * 0.85, cur.desc, compact ? 10 : 11.8, P.sub, 'center', '700', sub.w - 24);
 
       if (footH > 0) drawFooter(ctx, sub, sub.y + bodyH + 8, footH, P.amberSoft, P.amberBorder,
         '등식의 성질을 두 번 차례로 적용해 x = y + □ 꼴의 □를 찾아보세요!', P.amberDark, isPreview);
     },
 
-    // 4-9: Check 3.4 #5 Solve 4 Equations Using Equality Properties (p.90)
+    // 4-9: Check 3.4 #5 Solve 4 Equations Using Equality Properties (p.90) — Smooth 2-Card Reveal
     u3_c34_5_solve_lab(eng, ctx, area, st, isPreview) {
       if (st.tabIdx == null) st.tabIdx = 0;
       if (st.hintLv == null) st.hintLv = 0;
       const probs = [
-        { lbl: '(1)', eq: '7 + x = 10', s1: '양변에서 7을 빼기 (-7)', s2: 'x = 10 - 7 계산하기' },
-        { lbl: '(2)', eq: '2x + 6 = 0', s1: '양변에서 6을 빼기 (-6)', s2: '양변을 2로 나누기 (÷2)' },
-        { lbl: '(3)', eq: '3x - 9 = -6', s1: '양변에 9를 더하기 (+9)', s2: '양변을 3으로 나누기 (÷3)' },
-        { lbl: '(4)', eq: '2 - x/3 = 1/3', s1: '양변에서 2를 빼기 (-2)', s2: '양변에 -3을 곱하기 (×(-3))' }
+        { lbl: '(1)', eq: '7 + x = 10', s1: '양변에서 7 빼기 (−7)', s2: 'x = 10 − 7 계산하기' },
+        { lbl: '(2)', eq: '2x + 6 = 0', s1: '양변에서 6 빼기 (−6)', s2: '양변을 2로 나누기 (÷2)' },
+        { lbl: '(3)', eq: '3x - 9 = -6', s1: '양변에 9 더하기 (+9)', s2: '양변을 3으로 나누기 (÷3)' },
+        { lbl: '(4)', eq: '2 - x/3 = 1/3', s1: '양변에서 2 빼기 (−2)', s2: '양변에 −3 곱하기 (×(−3))' }
       ];
       const sub = drawTabBar(eng, ctx, area, probs.map((p) => p.lbl), st.tabIdx, (i) => { st.tabIdx = i; st.hintLv = 0; }, isPreview);
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 8 : 0));
       const cur = probs[st.tabIdx] || probs[0];
+
+      const p1 = window.rbMotion ? window.rbMotion.follow('u3_49_1_' + st.tabIdx, st.hintLv >= 1 ? 1 : 0, 420, 'outBack', isPreview) : (st.hintLv >= 1 ? 1 : 0);
+      const p2 = window.rbMotion ? window.rbMotion.follow('u3_49_2_' + st.tabIdx, st.hintLv >= 2 ? 1 : 0, 420, 'outBack', isPreview) : (st.hintLv >= 2 ? 1 : 0);
 
       fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
       const cx = sub.x + sub.w / 2;
@@ -4930,23 +5483,32 @@ async function sendRemoteHintToSelectedStudent() {
       const cardY = sub.y + (compact ? 32 : 54);
       const cardH = Math.max(30, bodyH - (compact ? 68 : 108));
       const bw = (sub.w - 32) / 2;
-      fillStrokeBox(ctx, sub.x + 12, cardY, bw, cardH, 9, st.hintLv >= 1 ? P.primarySoft : '#ffffff', st.hintLv >= 1 ? P.primary : P.borderLight, 1.4);
-      drawStr(ctx, sub.x + 12 + bw / 2, cardY + cardH * 0.32, '1단계 성질', 10.6, P.primaryDark, 'center', '800');
-      drawStr(ctx, sub.x + 12 + bw / 2, cardY + cardH * 0.68, st.hintLv >= 1 ? cur.s1 : '버튼 클릭해 확인', compact ? 9.8 : 11.4, P.ink, 'center', '700', bw - 10);
 
-      fillStrokeBox(ctx, sub.x + 20 + bw, cardY, bw, cardH, 9, st.hintLv >= 2 ? P.emeraldSoft : '#ffffff', st.hintLv >= 2 ? P.emerald : P.borderLight, 1.4);
-      drawStr(ctx, sub.x + 20 + bw + bw / 2, cardY + cardH * 0.32, '2단계 성질', 10.6, P.emeraldDark, 'center', '800');
-      drawStr(ctx, sub.x + 20 + bw + bw / 2, cardY + cardH * 0.68, st.hintLv >= 2 ? cur.s2 : '버튼 클릭해 확인', compact ? 9.8 : 11.4, P.ink, 'center', '700', bw - 10);
+      if (window.rbMotion) {
+        window.rbMotion.drawFlipToken(ctx, sub.x + 12 + bw / 2, cardY + cardH / 2, bw, cardH, Math.min(1, Math.max(0, p1)),
+          { text: '1단계 성질 (클릭)', bg: '#ffffff', border: P.borderLight, color: P.muted },
+          { text: `1단계: ${cur.s1}`, bg: P.primarySoft, border: P.primary, color: P.primaryDark },
+          { fontSize: compact ? 10 : 12, liftPx: 5 });
+        window.rbMotion.drawFlipToken(ctx, sub.x + 20 + bw * 1.5, cardY + cardH / 2, bw, cardH, Math.min(1, Math.max(0, p2)),
+          { text: '2단계 성질 (클릭)', bg: '#ffffff', border: P.borderLight, color: P.muted },
+          { text: `2단계: ${cur.s2}`, bg: P.emeraldSoft, border: P.emerald, color: P.emeraldDark },
+          { fontSize: compact ? 10 : 12, liftPx: 5 });
+      } else {
+        fillStrokeBox(ctx, sub.x + 12, cardY, bw, cardH, 9, st.hintLv >= 1 ? P.primarySoft : '#ffffff', P.primary, 1.4);
+        drawStr(ctx, sub.x + 12 + bw / 2, cardY + cardH / 2, st.hintLv >= 1 ? cur.s1 : '1단계 확인', 11.4, P.ink, 'center', '700', bw - 10);
+        fillStrokeBox(ctx, sub.x + 20 + bw, cardY, bw, cardH, 9, st.hintLv >= 2 ? P.emeraldSoft : '#ffffff', P.emerald, 1.4);
+        drawStr(ctx, sub.x + 20 + bw * 1.5, cardY + cardH / 2, st.hintLv >= 2 ? cur.s2 : '2단계 확인', 11.4, P.ink, 'center', '700', bw - 10);
+      }
 
       const btnH = compact ? 25 : 32;
       const btnY = sub.y + bodyH - btnH - (compact ? 5 : 10);
-      drawBtn(eng, ctx, cx - 105, btnY, 210, btnH, st.hintLv < 2 ? `다음 풀이 전략 보기 (${st.hintLv}/2)` : '전략 가리기', {
+      drawBtn(eng, ctx, cx - 105, btnY, 210, btnH, st.hintLv < 2 ? `다음 풀이 성질 뒤집기 (${st.hintLv}/2)` : '카드 다시 덮기 ↺', {
         active: st.hintLv < 2, role: 'step_hint',
         onClick: () => { st.hintLv = (st.hintLv + 1) % 3; }
       }, isPreview);
 
       if (footH > 0) drawFooter(ctx, sub, sub.y + bodyH + 8, footH, P.primarySoft, P.primaryBorder,
-        '상수항을 먼저 없애고, x의 계수로 나누거나 곱해 x = (수) 꼴로 정리하세요!', P.primaryDark, isPreview);
+        '상수항을 먼저 소거하고, x의 계수로 나누거나 곱해 x = (수) 꼴로 정리하세요!', P.primaryDark, isPreview);
     },
 
     // 4-10: Think Wider 3-Scale Cone/Sphere/Cylinder Balance Puzzle (p.90)
@@ -5030,34 +5592,43 @@ async function sendRemoteHintToSelectedStudent() {
     // TAB 5: 3.5 일차방정식의 풀이 (12 Modes, p.91 ~ p.99)
     // =====================================================================
 
-    // 5-1: Term Transposition Hurdle Jump Lab (p.91~92)
+    // 5-1: Signature Interactive Term Transposition Lab — Direct Token Drag + '=' Portal 3D Flip + Equality X-Ray
     u3_trans_hurdle_lab(eng, ctx, area, st, isPreview) {
       if (st.tabIdx == null) st.tabIdx = 0;
       if (st.jumped == null) st.jumped = false;
+      if (st.xray == null) st.xray = false;
       const modes = [
         {
           btn: '예시: 4x = -x + 5',
-          beforeL: '4x', beforeR: '-x  +  5',
-          moving: '-x', flipped: '+x', dir: 'R2L',
-          afterL: '4x  +  x', afterR: '5',
-          note: '우변의 -x가 등호(=) 허들을 넘으면 부호가 바뀌어 +x가 됩니다!'
+          anchorL: '4x', anchorR: '+ 5', anchorRAfter: '5',
+          tokens: [
+            { dir: 'R2L', orig: '−x', flipped: '+ x', inv: '+x', origCol: P.roseDark, origBg: P.roseSoft, origBd: P.rose, flipCol: P.emeraldDark, flipBg: P.emeraldSoft, flipBd: P.emerald, arcSign: -1 }
+          ],
+          note: '우변의 [−x] 카드를 직접 왼쪽으로 끌거나 버튼을 눌러 등호(=) 관문을 통과시켜 보세요!'
         },
         {
           btn: '문제 1(1): 2x - 5 = 9',
-          beforeL: '2x  [-5]', beforeR: '9',
-          moving: '-5', flipped: '+?', dir: 'L2R',
-          afterL: '2x', afterR: '9  +  (부호 반전!)',
-          note: '좌변의 -5를 우변으로 이항할 때 부호가 어떻게 바뀌는지 써 보세요!'
+          anchorL: '2x', anchorR: '9', anchorRAfter: '9',
+          tokens: [
+            { dir: 'L2R', orig: '−5', flipped: '+ □', inv: '+5', origCol: P.roseDark, origBg: P.roseSoft, origBd: P.rose, flipCol: P.emeraldDark, flipBg: P.emeraldSoft, flipBd: P.emerald, arcSign: -1 }
+          ],
+          note: '좌변의 [−5] 카드를 등호(=) 너머 우변으로 끌어 넘길 때 부호가 어떻게 뒤집히는지 확인하세요!'
         },
         {
           btn: '문제 1(2): 3x + 4 = -x + 8',
-          beforeL: '3x  [+4]', beforeR: '[-x]  +  8',
-          moving: '+4 / -x', flipped: '부호 반전', dir: 'BOTH',
-          afterL: '3x  +  (?항)', afterR: '8  -  (?항)',
-          note: 'x항은 좌변으로, 상수항은 우변으로 각각 부호를 바꾸어 옮겨 보세요!'
+          anchorL: '3x', anchorR: '+ 8', anchorRAfter: '8',
+          tokens: [
+            { dir: 'R2L', orig: '−x', flipped: '+ □x', inv: '+x', origCol: P.roseDark, origBg: P.roseSoft, origBd: P.rose, flipCol: P.primaryDark, flipBg: P.primarySoft, flipBd: P.primary, arcSign: -1 },
+            { dir: 'L2R', orig: '+4', flipped: '− □', inv: '−4', origCol: P.primaryDark, origBg: P.primarySoft, origBd: P.primary, flipCol: P.roseDark, flipBg: P.roseSoft, flipBd: P.rose, arcSign: 1 }
+          ],
+          note: '문자항(−x)은 좌변으로, 상수항(+4)은 우변으로 등호(=) 관문을 넘으며 각각 부호가 반전됩니다!'
         }
       ];
-      const sub = drawTabBar(eng, ctx, area, modes.map((m) => m.btn), st.tabIdx, (i) => { st.tabIdx = i; st.jumped = false; }, isPreview);
+
+      const sub = drawTabBar(eng, ctx, area, modes.map((m) => m.btn), st.tabIdx, (i) => {
+        st.tabIdx = i; st.jumped = false; st.dragT = null;
+        if (window.rbMotion) window.rbMotion.snap('u3_51_t_' + i, 0);
+      }, isPreview);
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(80, sub.h - footH - (footH ? 8 : 0));
@@ -5065,59 +5636,235 @@ async function sendRemoteHintToSelectedStudent() {
 
       fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
       const cx = sub.x + sub.w / 2;
-      const laneY = sub.y + (compact ? bodyH * 0.56 : bodyH * 0.54);
+      const laneY = sub.y + (compact ? bodyH * 0.48 : bodyH * 0.50);
 
-      // Center Hurdle (=)
-      ctx.strokeStyle = P.amber; ctx.lineWidth = 3;
-      ctx.beginPath(); ctx.moveTo(cx, laneY - (compact ? 22 : 34)); ctx.lineTo(cx, laneY + 14); ctx.stroke();
-      fillStrokeBox(ctx, cx - 18, laneY - 14, 36, 26, 7, P.amberSoft, P.amber, 1.8);
-      drawStr(ctx, cx, laneY - 1, '=', 16, P.amberDark, 'center', '800');
+      // Top X-ray causal toggle (shows WHY transposition flips sign via equality cancellation!)
+      if (!compact) {
+        drawBtn(eng, ctx, sub.x + sub.w - 156, sub.y + 8, 144, 24,
+          st.xray ? '원리 X-ray 켜짐 (소거)' : '원리 보기: 등식의 성질', {
+            active: !!st.xray, bg: st.xray ? P.purple : '#ffffff', border: st.xray ? P.purple : P.border,
+            color: st.xray ? '#ffffff' : P.sub, size: 10.2, role: 'trans_xray_toggle',
+            onClick: () => {
+              st.xray = !st.xray;
+              st.jumped = true;
+              if (window.rbMotion) {
+                window.rbMotion.snap('u3_51_t_' + st.tabIdx, 0);
+              }
+            }
+          }, isPreview);
+      }
 
-      // Left & Right side cards
-      const sideW = Math.min(180, (sub.w - 80) / 2);
-      const boxH = compact ? 30 : 40;
-      fillStrokeBox(ctx, cx - 28 - sideW, laneY - boxH / 2, sideW, boxH, 9, P.primarySoft, P.primaryBorder, 1.4);
-      drawStr(ctx, cx - 28 - sideW / 2, laneY, st.jumped ? cur.afterL : cur.beforeL, compact ? 11.4 : 13.6, P.primaryDark, 'center', '800', sideW - 10);
+      const tRaw = (st.dragT != null)
+        ? st.dragT
+        : (window.rbMotion ? window.rbMotion.follow('u3_51_t_' + st.tabIdx, st.jumped ? 1 : 0, st.xray ? 860 : 580, st.xray ? 'inOutCubic' : 'outBack', isPreview) : (st.jumped ? 1 : 0));
+      const t = Math.max(0, Math.min(1, tRaw));
 
-      fillStrokeBox(ctx, cx + 28, laneY - boxH / 2, sideW, boxH, 9, P.emeraldSoft, P.emeraldBorder, 1.4);
-      drawStr(ctx, cx + 28 + sideW / 2, laneY, st.jumped ? cur.afterR : cur.beforeR, compact ? 11.4 : 13.6, P.emeraldDark, 'center', '800', sideW - 10);
+      // Left & Right Equation Stage Zones
+      const zoneW = Math.min(198, (sub.w - 76) / 2);
+      const zoneH = compact ? 36 : 54;
+      const leftZoneX = cx - 28 - zoneW;
+      const rightZoneX = cx + 28;
+      fillStrokeBox(ctx, leftZoneX, laneY - zoneH / 2, zoneW, zoneH, 10, '#ffffff', P.primaryBorder, 1.4);
+      fillStrokeBox(ctx, rightZoneX, laneY - zoneH / 2, zoneW, zoneH, 10, '#ffffff', P.emeraldBorder, 1.4);
 
-      // Curved Hurdle Jump Arc
+      // Glowing Center '=' Portal Gate
+      const portalGlow = Math.sin(Math.PI * t);
       ctx.save();
-      ctx.strokeStyle = st.jumped ? P.rose : P.subtle;
-      ctx.lineWidth = st.jumped ? 2.6 : 1.6;
-      ctx.setLineDash(st.jumped ? [] : [5, 4]);
-      const arcTop = sub.y + (compact ? 8 : 16);
+      ctx.strokeStyle = portalGlow > 0.25 ? P.rose : P.amber;
+      ctx.lineWidth = 2.6 + portalGlow * 1.6;
+      ctx.setLineDash([4, 3]);
       ctx.beginPath();
-      ctx.moveTo(cx - sideW * 0.45 - 16, laneY - boxH / 2 - 2);
-      ctx.quadraticCurveTo(cx, arcTop, cx + sideW * 0.45 + 16, laneY - boxH / 2 - 2);
+      ctx.moveTo(cx, laneY - (compact ? 26 : 48));
+      ctx.lineTo(cx, laneY + (compact ? 22 : 42));
       ctx.stroke();
       ctx.restore();
-      drawHaloStr(ctx, cx, arcTop + (compact ? 8 : 14),
-        st.jumped ? `부호 반전! ${cur.moving} → ${cur.flipped}` : `이항 대상: ${cur.moving}`,
-        compact ? 10 : 11.6, st.jumped ? P.roseDark : P.sub, 'center', '800');
+      fillStrokeBox(ctx, cx - 18, laneY - 15, 36, 30, 8, portalGlow > 0.3 ? P.roseSoft : P.amberSoft, portalGlow > 0.3 ? P.rose : P.amber, 2);
+      drawStr(ctx, cx, laneY, '=', 17, portalGlow > 0.3 ? P.roseDark : P.amberDark, 'center', '800');
 
-      const btnH = compact ? 25 : 32;
-      drawBtn(eng, ctx, cx - 95, sub.y + bodyH - btnH - (compact ? 4 : 10), 190, btnH,
-        st.jumped ? '원래 자리로 되돌리기' : '이항 허들 점프!', {
+      // Anchor terms cleanly reflowing horizontally as tokens depart/arrive
+      const tokW = compact ? 54 : 68;
+      const tokH = compact ? 26 : 36;
+      const lOuterX = leftZoneX + zoneW * 0.27;
+      const lInnerX = leftZoneX + zoneW * 0.72;
+      const rInnerX = rightZoneX + zoneW * 0.28;
+      const rOuterX = rightZoneX + zoneW * 0.73;
+
+      // Anchor Left (always stays on left; shifts slightly center when its neighbor leaves)
+      const hasL2R = cur.tokens.some((tk) => tk.dir === 'L2R');
+      const hasR2L = cur.tokens.some((tk) => tk.dir === 'R2L');
+      const anchorLX = (hasL2R && !hasR2L) ? (lOuterX + (leftZoneX + zoneW * 0.5 - lOuterX) * t) : lOuterX;
+      const anchorRX = (hasR2L && !hasL2R) ? (rOuterX + (rightZoneX + zoneW * 0.5 - rOuterX) * t) : rOuterX;
+
+      fillStrokeBox(ctx, anchorLX - tokW * 0.42, laneY - tokH / 2, tokW * 0.84, tokH, 8, P.primarySoft, P.primaryBorder, 1.3);
+      drawStr(ctx, anchorLX, laneY, cur.anchorL, compact ? 12 : 14.5, P.primaryDark, 'center', '800');
+
+      const rDisp = (t > 0.65 && !hasL2R) ? cur.anchorRAfter : cur.anchorR;
+      fillStrokeBox(ctx, anchorRX - tokW * 0.44, laneY - tokH / 2, tokW * 0.88, tokH, 8, P.emeraldSoft, P.emeraldBorder, 1.3);
+      drawStr(ctx, anchorRX, laneY, rDisp, compact ? 12 : 14.5, P.emeraldDark, 'center', '800');
+
+      if (st.xray && !compact) {
+        // === CAUSAL X-RAY MODE: Add inverse to BOTH sides -> origin pair collides to 0! ===
+        const tk = cur.tokens[0];
+        const fromX = tk.dir === 'R2L' ? rInnerX : lInnerX;
+        const toX = tk.dir === 'R2L' ? lInnerX : rInnerX;
+        const dropP = Math.min(1, t / 0.45);
+        const cancelP = t < 0.48 ? 0 : Math.min(1, (t - 0.48) / 0.52);
+
+        // Origin term + dropping inverse colliding into 0!
+        if (cancelP < 0.96) {
+          ctx.save();
+          ctx.globalAlpha = 1 - cancelP;
+          const squeeze = cancelP * 12;
+          fillStrokeBox(ctx, fromX - tokW / 2, laneY - tokH / 2 + squeeze * 0.2, tokW, tokH, 8, tk.origBg, tk.origBd, 1.6);
+          drawStr(ctx, fromX, laneY, tk.orig, 13.5, tk.origCol, 'center', '800');
+          if (dropP > 0.05) {
+            const invY = laneY - 38 * (1 - dropP) - (1 - cancelP) * 26;
+            fillStrokeBox(ctx, fromX - tokW / 2, invY - 13, tokW, 26, 7, tk.flipBg, tk.flipBd, 1.6);
+            drawStr(ctx, fromX, invY, tk.inv, 12.2, tk.flipCol, 'center', '800');
+          }
+          ctx.restore();
+        }
+        if (cancelP > 0.25 && cancelP < 0.98) {
+          ctx.save();
+          ctx.globalAlpha = Math.sin(Math.PI * ((cancelP - 0.25) / 0.75));
+          drawHaloStr(ctx, fromX, laneY, '0 (소거!)', 13, P.roseDark, 'center', '800');
+          ctx.restore();
+        }
+        // Surviving inverse term descending smoothly onto opposite side!
+        if (dropP > 0.05) {
+          ctx.save();
+          ctx.globalAlpha = Math.min(1, dropP * 1.25);
+          const destY = laneY - 36 * (1 - dropP);
+          fillStrokeBox(ctx, toX - tokW / 2, destY - tokH / 2, tokW, tokH, 8, tk.flipBg, tk.flipBd, 1.9);
+          drawStr(ctx, toX, destY, tk.flipped, 13.8, tk.flipCol, 'center', '800');
+          ctx.restore();
+        }
+        drawHaloStr(ctx, cx, sub.y + 46,
+          t < 0.05 ? `원리 대기: 양변에 똑같이 (${tk.inv}) 더하기` : (cancelP < 0.8 ? `1단계: 양변에 (${tk.inv}) 적용 → 원래 변 ${tk.orig} ${tk.inv} = 0 상쇄!` : `2단계 완료: 한쪽이 0으로 소거되어 반대변에 (${tk.flipped})만 남음!`),
+          11.0, P.purple, 'center', '800');
+      } else {
+        // === PORTAL FLIP & DIRECT DRAG MODE ===
+        cur.tokens.forEach((tk, idx) => {
+          const startX = tk.dir === 'R2L' ? rInnerX : lInnerX;
+          const endX = tk.dir === 'R2L' ? lInnerX : rInnerX;
+          const peakY = tk.arcSign < 0
+            ? sub.y + (compact ? 10 : 20)
+            : Math.min(sub.y + bodyH - (compact ? 30 : 44), laneY + (compact ? 26 : 48));
+
+          // Dashed landing ghost slot
+          if (t > 0.03 && t < 0.92) {
+            ctx.save();
+            ctx.setLineDash([4, 3]);
+            fillStrokeBox(ctx, endX - tokW / 2, laneY - tokH / 2, tokW, tokH, 8, 'rgba(241,245,249,0.7)', tk.flipBd, 1.4);
+            ctx.restore();
+          }
+
+          // Directional parabolic guide + progressive growing arc
+          ctx.save();
+          ctx.setLineDash([4, 4]);
+          ctx.strokeStyle = '#cbd5e1';
+          ctx.lineWidth = 1.3;
+          ctx.beginPath();
+          ctx.moveTo(startX, laneY + tk.arcSign * (tokH / 2));
+          ctx.quadraticCurveTo(cx, peakY, endX, laneY + tk.arcSign * (tokH / 2));
+          ctx.stroke();
+          ctx.restore();
+
+          if (window.rbMotion && t > 0.02) {
+            window.rbMotion.drawPartialQuad(
+              ctx,
+              startX, laneY + tk.arcSign * (tokH / 2),
+              cx, peakY,
+              endX, laneY + tk.arcSign * (tokH / 2),
+              t,
+              { color: tk.flipBd, lw: 2.5 }
+            );
+          }
+
+          const pt = window.rbMotion
+            ? window.rbMotion.quadPt(startX, laneY, cx, peakY, endX, laneY, t)
+            : { x: startX + (endX - startX) * t, y: laneY };
+          const flipP = Math.min(1, Math.max(0, (t - 0.22) / 0.56));
+
+          if (window.rbMotion) {
+            window.rbMotion.drawFlipToken(
+              ctx, pt.x, pt.y, tokW, tokH, flipP,
+              { text: tk.orig, bg: tk.origBg, border: tk.origBd, color: tk.origCol },
+              { text: tk.flipped, bg: tk.flipBg, border: tk.flipBd, color: tk.flipCol },
+              { fontSize: compact ? 11.8 : 13.8, liftPx: compact ? 4 : 8, dragging: st.dragT != null }
+            );
+          } else {
+            fillStrokeBox(ctx, pt.x - tokW / 2, pt.y - tokH / 2, tokW, tokH, 8, t > 0.5 ? tk.flipBg : tk.origBg, t > 0.5 ? tk.flipBd : tk.origBd, 1.8);
+            drawStr(ctx, pt.x, pt.y, t > 0.5 ? tk.flipped : tk.orig, 13.5, t > 0.5 ? tk.flipCol : tk.origCol, 'center', '800');
+          }
+
+          // Direct drag handle on the token itself (clamped strictly inside canvas bounds for 0 OOB!)
+          if (!isPreview && idx === 0) {
+            const hx = Math.max(2, Math.min(eng.width - tokW - 6, pt.x - tokW / 2 - 2));
+            const hy = Math.max(2, Math.min(eng.height - tokH - 6, pt.y - tokH / 2 - 2));
+            eng.addHit({
+              x: hx, y: hy, w: tokW + 4, h: tokH + 4,
+              draggable: true, role: 'drag_trans_token',
+              onDrag: (mx) => {
+                const denom = (endX - startX) || 1;
+                const raw = (mx - startX) / denom;
+                const prevCross = (st.dragT != null ? st.dragT : (st.jumped ? 1 : 0)) >= 0.5;
+                st.dragT = Math.max(0, Math.min(1, raw));
+                const nowCross = st.dragT >= 0.5;
+                if (prevCross !== nowCross && window.rbMotion) {
+                  window.rbMotion.burst(cx, laneY, P.rose, '등호 통과 · 부호 반전!');
+                }
+              },
+              onDrop: () => {
+                const commit = st.dragT != null ? st.dragT >= 0.45 : !st.jumped;
+                const curVal = st.dragT != null ? st.dragT : (st.jumped ? 1 : 0);
+                st.dragT = null;
+                if (window.rbMotion) window.rbMotion.snap('u3_51_t_' + st.tabIdx, curVal);
+                st.jumped = commit;
+                if (window.rbMotion && commit) {
+                  window.rbMotion.burst(endX, laneY, tk.flipBd, `${tk.orig} → ${tk.flipped}`);
+                }
+              }
+            });
+          }
+        });
+
+        const statusStr = t > 0.6
+          ? '이항 완료! 등호(=) 관문을 넘으며 부호 반전!'
+          : '항 카드를 등호(=) 너머로 직접 끌어 보세요!';
+        if (!compact) {
+          drawHaloStr(ctx, sub.x + 14, sub.y + 20, statusStr, 11.0, t > 0.6 ? P.roseDark : P.sub, 'left', '800');
+        }
+      }
+
+      const btnH = compact ? 24 : 30;
+      drawBtn(eng, ctx, cx - 102, sub.y + bodyH - btnH - (compact ? 4 : 8), 204, btnH,
+        st.jumped ? '원래 자리로 되돌리기 ↺' : '이항 허들 점프! (등호 통과)', {
           active: !st.jumped, bg: st.jumped ? '#ffffff' : P.rose, border: P.roseDark,
           color: st.jumped ? P.roseDark : '#ffffff', role: 'hurdle_jump',
-          onClick: () => { st.jumped = !st.jumped; }
+          onClick: () => {
+            st.dragT = null;
+            st.jumped = !st.jumped;
+            if (window.rbMotion && st.jumped) {
+              window.rbMotion.burst(cx, laneY, P.rose, '부호 반전!');
+            }
+          }
         }, isPreview);
 
+      if (window.rbMotion) window.rbMotion.drawBursts(ctx, isPreview);
       if (footH > 0) drawFooter(ctx, sub, sub.y + bodyH + 8, footH, P.primarySoft, P.primaryBorder,
         cur.note, P.primaryDark, isPreview);
     },
 
-    // 5-2: Parentheses & Decimal Coefficients Integerization Lab (p.93)
+    // 5-2: Parentheses & Decimal Coefficients Integerization Lab (p.93) — Smooth Step Cascade
     u3_paren_dec_lab(eng, ctx, area, st, isPreview) {
       if (st.tabIdx == null) st.tabIdx = 0;
       if (st.conv == null) st.conv = false;
       const items = [
-        { btn: '예제2 (괄호)', orig: '4(x - 1) = 2x + 6', step: '4x - 4 = 2x + 6  (분배법칙)', tip: '괄호 앞의 수를 괄호 안 모든 항에 빠짐없이 곱합니다.' },
-        { btn: '예제3 (소수)', orig: '0.2x - 1.5 = 0.7x', step: '양변 ×10 → 2x - 15 = 7x', tip: '소수 첫째 자리까지 있으므로 양변의 모든 항에 10을 곱합니다.' },
-        { btn: '문제 4(1)(2)', orig: '(1) 3(x-4)=2x-7   |   (2) 10-(5x+3)=-4(x-3)', step: '-(5x+3) = -5x - 3,  -4(x-3) = -4x + 12 (부호 주의!)', tip: '괄호 앞 마이너스(-)를 모든 항에 분배한 뒤 이항하세요.' },
-        { btn: '문제 5(1)(2)', orig: '(1) 0.5x-0.8=0.3x   |   (2) 0.1x-0.05=0.05x+0.2', step: '(1) 양변 ×10   |   (2) 소수 둘째 자리 → 양변 ×100', tip: '(2)에서 0.1과 0.2에도 똑같이 100을 곱해 10x, 20으로 바꿉니다!' }
+        { btn: '예제2 (괄호)', badge: '분배법칙', orig: '4(x - 1) = 2x + 6', step: '4x - 4 = 2x + 6', tip: '괄호 앞의 수 4를 괄호 안 모든 항(x, -1)에 빠짐없이 곱합니다.' },
+        { btn: '예제3 (소수)', badge: '양변 ×10', orig: '0.2x - 1.5 = 0.7x', step: '2x - 15 = 7x', tip: '소수 첫째 자리까지 있으므로 양변의 모든 항에 10을 곱합니다.' },
+        { btn: '문제 4(1)(2)', badge: '(-) 분배', orig: '(1) 3(x-4)=2x-7   |   (2) 10-(5x+3)=-4(x-3)', step: '-(5x+3) → -5x - 3,   -4(x-3) → -4x + 12', tip: '괄호 앞 마이너스(-)를 모든 항에 분배한 뒤 이항하세요.' },
+        { btn: '문제 5(1)(2)', badge: '×10 / ×100', orig: '(1) 0.5x-0.8=0.3x   |   (2) 0.1x-0.05=0.05x+0.2', step: '(1) 양변 ×10   |   (2) 소수 둘째 자리 → 양변 ×100', tip: '(2)에서 0.1과 0.2에도 똑같이 100을 곱해 10x, 20으로 바꿉니다!' }
       ];
       const sub = drawTabBar(eng, ctx, area, items.map((x) => x.btn), st.tabIdx, (i) => { st.tabIdx = i; st.conv = false; }, isPreview);
       const compact = sub.h < 155;
@@ -5125,19 +5872,40 @@ async function sendRemoteHintToSelectedStudent() {
       const bodyH = Math.max(76, sub.h - footH - (footH ? 8 : 0));
       const cur = items[st.tabIdx] || items[0];
 
+      const p = window.rbMotion ? window.rbMotion.follow('u3_52_c_' + st.tabIdx, st.conv ? 1 : 0, 480, 'outBack', isPreview) : (st.conv ? 1 : 0);
+
       fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
       const cx = sub.x + sub.w / 2;
-      fillStrokeBox(ctx, sub.x + 14, sub.y + (compact ? 8 : 14), sub.w - 28, compact ? 28 : 42, 8, '#ffffff', P.border, 1.2);
-      drawStr(ctx, cx, sub.y + (compact ? 22 : 35), cur.orig, compact ? 10.6 : 13, P.ink, 'center', '800', sub.w - 42);
+      const topH = compact ? 28 : 40;
+      fillStrokeBox(ctx, sub.x + 14, sub.y + (compact ? 8 : 12), sub.w - 28, topH, 8, '#ffffff', P.border, 1.2);
+      drawStr(ctx, cx, sub.y + (compact ? 22 : 32), cur.orig, compact ? 10.6 : 13.2, P.ink, 'center', '800', sub.w - 42);
 
-      const box2Y = sub.y + (compact ? 42 : 68);
+      const box2Y = sub.y + (compact ? 42 : 70);
       const box2H = Math.max(28, bodyH - (compact ? 76 : 118));
-      fillStrokeBox(ctx, sub.x + 14, box2Y, sub.w - 28, box2H, 9, st.conv ? P.emeraldSoft : P.primarySoft, st.conv ? P.emerald : P.primaryBorder, 1.4);
-      drawStr(ctx, cx, box2Y + box2H / 2, st.conv ? cur.step : '아래 버튼을 눌러 1단계 변환 핵심을 확인하세요', compact ? 10.2 : 12.6, st.conv ? P.emeraldDark : P.primaryDark, 'center', '800', sub.w - 44);
+      if (!compact && p > 0.03) {
+        const arrowEndY = box2Y - 3;
+        if (window.rbMotion) {
+          window.rbMotion.drawPartialQuad(ctx, cx - 70, sub.y + 52, cx - 95, (sub.y + 52 + arrowEndY) / 2, cx - 70, arrowEndY, Math.min(1, p), { color: P.emerald, lw: 2.2 });
+          window.rbMotion.drawPartialQuad(ctx, cx + 70, sub.y + 52, cx + 95, (sub.y + 52 + arrowEndY) / 2, cx + 70, arrowEndY, Math.min(1, p), { color: P.emerald, lw: 2.2 });
+        }
+        drawHaloStr(ctx, cx, (sub.y + 52 + box2Y) / 2, cur.badge, 10.8, P.emeraldDark, 'center', '800');
+      }
+
+      const slideOff = (1 - Math.min(1, p)) * -14;
+      ctx.save();
+      if (p > 0.04) {
+        ctx.globalAlpha = Math.min(1, p * 1.15);
+        fillStrokeBox(ctx, sub.x + 14, box2Y + slideOff, sub.w - 28, box2H, 9, P.emeraldSoft, P.emerald, 1.6);
+        drawStr(ctx, cx, box2Y + slideOff + box2H / 2, cur.step, compact ? 10.4 : 13.2, P.emeraldDark, 'center', '800', sub.w - 44);
+      } else {
+        fillStrokeBox(ctx, sub.x + 14, box2Y, sub.w - 28, box2H, 9, P.primarySoft, P.primaryBorder, 1.3);
+        drawStr(ctx, cx, box2Y + box2H / 2, '아래 버튼을 눌러 1단계 식 변형 모션을 실행하세요', compact ? 10.2 : 12.4, P.primaryDark, 'center', '800', sub.w - 44);
+      }
+      ctx.restore();
 
       const btnH = compact ? 25 : 32;
       drawBtn(eng, ctx, cx - 100, sub.y + bodyH - btnH - (compact ? 4 : 10), 200, btnH,
-        st.conv ? '변환 가리기' : '1단계 변환 전략 확인', {
+        st.conv ? '변환 전으로 되돌리기 ↺' : `1단계 변형 실행 (${cur.badge})`, {
           active: !st.conv, role: 'toggle_conv',
           onClick: () => { st.conv = !st.conv; }
         }, isPreview);
@@ -5166,10 +5934,19 @@ async function sendRemoteHintToSelectedStudent() {
           6: { txt: '12  -  2(x - 1)  =  3(3x + 1)   ← 상수항 2도 2×6 = 12!', ok: true }
         };
         const cur = resMap[st.mult] || resMap[1];
+        const pM = window.rbMotion ? window.rbMotion.prog('u3_53_m', 1, isPreview) : 1;
         const cardY = sub.y + (compact ? 28 : 44);
         const cardH = Math.max(30, bodyH - (compact ? 64 : 96));
-        fillStrokeBox(ctx, sub.x + 14, cardY, sub.w - 28, cardH, 10, cur.ok ? P.emeraldSoft : P.amberSoft, cur.ok ? P.emerald : P.amberBorder, 1.5);
-        drawStr(ctx, cx, cardY + cardH / 2, cur.txt, compact ? 10.2 : 12.6, cur.ok ? P.emeraldDark : P.amberDark, 'center', '800', sub.w - 40);
+        if (!compact && st.mult > 1 && window.rbMotion) {
+          [-130, 0, 130].forEach((dx) => {
+            window.rbMotion.drawPartialQuad(ctx, cx, sub.y + 28, cx + dx * 0.6, sub.y + 34, cx + dx, cardY + 2, pM, { color: cur.ok ? P.emerald : P.amber, lw: 1.9 });
+          });
+        }
+        ctx.save();
+        ctx.globalAlpha = Math.max(0.25, pM);
+        fillStrokeBox(ctx, sub.x + 14, cardY + (1 - pM) * -10, sub.w - 28, cardH, 10, cur.ok ? P.emeraldSoft : P.amberSoft, cur.ok ? P.emerald : P.amberBorder, 1.5);
+        drawStr(ctx, cx, cardY + (1 - pM) * -10 + cardH / 2, cur.txt, compact ? 10.2 : 12.6, cur.ok ? P.emeraldDark : P.amberDark, 'center', '800', sub.w - 40);
+        ctx.restore();
 
         const mults = [1, 2, 3, 6];
         const btnH = compact ? 24 : 30;
@@ -5179,9 +5956,16 @@ async function sendRemoteHintToSelectedStudent() {
         mults.forEach((m, idx) => {
           drawBtn(eng, ctx, sub.x + 14 + idx * (bw + gap), btnY, bw, btnH, m === 1 ? '원래 식' : `양변 ×${m}`, {
             active: st.mult === m, role: `mult_${m}`,
-            onClick: () => { st.mult = m; }
+            onClick: () => {
+              st.mult = m;
+              if (window.rbMotion) {
+                window.rbMotion.trigger('u3_53_m', 520, 'outBack');
+                if (m === 6) window.rbMotion.burst(cx, cardY + cardH / 2, P.emerald, '모든 항 ×6 정수화!');
+              }
+            }
           }, isPreview);
         });
+        if (window.rbMotion) window.rbMotion.drawBursts(ctx, isPreview);
         if (footH > 0) drawFooter(ctx, sub, sub.y + bodyH + 8, footH, P.primarySoft, P.primaryBorder,
           '분모 3과 2의 최소공배수 6을 상수항(2)까지 빠짐없이 모든 항에 곱하면 정수가 됩니다!', P.primaryDark, isPreview);
       } else {
@@ -5410,8 +6194,16 @@ async function sendRemoteHintToSelectedStudent() {
       drawStr(ctx, cx, sub.y + (compact ? 18 : 30), `${cur.k}   ${cur.eq}`, compact ? 14 : 18, P.ink, 'center', '800');
       const boxY = sub.y + (compact ? 34 : 56);
       const boxH = Math.max(28, bodyH - (compact ? 68 : 108));
-      fillStrokeBox(ctx, sub.x + 16, boxY, sub.w - 32, boxH, 9, st.showTip ? P.emeraldSoft : P.primarySoft, st.showTip ? P.emerald : P.primaryBorder, 1.3);
-      drawStr(ctx, cx, boxY + boxH / 2, st.showTip ? cur.s : '버튼을 눌러 계수 정수화 첫 단계를 확인하세요', compact ? 10.4 : 12.6, st.showTip ? P.emeraldDark : P.primaryDark, 'center', '800', sub.w - 46);
+      const p57 = window.rbMotion ? window.rbMotion.follow('u3_57_t_' + st.tabIdx, st.showTip ? 1 : 0, 460, 'outBack', isPreview) : (st.showTip ? 1 : 0);
+      if (window.rbMotion) {
+        window.rbMotion.drawFlipToken(ctx, cx, boxY + boxH / 2, sub.w - 32, boxH, Math.min(1, Math.max(0, p57)),
+          { text: '버튼을 눌러 첫 단계 변형 카드를 뒤집어 보세요', bg: P.primarySoft, border: P.primaryBorder, color: P.primaryDark },
+          { text: cur.s, bg: P.emeraldSoft, border: P.emerald, color: P.emeraldDark },
+          { fontSize: compact ? 10.4 : 12.6, liftPx: 6 });
+      } else {
+        fillStrokeBox(ctx, sub.x + 16, boxY, sub.w - 32, boxH, 9, st.showTip ? P.emeraldSoft : P.primarySoft, st.showTip ? P.emerald : P.primaryBorder, 1.3);
+        drawStr(ctx, cx, boxY + boxH / 2, st.showTip ? cur.s : '버튼을 눌러 계수 정수화 첫 단계를 확인하세요', compact ? 10.4 : 12.6, st.showTip ? P.emeraldDark : P.primaryDark, 'center', '800', sub.w - 46);
+      }
 
       const btnH = compact ? 25 : 32;
       drawBtn(eng, ctx, cx - 98, sub.y + bodyH - btnH - (compact ? 4 : 10), 196, btnH,
