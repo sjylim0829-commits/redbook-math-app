@@ -381,22 +381,49 @@
 
       if (!this._messageListenerBound) {
         this._messageListenerBound = true;
-        window.addEventListener('message', (event) => {
+        window.addEventListener('message', async (event) => {
           if (!event.data || typeof event.data !== 'object') return;
           if (event.data.type === 'MATH_LMS_INIT_STUDENT' && event.data.student) {
+            const origin = String(event.origin || '');
+            const isTrustedOrigin = !origin || origin === 'null' ||
+              /^https:\/\/(curlymath|mathlab-lms-9fdt(?:-[a-z0-9-]+)?|mathlab-lms-two)\.vercel\.app$/i.test(origin) ||
+              /^https:\/\/sjylim0829-commits\.github\.io$/i.test(origin) ||
+              /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
+            if (!isTrustedOrigin) return;
+
             const st = event.data.student;
             const normId = normalizeStudentId(st.id) || String(st.id || '').trim();
             const inferredGrade = normalizeStudentId(st.id)
               ? String(getGradeFromStudentId(normId))
               : String(st.grade || '1').trim();
-            this.setCurrentUser({
+            const resolvedUser = {
               id: normId,
               name: String(st.name || '').trim(),
               grade: inferredGrade,
               classNum: String(st.classNum || st.class_num || '1').trim(),
               role: st.role || 'student',
               authProvider: st.authProvider || 'firebase_claims'
-            });
+            };
+
+            // If parent LMS forwarded a Firebase customToken, establish real Firebase Auth session for Firestore sync
+            const forwardedToken = typeof event.data.customToken === 'string' ? event.data.customToken.trim() : '';
+            if (forwardedToken && resolvedUser.role !== 'teacher') {
+              try {
+                const alreadyValid = await this.hasValidFirebaseSession(resolvedUser);
+                if (!alreadyValid) {
+                  const fb = await getFirebase();
+                  if (fb && fb.auth && fb.authMod) {
+                    const cred = await fb.authMod.signInWithCustomToken(fb.auth, forwardedToken);
+                    await cred.user.getIdToken(true);
+                    console.log('🔥 [LMSIntegration] SSO Firebase session established via parent LMS:', resolvedUser.id);
+                  }
+                }
+              } catch (ssoErr) {
+                console.warn('[LMSIntegration] Parent LMS customToken SSO note:', ssoErr);
+              }
+            }
+
+            this.setCurrentUser(resolvedUser);
             if (this.onStudentLoadedCallback) {
               this.onStudentLoadedCallback(this.currentUser);
             }
@@ -1137,13 +1164,18 @@
     matchesUnitTitle(title, uId) {
       const normU = normalizeUnitId(uId, 'u4');
       const t = String(title || '');
-      if (normU === 'u1') return t.includes('소인수분해') || t.includes('[중1-1') || t.includes('u1');
-      if (normU === 'u2') return t.includes('정수와 유리수') || t.includes('[중1-2') || t.includes('u2');
-      if (normU === 'u3') return t.includes('문자와 식') || t.includes('[중1-3') || t.includes('u3');
-      if (normU === 'u5') return t.includes('도형의 기초') || t.includes('[중1-5') || t.includes('u5');
-      return t.includes('좌표평면') || t.includes('[중1-4') || t.includes('u4') ||
+      if (normU === 'u1') return t.includes('소인수분해') || t.includes('유리수와 순환소수') || t.includes('[중1-1') || t.includes('[중2-1') || t.includes('u1');
+      if (normU === 'u2') return t.includes('정수와 유리수') || t.includes('식의 계산') || t.includes('[중1-2') || t.includes('[중2-2') || t.includes('u2');
+      if (normU === 'u3') return t.includes('문자와 식') || t.includes('부등식') || t.includes('연립') || t.includes('[중1-3') || t.includes('[중2-3') || t.includes('u3');
+      if (normU === 'u5') return t.includes('도형의 기초') || t.includes('삼각형의 성질') || t.includes('[중1-5') || t.includes('[중2-5') || t.includes('u5');
+      if (normU === 'u6') return t.includes('평면도형') || t.includes('사각형의 성질') || t.includes('[중1-6') || t.includes('[중2-6') || t.includes('u6');
+      if (normU === 'u7') return t.includes('입체도형') || t.includes('도형의 닮음') || t.includes('피타고라스') || t.includes('[중1-7') || t.includes('[중2-7') || t.includes('u7');
+      if (normU === 'u8') return t.includes('자료의 정리') || t.includes('확률') || t.includes('[중1-8') || t.includes('[중2-8') || t.includes('u8');
+      return t.includes('좌표평면') || t.includes('일차함수') || t.includes('[중1-4') || t.includes('[중2-4') || t.includes('u4') ||
         (!t.includes('소인수분해') && !t.includes('정수와 유리수') && !t.includes('문자와 식') && !t.includes('도형의 기초') &&
-         !t.includes('[중1-1') && !t.includes('[중1-2') && !t.includes('[중1-3') && !t.includes('[중1-5'));
+         !t.includes('평면도형') && !t.includes('입체도형') && !t.includes('자료의 정리') &&
+         !t.includes('[중1-1') && !t.includes('[중1-2') && !t.includes('[중1-3') && !t.includes('[중1-5') &&
+         !t.includes('[중1-6') && !t.includes('[중1-7') && !t.includes('[중1-8'));
     },
 
     // =========================================================================

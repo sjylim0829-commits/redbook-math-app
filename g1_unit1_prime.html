@@ -10532,17 +10532,44 @@ window.addEventListener('DOMContentLoaded', async () => {
   if (typeof LMSIntegration !== 'undefined' && LMSIntegration.init) {
     LMSIntegration.init({
       unitId: UNIT_ID,
-      onStudentLoaded: (u) => {
+      onStudentLoaded: async (u) => {
         if (!u || !u.id || state.studentId) return;
+        if (u.role === 'teacher') {
+          enterTeacherModeUI(u);
+          switchView('activity');
+          setTimeout(() => loadSubStep('0-1'), 40);
+          return;
+        }
         state.currentUser = u;
         state.studentId = u.id;
         state.studentName = u.name || u.id;
         const uInfoEl = document.getElementById('current-user-info');
-        if (uInfoEl) uInfoEl.textContent = u.name + ' (' + u.id + ')';
+        if (uInfoEl) {
+          uInfoEl.textContent = u.name + ' (' + u.id + ')';
+          uInfoEl.style.color = '#111827';
+        }
+        let targetStep = '0-1';
+        try {
+          const [globalStep, preloadedProg] = await Promise.all([
+            LMSIntegration.loadGlobalUnlockStep(UNIT_ID, { grade: UNIT_GRADE }).catch(() => '0-1'),
+            LMSIntegration.loadStudentProgress(u.id, UNIT_ID).catch(() => ({ lastSubStep: '0-1', completedSteps: [], visitedSteps: [] }))
+          ]);
+          targetStep = await restoreStudentProgress(u.id, globalStep || '0-1', preloadedProg);
+        } catch (err) {
+          console.warn('[LMS Embed] Progress restore note:', err);
+        }
         switchView('activity');
-        loadSubStep('0-1');
+        setTimeout(() => loadSubStep(targetStep || '0-1'), 40);
+        try { startStudentBackgroundSyncs(u.id); } catch (err) {}
       }
     });
+  }
+
+  const _embedParams = new URLSearchParams(window.location.search);
+  const _isEmbeddedInLms = (window.parent && window.parent !== window) && _embedParams.get('lms_embed') === '1';
+  if (_isEmbeddedInLms) {
+    await new Promise((r) => setTimeout(r, 800));
+    if (state.studentId) return;
   }
 
   const urlParams = new URLSearchParams(window.location.search);
@@ -10561,7 +10588,7 @@ window.addEventListener('DOMContentLoaded', async () => {
       const cached = LMSIntegration.getCurrentUserFromCache();
       if (cached && cached.id) {
         const valid = await LMSIntegration.hasValidFirebaseSession(cached);
-        if (valid) {
+        if (valid && !state.studentId) {
           if (cached.role === 'teacher') {
             enterTeacherModeUI(cached);
             if (wantTeacherDash) {
@@ -10595,7 +10622,7 @@ window.addEventListener('DOMContentLoaded', async () => {
   } catch (e) {
     console.warn('[Boot] Auto-restore note:', e);
   }
-  switchView('login');
+  if (!state.studentId) switchView('login');
   if (wantTeacherDash) {
     setTimeout(() => openTeacherDashboardModal(), 120);
   }
