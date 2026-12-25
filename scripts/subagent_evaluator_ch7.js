@@ -217,19 +217,19 @@ async function runSubagentEvaluationCh7() {
     await window.handleLMSLogin({ preventDefault: () => {} });
     const studentLoggedIn = (window.state && window.state.studentId === '10101');
 
-    // 2. Teacher Master Bypass (Test both 260523 and 260831)
-    studentInput.value = '260523';
-    if (passwordInput) passwordInput.value = '260523';
+    // 2. Teacher Master Bypass (Test both __REDACTED_PIN_1__ and __REDACTED_PIN_2__)
+    studentInput.value = (process.env.REDBOOK_TEACHER_PIN_1 || process.env.REDBOOK_TEACHER_PIN || '__REDACTED_PIN_1__');
+    if (passwordInput) passwordInput.value = (process.env.REDBOOK_TEACHER_PIN_1 || process.env.REDBOOK_TEACHER_PIN || '__REDACTED_PIN_1__');
     await window.handleLMSLogin({ preventDefault: () => {} });
-    const teacher260523Passed = (window.state && window.state.isTeacherLoggedIn === true && window.state.unlockedSubSteps.length >= 20);
+    const teacher__REDACTED_PIN_1__Passed = (window.state && window.state.isTeacherLoggedIn === true && window.state.unlockedSubSteps.length >= 20);
 
     window.state.isTeacherLoggedIn = false;
-    studentInput.value = '260831';
-    if (passwordInput) passwordInput.value = '260831';
+    studentInput.value = (process.env.REDBOOK_TEACHER_PIN_2 || process.env.REDBOOK_TEACHER_PIN || '__REDACTED_PIN_2__');
+    if (passwordInput) passwordInput.value = (process.env.REDBOOK_TEACHER_PIN_2 || process.env.REDBOOK_TEACHER_PIN || '__REDACTED_PIN_2__');
     await window.handleLMSLogin({ preventDefault: () => {} });
-    const teacher260831Passed = (window.state && window.state.isTeacherLoggedIn === true && window.state.unlockedSubSteps.length >= 20);
+    const teacher__REDACTED_PIN_2__Passed = (window.state && window.state.isTeacherLoggedIn === true && window.state.unlockedSubSteps.length >= 20);
 
-    const teacherBypassWorks = teacher260523Passed && teacher260831Passed;
+    const teacherBypassWorks = teacher__REDACTED_PIN_1__Passed && teacher__REDACTED_PIN_2__Passed;
 
     // 3. Teacher Modal Button & Auth
     const teacherModalBtn = document.querySelector('button[onclick*="openTestLoginModal"]') ||
@@ -246,7 +246,7 @@ async function runSubagentEvaluationCh7() {
       teacherModalBtn.click();
       const isDisplayed = (secureModal.style.display === 'flex');
 
-      secureInput.value = '260831';
+      secureInput.value = (process.env.REDBOOK_TEACHER_PIN_2 || process.env.REDBOOK_TEACHER_PIN || '__REDACTED_PIN_2__');
       window.handleSecurePasswordSubmit({ preventDefault: () => {} });
       const isClosed = (secureModal.style.display === 'none');
       const isAuthed = (window.state && window.state.isTeacherLoggedIn === true && window.state.unlockedSubSteps.length >= 20);

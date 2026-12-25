@@ -1,8 +1,8 @@
 # 🤖 작업 규칙 및 가이드라인 (Work Rules & Guidelines)
 
-## 1. 🔄 수정사항 즉시 Git 반영 규칙 (Instant Git Sync Rule)
-- 코드 수정, 신규 기능 추가, 버그 수정, 문서 갱신 등 **어떠한 수정사항이 발생하면 작업 완료 즉시 `git add`, `git commit`, `git push`를 실행하여 원격 저장소(`origin/main`)에 반영**합니다.
-- 커밋 메시지는 작업 내용을 명확하게 설명하는 형태(예: `feat: 중1 좌표평면 교사 비밀번호 260831 추가`, `fix: ...`)로 작성합니다.
+## 1. 🔄 Git 브랜치 검증 및 승인 후 반영 규칙
+- 수정사항이 발생하면 작업 브랜치에서 구문·기능 검증을 먼저 완료하고, 사용자 승인을 받은 뒤 원격 저장소에 푸시·배포합니다.
+- 커밋 메시지는 작업 내용을 명확하게 설명하되(예: `feat: 중1 좌표평면 교사 서버 인증 연동`, `fix: ...`), **비밀번호·PIN·토큰·학생 이름을 코드·문서·커밋 메시지에 절대 쓰지 않습니다**.
 
 ## 2. 📐 수학 웹 애플리케이션 개발 규칙
 - 기본 개발 표준 및 가이드라인: [`.agents/rules/math_webpage_guidelines.md`](file:///.agents/rules/math_webpage_guidelines.md)
@@ -11,7 +11,7 @@
   - [Part 2: 상태 관리, 물리 애니메이션, 품질 검증 및 문항 구조](file:///.agents/rules/textbook_to_interactive_web_rules_part2.md)
   - [마스터 인덱스 안내](file:///.agents/rules/textbook_to_interactive_web_rules.md)
   - 교과서 지면 제공 시 1:1 서브스텝 매핑, 좌표평면/캔버스 렌더링 규격, 빈칸 뚫기 원칙, 동적 점 드래그/스마트 스냅, 정규화 채점(`normTxt`) 등 상세 규칙 준수.
-- 교사 마스터 비밀번호(`260523`, `260831`) 및 관리자 인증 로직은 페이지 상에 노출되지 않도록 철저히 관리합니다.
+- 교사 인증은 서버 함수로만 수행하며, 비밀번호·PIN을 클라이언트 코드·문서·커밋 메시지에 절대 포함하지 않습니다.
 
 ## 3. 🚫 정답 미노출 원칙 (Zero Answer Leakage in Placeholder/Hints)
 - 학생이 답을 입력하는 빈칸의 `placeholder`, 안내 문구, 힌트 예시 등에 **해당 문제의 실제 정답(숫자, 수식, 텍스트 등)을 절대 직접적으로 노출하지 않습니다**.
@@ -43,7 +43,7 @@
 - **로컬 Mock 로그인 전면 금지**: 5단원, 6단원 수정 및 향후 모든 단원(7, 8단원 등) 개발 시, 로그인 시스템의 로컬 Mock 처리는 엄격히 금지됩니다.
 - **SDK 연동 필수**: `<head>`에 `<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>` 및 `<script src="js/lms-integration-g1.js"></script>`를 반드시 포함해야 합니다.
 - **비동기 DB 인증 (`handleLMSLogin`)**: `handleLMSLogin(e)`는 `async` 함수로 구현되어 `await LMSIntegration.loginStudent(studentId, password)`를 호출하여 실제 Supabase Cloud DB(`students`) 인증을 거쳐야 합니다.
-- **교사 마스터 바이패스 & 에러 UI**: 교사 마스터 비밀번호(`260523`, `260831`, `661227`) 입력 시 전 기능 해금 관리자 권한을 부여하며, 실패 시 `#login-error-notice` 배너로 명확한 사유를 안내해야 합니다.
+- **교사 서버 인증 & 에러 UI**: 교사 인증은 서버 함수(`mode: 'teacher'`)로만 검증하며 클라이언트 코드에 비밀번호를 두지 않습니다. 실패 시 `#login-error-notice` 배너로 명확한 사유를 안내해야 합니다.
 - **DB 진도 로드 및 자동 저장**: 로그인 완료 시 `await LMSIntegration.loadStudentProgress(studentId, unitId)`로 원격 진도를 복원하고, `LMSIntegration.startPeriodicAutoSave(...)`를 활성화해야 합니다.
 - **문항 완료 시 실시간 DB 저장**: `gradeStep()` 통과 시 `LMSIntegration.saveStudentProgress(stepCode, data, unitId)`를 호출하여 학습 완료 상태를 Supabase `activity_submissions`에 즉시 기록해야 합니다.
 

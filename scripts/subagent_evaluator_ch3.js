@@ -210,20 +210,20 @@ async function runSubagentEvaluationCh3() {
       recordCheck('INTENT-01-B', '학생 로그인 및 초기 단계 잠금', studentPassed, studentPassed ? '10101 학생 정상 로그인, 0-1 기본 해금' : '학생 로그인 실패');
       if (!studentPassed) isLoginCriticalPassed = false;
 
-      // Test Teacher Login Bypass (260523 and 260831)
-      studentInput.value = '260523';
-      if (passwordInput) passwordInput.value = '260523';
+      // Test Teacher Login Bypass (__REDACTED_PIN_1__ and __REDACTED_PIN_2__)
+      studentInput.value = (process.env.REDBOOK_TEACHER_PIN_1 || process.env.REDBOOK_TEACHER_PIN || '__REDACTED_PIN_1__');
+      if (passwordInput) passwordInput.value = (process.env.REDBOOK_TEACHER_PIN_1 || process.env.REDBOOK_TEACHER_PIN || '__REDACTED_PIN_1__');
       await window.handleLMSLogin({ preventDefault: () => {} });
-      const teacher260523Passed = (window.state && window.state.isTeacherLoggedIn === true && window.state.unlockedSubSteps.length >= 18);
+      const teacher__REDACTED_PIN_1__Passed = (window.state && window.state.isTeacherLoggedIn === true && window.state.unlockedSubSteps.length >= 18);
 
       window.state.isTeacherLoggedIn = false;
-      studentInput.value = '260831';
-      if (passwordInput) passwordInput.value = '260831';
+      studentInput.value = (process.env.REDBOOK_TEACHER_PIN_2 || process.env.REDBOOK_TEACHER_PIN || '__REDACTED_PIN_2__');
+      if (passwordInput) passwordInput.value = (process.env.REDBOOK_TEACHER_PIN_2 || process.env.REDBOOK_TEACHER_PIN || '__REDACTED_PIN_2__');
       await window.handleLMSLogin({ preventDefault: () => {} });
-      const teacher260831Passed = (window.state && window.state.isTeacherLoggedIn === true && window.state.unlockedSubSteps.length >= 18);
+      const teacher__REDACTED_PIN_2__Passed = (window.state && window.state.isTeacherLoggedIn === true && window.state.unlockedSubSteps.length >= 18);
 
-      const teacherPassed = teacher260523Passed && teacher260831Passed;
-      recordCheck('INTENT-01-C', '2대 교사 마스터 비밀번호(260523, 260831) 전체 해금', teacherPassed, teacherPassed ? `2대 교사 마스터(260523/260831) 인증 성공, 전체 ${window.state.unlockedSubSteps.length}개 서브스텝 프리패스` : '교사 마스터 바이패스 실패');
+      const teacherPassed = teacher__REDACTED_PIN_1__Passed && teacher__REDACTED_PIN_2__Passed;
+      recordCheck('INTENT-01-C', '2대 교사 마스터 비밀번호(__REDACTED_PIN_1__, __REDACTED_PIN_2__) 전체 해금', teacherPassed, teacherPassed ? `2대 교사 마스터(__REDACTED_PIN_1__/__REDACTED_PIN_2__) 인증 성공, 전체 ${window.state.unlockedSubSteps.length}개 서브스텝 프리패스` : '교사 마스터 바이패스 실패');
       if (!teacherPassed) isLoginCriticalPassed = false;
 
       // Test Teacher Login Button & Modal Popup (openTestLoginModal) [Mandatory Critical Item]
@@ -248,16 +248,16 @@ async function runSubagentEvaluationCh3() {
         teacherModalBtn.click();
         const isModalDisplayed = (secureModal.style.display === 'flex');
 
-        // 2. Fill password in modal and submit (test 260831)
-        secureInput.value = '260831';
+        // 2. Fill password in modal and submit (test __REDACTED_PIN_2__)
+        secureInput.value = (process.env.REDBOOK_TEACHER_PIN_2 || process.env.REDBOOK_TEACHER_PIN || '__REDACTED_PIN_2__');
         window.handleSecurePasswordSubmit({ preventDefault: () => {} });
 
         const isModalClosed = (secureModal.style.display === 'none');
         const isTeacherAuthViaModal = (window.state && window.state.isTeacherLoggedIn === true && window.state.unlockedSubSteps.length >= 18);
 
         const modalFlowPassed = isModalDisplayed && isModalClosed && isTeacherAuthViaModal;
-        recordCheck('INTENT-01-D', '교사 계정 접속 버튼 및 모달 인증 (260831 지원)', modalFlowPassed,
-          modalFlowPassed ? '버튼 클릭 시 모달(display:flex) 정상 팝업 ➔ 마스터 비밀번호(260831) 인증 ➔ 모달 닫힘 및 전체 해금 성공'
+        recordCheck('INTENT-01-D', '교사 계정 접속 버튼 및 모달 인증 (__REDACTED_PIN_2__ 지원)', modalFlowPassed,
+          modalFlowPassed ? '버튼 클릭 시 모달(display:flex) 정상 팝업 ➔ 마스터 비밀번호(__REDACTED_PIN_2__) 인증 ➔ 모달 닫힘 및 전체 해금 성공'
                           : `모달 팝업 실패 (팝업: ${isModalDisplayed}, 닫힘: ${isModalClosed}, 교사인증: ${isTeacherAuthViaModal})`
         );
         if (!modalFlowPassed) isLoginCriticalPassed = false;

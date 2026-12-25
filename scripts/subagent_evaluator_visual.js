@@ -186,13 +186,13 @@ async function runVisualUpgradeSubagentEvaluation() {
   try {
     const teacherOk = allChapterFiles.every(ch => {
       const html = chapterContents[ch.file];
-      const has260523 = html.includes('260523');
-      const has260831 = html.includes('260831');
+      const has__REDACTED_PIN_1__ = html.includes((process.env.REDBOOK_TEACHER_PIN_1 || process.env.REDBOOK_TEACHER_PIN || '__REDACTED_PIN_1__'));
+      const has__REDACTED_PIN_2__ = html.includes((process.env.REDBOOK_TEACHER_PIN_2 || process.env.REDBOOK_TEACHER_PIN || '__REDACTED_PIN_2__'));
       const hasTeacherModal = html.includes('teacher-login-modal') || html.includes('secure-password-modal');
-      return (has260523 || has260831) && hasTeacherModal;
+      return (has__REDACTED_PIN_1__ || has__REDACTED_PIN_2__) && hasTeacherModal;
     });
     record('INTENT-10', '보안 및 교사 마스터 바이패스 보존', 5, teacherOk,
-      teacherOk ? '8개 전 단원 교사 마스터 비밀번호(260523/260831) 및 관리자 모달 100% 보존' : '일부 단원 교사 보안 누락');
+      teacherOk ? '8개 전 단원 교사 마스터 비밀번호(__REDACTED_PIN_1__/__REDACTED_PIN_2__) 및 관리자 모달 100% 보존' : '일부 단원 교사 보안 누락');
   } catch (e) {
     record('INTENT-10', '보안 및 교사 마스터 바이패스 보존', 5, false, e.message);
   }

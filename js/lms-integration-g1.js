@@ -30,8 +30,30 @@
   const LOCAL_CACHE_USER_KEY = 'redbook_current_user';
   const LOCAL_CACHE_USER_KEY_LEGACY = 'redbook_g1_current_user';
   const LOCAL_CACHE_PROGRESS_PREFIX = 'redbook_progress_';
-
   const DEFAULT_FETCH_TIMEOUT_MS = 6500;
+
+  const TRUSTED_PARENT_LMS_PATTERN = /^https:\/\/(curlymath-lms\.(web|firebaseapp)\.app|redbook-math-lms\.(web|firebaseapp)\.app|(curlymath|mathlab-lms-9fdt(?:-[a-z0-9-]+)?|mathlab-lms-two)\.vercel\.app|sjylim0829-commits\.github\.io)$/i;
+  const LOCAL_DEV_ORIGIN_PATTERN = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i;
+
+  function isTrustedLmsParentOrigin(origin) {
+    const clean = String(origin || '').trim();
+    if (!clean || clean === 'null') return false;
+    if (TRUSTED_PARENT_LMS_PATTERN.test(clean)) return true;
+    if (typeof window !== 'undefined' && window.location && LOCAL_DEV_ORIGIN_PATTERN.test(window.location.origin)) {
+      return LOCAL_DEV_ORIGIN_PATTERN.test(clean);
+    }
+    return false;
+  }
+
+  function resolveTrustedParentOrigin() {
+    if (typeof document !== 'undefined' && document.referrer) {
+      try {
+        const refOrigin = new URL(document.referrer).origin;
+        if (isTrustedLmsParentOrigin(refOrigin)) return refOrigin;
+      } catch (_e) {}
+    }
+    return null;
+  }
   const AUTH_FUNC_TIMEOUT_MS = 12000; // Accommodates occasional minInstances=0 cold starts cleanly
   const AUTH_RETRY_DELAYS_MS = [400, 1000];
   const AUTH_RETRY_BUDGET_MS = 14000;
@@ -385,11 +407,8 @@
           if (!event.data || typeof event.data !== 'object') return;
           if (event.data.type === 'MATH_LMS_INIT_STUDENT' && event.data.student) {
             const origin = String(event.origin || '');
-            const isTrustedOrigin = !origin || origin === 'null' ||
-              /^https:\/\/(curlymath|mathlab-lms-9fdt(?:-[a-z0-9-]+)?|mathlab-lms-two)\.vercel\.app$/i.test(origin) ||
-              /^https:\/\/sjylim0829-commits\.github\.io$/i.test(origin) ||
-              /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
-            if (!isTrustedOrigin) return;
+            if (!isTrustedLmsParentOrigin(origin) || event.source !== window.parent) return;
+            this._verifiedParentOrigin = origin;
 
             const st = event.data.student;
             const normId = normalizeStudentId(st.id) || String(st.id || '').trim();
@@ -433,7 +452,10 @@
 
       if (window.parent && window.parent !== window) {
         try {
-          window.parent.postMessage({ type: 'MATH_LMS_REQUEST_STUDENT_INFO' }, '*');
+          const parentOrigin = this._verifiedParentOrigin || resolveTrustedParentOrigin();
+          if (parentOrigin) {
+            window.parent.postMessage({ type: 'MATH_LMS_REQUEST_STUDENT_INFO' }, parentOrigin);
+          }
         } catch (e) {}
       }
     },
@@ -674,9 +696,8 @@
         return { success: false, message: '학번과 비밀번호를 모두 입력해 주세요.' };
       }
 
-      // All Grades (1, 2, 3) students & teacher master PINs authenticate server-side via Cloud Function `authG1`
       const authRes = await this._callAuthG1({
-        mode: 'auto',
+        mode: 'student',
         studentId: cleanId,
         password: cleanPw
       });
@@ -926,13 +947,16 @@
 
       if (window.parent && window.parent !== window) {
         try {
-          window.parent.postMessage({
-            type: 'MATH_LMS_SUBMIT',
-            activityTitle: activityTitle,
-            answerText: cleanAnswer,
-            score: score,
-            submittedAt: nowIso
-          }, '*');
+          const parentOrigin = this._verifiedParentOrigin || resolveTrustedParentOrigin();
+          if (parentOrigin) {
+            window.parent.postMessage({
+              type: 'MATH_LMS_SUBMIT',
+              activityTitle: activityTitle,
+              answerText: cleanAnswer,
+              score: score,
+              submittedAt: nowIso
+            }, parentOrigin);
+          }
         } catch (e) {}
       }
 

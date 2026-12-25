@@ -136,7 +136,7 @@
            ┌─────────────────────────┼─────────────────────────┐
            ▼                         ▼                         ▼
    [루트 1: 교사 마스터]       [루트 2: Iframe LMS]        [루트 3: Supabase DB]
-   비밀번호: 260523 / 260831   상위 Monday LMS 창 연동     'students' 테이블 조회
+   비밀번호: [REDACTED_TEACHER_PIN] / [REDACTED_TEACHER_PIN]   상위 Monday LMS 창 연동     'students' 테이블 조회
    ➔ 즉시 관리자 권한 승격    ➔ postMessage 자동 로그인    ➔ 학번/비밀번호 매칭
    ➔ 전 페이지 원클릭 해금    ➔ 별도 입력 없이 직행       ➔ 진도율 실시간 복원
            │                         │                         │
@@ -154,7 +154,7 @@
    * `students` 테이블에서 학생 학번(`id`)을 조회하여 암호화/비밀번호 일치 확인.
    * 인증 성공 시 학생의 학년(`grade: 1`), 반(`class_num`), 이름(`name`) 객체 반환.
 2. **교사 마스터 바이패스 (Teacher Override)**:
-   * 마스터 패스워드(`260523`, `260831`): 교사가 입력 시 즉시 관리자 권한을 획득하며 모든 잠금을 해제하고 관제실로 직행.
+   * 마스터 패스워드(`[REDACTED_TEACHER_PIN]`, `[REDACTED_TEACHER_PIN]`): 교사가 입력 시 즉시 관리자 권한을 획득하며 모든 잠금을 해제하고 관제실로 직행.
 3. **상위 LMS Iframe 무입력 자동 인증 (Seamless Single Sign-On)**:
    * 학생이 Monday LMS(`curlymath.vercel.app`)에서 본 웹 앱을 열면, 상위 창에서 `MATH_LMS_INIT_STUDENT` 메시지를 발송하여 아이디/비밀번호 입력 창 없이 바로 직전 단계로 자동 로드.
 4. **로컬 스토리지 캐시 폴백 (Offline Resilience)**:

@@ -238,7 +238,7 @@ ry = Math.max(-maxGrid, Math.min(maxGrid, ry));
 
 ### 패턴 8: 단계적 잠금 및 내비게이션 위계
 - 이전 활동을 완료해야 다음 서브스텝이 해금되는 빗장 잠금(`🔒`) 구조.
-- 교사는 마스터 패스워드(`260523`, `260831`)를 통해 원클릭으로 전 페이지를 해금하고 학생 진도를 통제할 수 있습니다.
+- 교사는 마스터 패스워드(`[REDACTED_TEACHER_PIN]`, `[REDACTED_TEACHER_PIN]`)를 통해 원클릭으로 전 페이지를 해금하고 학생 진도를 통제할 수 있습니다.
 
 ---
 
@@ -254,5 +254,5 @@ ry = Math.max(-maxGrid, Math.min(maxGrid, ry));
 5. [ ] **정답 미노출 원칙(Zero Answer Leakage)**: 모든 인풋의 `placeholder`에 실제 정답이 누출되지 않았는가?
 6. [ ] **부드러운 애니메이션 수렴**: `startSmoothLerp`를 사용할 때 부동소수점 추적(`currentFloat`)과 임계 스냅 조건이 적용되어 무한 루프가 발생하지 않는가?
 7. [ ] **페이지 이동 시 애니메이션 취소**: `loadSubStep` 진입 시 `activeLerpAnimations`를 일괄 취소하여 화면 고정 버그를 예방하였는가?
-8. [ ] **2대 교사 마스터 비밀번호 지원**: `260523` 및 `260831`로 로그인 및 5x5 모니터링 대시보드가 정상 작동하는가?
+8. [ ] **2대 교사 마스터 비밀번호 지원**: `[REDACTED_TEACHER_PIN]` 및 `[REDACTED_TEACHER_PIN]`로 로그인 및 5x5 모니터링 대시보드가 정상 작동하는가?
 9. [ ] **Git 즉시 동기화**: 작업 완료 즉시 `git add`, `git commit`, `git push origin main`이 수행되었는가?

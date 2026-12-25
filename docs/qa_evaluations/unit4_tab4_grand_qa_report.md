@@ -16,7 +16,7 @@
 | 분류 | 점검 항목 (INTENT) | 배점 | 획득 | 상태 |
 | :--- | :--- | :---: | :---: | :---: |
 | **보안 및 인증** | INTENT-01A: 교사 계정 접속 모달을 통한 학습 뷰 전환 및 로그인 카드 완전 은닉 | 10 | 10 | ✅ PASS |
-| | INTENT-01B: 학생 폼 교사 마스터 PIN(`260523`, `260831`, `661227`) 듀얼 바이패스 | 5 | 5 | ✅ PASS |
+| | INTENT-01B: 학생 폼 교사 마스터 PIN(`[REDACTED_TEACHER_PIN]`, `[REDACTED_TEACHER_PIN]`, `[REDACTED_TEACHER_PIN]`) 듀얼 바이패스 | 5 | 5 | ✅ PASS |
 | | INTENT-01C: 교사 관리자 헤더 UI 표기 및 관제 버튼 2종 활성화 | 5 | 5 | ✅ PASS |
 | | INTENT-02: 4대 모달 관제 시스템 완비 | 5 | 5 | ✅ PASS |
 | **UI / UX 규격** | INTENT-03: 포커스 네온 글로우 및 scale(1.04) 확대 인풋 CSS | 5 | 5 | ✅ PASS |
@@ -104,6 +104,6 @@
 3. **제로 스포일러 (Zero Answer Leakage) 100% 준수**:
    - 전체 310개 플레이스홀더 및 인풋 힌트 전수 검사 결과 정답 리터럴 유출 0건.
 4. **교사 마스터 코드 프리패스**:
-   - `['260523', '260831', '661227']` 입력 시 100점 승인 및 즉각적인 시각 피드백 제공.
+   - `['[REDACTED_TEACHER_PIN]', '[REDACTED_TEACHER_PIN]', '[REDACTED_TEACHER_PIN]']` 입력 시 100점 승인 및 즉각적인 시각 피드백 제공.
 5. **순수 LF 개행 보장**:
    - CRLF(`\r\n`) 혼입 0건 (`pure LF: true`).
