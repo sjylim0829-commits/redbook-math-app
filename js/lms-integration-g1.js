@@ -32,7 +32,7 @@
   const LOCAL_CACHE_PROGRESS_PREFIX = 'redbook_progress_';
   const DEFAULT_FETCH_TIMEOUT_MS = 6500;
 
-  const TRUSTED_PARENT_LMS_PATTERN = /^https:\/\/(curlymath-lms\.(web|firebaseapp)\.app|redbook-math-lms\.(web|firebaseapp)\.app|(curlymath|mathlab-lms-9fdt(?:-[a-z0-9-]+)?|mathlab-lms-two)\.vercel\.app|sjylim0829-commits\.github\.io)$/i;
+  const TRUSTED_PARENT_LMS_PATTERN = /^https:\/\/(curlymath-lms\.(web|firebaseapp)\.app|redbook-math-lms\.(web|firebaseapp)\.app|sjylim0829-commits\.github\.io)$/i;
   const LOCAL_DEV_ORIGIN_PATTERN = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i;
 
   function isTrustedLmsParentOrigin(origin) {
