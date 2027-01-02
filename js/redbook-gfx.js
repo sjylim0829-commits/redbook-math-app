@@ -17,7 +17,7 @@
 (function (window) {
   'use strict';
 
-  if (window.RB_GFX && window.RB_GFX.__version === '2.2.0') return;
+  if (window.RB_GFX && window.RB_GFX.__version === '2.2.1') return;
 
   const FONT_SANS = "'Pretendard Variable', 'Pretendard', -apple-system, BlinkMacSystemFont, 'Malgun Gothic', sans-serif";
   const FONT_MATH = "'KaTeX_Math', 'STIX Two Text', 'Cambria Math', 'Georgia', 'Times New Roman', serif";
@@ -598,14 +598,35 @@
   })();
 
   // =========================================================================
-  // 1. Non-Invasive Micro-Interaction Tracker (Hover & Press States)
+  // 1. Non-Invasive Micro-Interaction Tracker (Hover, Press & Canvas A11y)
   // =========================================================================
+  function syncCanvasAriaLabel(canvas) {
+    if (!canvas || typeof document === 'undefined') return;
+    if (!canvas.getAttribute('role')) canvas.setAttribute('role', 'img');
+    const pill = document.getElementById('coord-display');
+    const pillTxt = pill ? String(pill.textContent || '').trim() : '';
+    const title = String(document.title || '수학 인터랙티브 실험실').trim();
+    const label = pillTxt ? `${title} — ${pillTxt}` : `${title} 인터랙티브 캔버스`;
+    if (canvas.getAttribute('aria-label') !== label) {
+      canvas.setAttribute('aria-label', label);
+    }
+  }
+
   function trackEngine(engine) {
     if (!engine || !engine.canvas || engine._rbGfxTracked) return;
     const c = engine.canvas;
     engine._rbGfxTracked = true;
     engine._hoverRole = null;
     engine._pressRole = null;
+    syncCanvasAriaLabel(c);
+
+    try {
+      const pill = typeof document !== 'undefined' && document.getElementById('coord-display');
+      if (pill && typeof MutationObserver !== 'undefined' && !pill._rbAriaObserved) {
+        pill._rbAriaObserved = true;
+        new MutationObserver(() => syncCanvasAriaLabel(c)).observe(pill, { childList: true, characterData: true, subtree: true });
+      }
+    } catch (_e) {}
 
     const getPt = (e) => {
       if (typeof engine.toCanvasXY === 'function') return engine.toCanvasXY(e);
@@ -3202,8 +3223,86 @@
     }
   };
 
+  // =========================================================================
+  // 8. Global Worksheet Unit-Wrap Guard & Canvas A11y Observer
+  //    Keeps trailing KaTeX units (°C, cm², %, etc.) glued to inputs on tablets
+  //    and ensures every #two-container canvas exposes role="img" + aria-label.
+  // =========================================================================
+  (function initWorksheetAndA11yGuard() {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+    const SHORT_UNIT_RE = /^[\s\u00a0]*(?:°C|°F|°|℃|%|cm²|cm³|cm|m²|m³|m|km²|km|mm|kg|g|mg|kcal|mL|L|초|분|시간|명|개|회|원|쪽|배|가지|판|칸|점|줄|쌍|각|도|기압)$/;
+
+    function glueTrailingKatexUnits(root) {
+      if (!root) return;
+      const inputs = root.querySelectorAll('input.proof-input-text');
+      inputs.forEach((inp) => {
+        if (!inp.parentNode || inp.closest('td, th')) return;
+        let anchor = inp.closest('.inline-field') || inp;
+        let next = anchor.nextSibling;
+        let wsNode = null;
+        if (next && next.nodeType === 3 && /^\s+$/.test(next.nodeValue || '')) {
+          wsNode = next;
+          next = next.nextSibling;
+        }
+        if (!next) return;
+        let isShortUnitEl = false;
+        if (next.nodeType === 1 && next.classList && next.classList.contains('katex')) {
+          const txt = String(next.textContent || '').replace(/\s+/g, '').trim();
+          if (txt && txt.length <= 6 && (SHORT_UNIT_RE.test(txt) || /^°[CF]?$/.test(txt))) {
+            isShortUnitEl = true;
+          }
+        }
+        if (!isShortUnitEl) return;
+
+        if (anchor.classList && anchor.classList.contains('inline-field')) {
+          if (wsNode) anchor.appendChild(wsNode);
+          anchor.appendChild(next);
+        } else {
+          const span = document.createElement('span');
+          span.className = 'inline-field';
+          inp.parentNode.insertBefore(span, inp);
+          span.appendChild(inp);
+          if (wsNode) span.appendChild(wsNode);
+          span.appendChild(next);
+        }
+      });
+    }
+
+    function bindObservers() {
+      const twoC = document.getElementById('two-container');
+      if (twoC) {
+        const applyCanvasAria = () => {
+          const cv = twoC.querySelector('canvas');
+          if (cv) syncCanvasAriaLabel(cv);
+        };
+        applyCanvasAria();
+        if (typeof MutationObserver !== 'undefined') {
+          new MutationObserver(applyCanvasAria).observe(twoC, { childList: true, subtree: true });
+        }
+      }
+      const area = document.getElementById('form-work-area');
+      if (area) {
+        let timer = 0;
+        const scheduleGlue = () => {
+          if (timer) clearTimeout(timer);
+          timer = setTimeout(() => { timer = 0; glueTrailingKatexUnits(area); }, 40);
+        };
+        scheduleGlue();
+        if (typeof MutationObserver !== 'undefined') {
+          new MutationObserver(scheduleGlue).observe(area, { childList: true, subtree: true });
+        }
+      }
+    }
+
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', bindObservers, { once: true });
+    } else {
+      bindObservers();
+    }
+  })();
+
   window.RB_GFX = {
-    __version: '2.2.0',
+    __version: '2.2.1',
     FONT_SANS,
     FONT_MATH,
     P,
