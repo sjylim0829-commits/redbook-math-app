@@ -8,6 +8,7 @@
   <!-- 영서중 수학 통합 LMS SDK (Firebase v5.0 All-Grade Custom Claims) & 태블릿 필기장 -->
   <script src="js/lms-integration-g1.js"></script>
   <script src="js/canvas-scratchpad.js"></script>
+  <script src="js/redbook-gfx.js"></script>
 
   <!-- Pretendard Variable Webfont (Korean + Editorial UI Typography) -->
   <link rel="stylesheet" as="style" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
@@ -3156,6 +3157,15 @@ async function sendRemoteHintToSelectedStudent() {
     ctx.restore();
   }
 
+  function drawStage(ctx, x, y, w, h, opts) {
+    if (window.RB_GFX && window.RB_GFX.UI && window.RB_GFX.UI.drawStage) {
+      window.RB_GFX.UI.drawStage(ctx, x, y, w, h, opts);
+      return;
+    }
+    const o = opts || {};
+    fillStrokeBox(ctx, x, y, w, h, o.r != null ? o.r : 14, o.bg || '#ffffff', o.border || P.borderLight, o.lw || 1.2);
+  }
+
   function drawStr(ctx, x, y, text, size, color, align, weight, maxW) {
     const raw = String(text == null ? '' : text);
     const ff = typeof FONT !== 'undefined' ? FONT : "'Pretendard Variable', Pretendard, 'Malgun Gothic', sans-serif";
@@ -3178,10 +3188,23 @@ async function sendRemoteHintToSelectedStudent() {
   function drawHaloStr(ctx, x, y, text, size, color, align, weight, haloColor) {
     const raw = String(text == null ? '' : text);
     const lines = raw.split('\n');
-    const ff = typeof FONT !== 'undefined' ? FONT : "'Pretendard Variable', Pretendard, 'Malgun Gothic', sans-serif";
     const fz = rbFontPx(ctx, size || 12.5);
     const lh = fz * 1.24;
     const startY = y - ((lines.length - 1) * lh) / 2;
+    if (window.RB_GFX && window.RB_GFX.MathText) {
+      for (let i = 0; i < lines.length; i++) {
+        window.RB_GFX.MathText.draw(ctx, x, startY + i * lh, lines[i], {
+          size: size || 12.5,
+          weight: weight || '800',
+          color: color || P.ink,
+          align: align || 'center',
+          halo: true,
+          haloColor: haloColor || 'rgba(255,255,255,0.95)'
+        });
+      }
+      return;
+    }
+    const ff = typeof FONT !== 'undefined' ? FONT : "'Pretendard Variable', Pretendard, 'Malgun Gothic', sans-serif";
     ctx.save();
     ctx.font = `${weight || '800'} ${fz}px ${ff}`; /*rb*/
     ctx.textAlign = align || 'center';
@@ -3199,18 +3222,31 @@ async function sendRemoteHintToSelectedStudent() {
 
   function drawBtn(eng, ctx, x, y, w, h, label, opts, isPreview) {
     const o = opts || {};
+    if (window.RB_GFX && window.RB_GFX.UI) {
+      const act = !!o.active;
+      const norm = Object.assign({}, o, {
+        bg: o.bg || (act ? o.activeFill : o.fill),
+        border: o.border || (act ? (o.activeStroke || o.activeFill) : o.stroke),
+        color: o.color || (act ? '#ffffff' : o.textColor),
+        size: o.size || o.fontSize || (h < 25 ? 10 : 11.2)
+      });
+      return window.RB_GFX.UI.drawBtn(eng, ctx, x, y, w, h, label, norm, isPreview);
+    }
     const act = !!o.active;
-    const bg = act ? (o.activeFill || P.primary) : (o.fill || '#ffffff');
-    const bd = act ? (o.activeStroke || o.activeFill || P.primaryDark) : (o.stroke || P.border);
-    const tc = act ? '#ffffff' : (o.textColor || P.ink);
+    const bg = act ? (o.activeFill || o.bg || P.primary) : (o.fill || o.bg || '#ffffff');
+    const bd = act ? (o.activeStroke || o.border || o.activeFill || P.primaryDark) : (o.stroke || o.border || P.border);
+    const tc = act ? (o.color || '#ffffff') : (o.textColor || o.color || P.ink);
     fillStrokeBox(ctx, x, y, w, h, o.r != null ? o.r : 8, bg, bd, act ? 1.8 : 1.2);
-    drawStr(ctx, x + w / 2, y + h / 2, label, o.fontSize || (h < 25 ? 10 : 11.4), tc, 'center', act ? '800' : '700', w - 8);
+    drawStr(ctx, x + w / 2, y + h / 2, label, o.size || o.fontSize || (h < 25 ? 10 : 11.4), tc, 'center', act ? '800' : '700', w - 8);
     if (!isPreview && o.onClick) {
       eng.addHit({ x, y, w, h, role: o.role || 'btn', onClick: o.onClick });
     }
   }
 
   function drawTabBar(eng, ctx, area, labels, activeIdx, onSelect, isPreview) {
+    if (window.RB_GFX && window.RB_GFX.UI) {
+      return window.RB_GFX.UI.drawSegTabs(eng, ctx, area, labels, activeIdx, onSelect, isPreview);
+    }
     const compact = area.h < 190;
     const h = compact ? 24 : 30;
     const gap = 6;
@@ -3227,12 +3263,25 @@ async function sendRemoteHintToSelectedStudent() {
   }
 
   function drawFooter(ctx, area, y, h, bg, border, text, color, isPreview) {
+    if (window.RB_GFX && window.RB_GFX.UI) {
+      window.RB_GFX.UI.drawSlimCaption(ctx, area, y, h, {
+        accent: color || P.primary,
+        bg: bg || 'rgba(248, 250, 252, 0.96)',
+        color: color || P.sub,
+        text
+      }, isPreview);
+      return;
+    }
     const ff = typeof FONT !== 'undefined' ? FONT : "'Pretendard Variable', Pretendard, 'Malgun Gothic', sans-serif";
     rbDrawFooterBox(ctx, fillStrokeBox, area, y, h, bg, border, text, color, isPreview, ff);
   }
 
   function drawTrackHandle(eng, ctx, x0, x1, y, minVal, maxVal, curVal, opts, isPreview) {
     const o = opts || {};
+    if (window.RB_GFX && window.RB_GFX.UI) {
+      const yy = (!isPreview && o.showTickLabels) ? y - 4 : y;
+      return window.RB_GFX.UI.drawTrackSlider(eng || { height: 500 }, ctx, x0, x1, yy, minVal, maxVal, curVal, o, isPreview);
+    }
     const yy = (!isPreview && o.showTickLabels) ? y - 7 : y;
     const span = Math.max(1e-6, maxVal - minVal);
     const frac = Math.max(0, Math.min(1, (curVal - minVal) / span));
@@ -3326,8 +3375,23 @@ async function sendRemoteHintToSelectedStudent() {
       return [cx + r[0] * scale * persp, cy - r[1] * scale * persp, r[2]];
     },
 
-    // Draw 3D Polyhedron with directional shading + painter sort + crisp edges!
+    drawOrbitHint(ctx, area) {
+      if (window.RB_GFX && window.RB_GFX.S3D && window.RB_GFX.S3D.drawOrbitHint) {
+        window.RB_GFX.S3D.drawOrbitHint(ctx, area);
+      }
+    },
+
+    drawContactShadow(ctx, cx, yBot, rx, ry, alpha) {
+      if (window.RB_GFX && window.RB_GFX.S3D && window.RB_GFX.S3D.drawContactShadow) {
+        window.RB_GFX.S3D.drawContactShadow(ctx, cx, yBot, rx, ry, alpha);
+      }
+    },
+
+    // Draw 3D Polyhedron with 2-light studio shading + contact shadow + crisp edges!
     drawMesh(ctx, verts, faces, cx, cy, scale, yaw, pitch, opts) {
+      if (window.RB_GFX && window.RB_GFX.S3D && window.RB_GFX.S3D.drawMesh) {
+        return window.RB_GFX.S3D.drawMesh(ctx, verts, faces, cx, cy, scale, yaw, pitch, opts);
+      }
       const o = opts || {};
       const pts = verts.map((v) => this.proj(v, cx, cy, scale, yaw, pitch));
       const baseRgb = o.rgb || [59, 130, 246];
@@ -3463,10 +3527,17 @@ async function sendRemoteHintToSelectedStudent() {
 
     // Exact 5 Platonic Solids!
     tetraMesh() {
-      const s = 0.95;
-      const verts = [[s, s, s], [s, -s, -s], [-s, s, -s], [-s, -s, s]].map((v) => {
-        const m = Math.hypot(v[0], v[1], v[2]); return [v[0] / m * 1.15, v[1] / m * 1.15, v[2] / m * 1.15];
-      });
+      // Classic textbook base-flat, apex-up regular tetrahedron (all 6 edges strictly equal)
+      const R = 1.24;
+      const yBase = -R / 3;
+      const rBase = (R * Math.sqrt(8)) / 3;
+      const a0 = 1.78;
+      const verts = [
+        [0, R, 0],
+        [Math.cos(a0) * rBase, yBase, Math.sin(a0) * rBase],
+        [Math.cos(a0 + (2 * Math.PI) / 3) * rBase, yBase, Math.sin(a0 + (2 * Math.PI) / 3) * rBase],
+        [Math.cos(a0 + (4 * Math.PI) / 3) * rBase, yBase, Math.sin(a0 + (4 * Math.PI) / 3) * rBase]
+      ];
       return { verts, faces: [[0, 1, 2], [0, 2, 3], [0, 3, 1], [1, 3, 2]] };
     },
 
@@ -3535,6 +3606,9 @@ async function sendRemoteHintToSelectedStudent() {
 
     // Live 3D Lathe Surface of Revolution (profile: [[r, y], ...], sweepDeg: 0..360)
     drawLathe(ctx, profile, sweepDeg, cx, cy, scale, opts) {
+      if (window.RB_GFX && window.RB_GFX.S3D && window.RB_GFX.S3D.drawLathe) {
+        return window.RB_GFX.S3D.drawLathe(ctx, profile, sweepDeg, cx, cy, scale, opts);
+      }
       const o = opts || {};
       const tilt = o.tilt != null ? o.tilt : 0.28;
       const rgb = o.rgb || [37, 99, 235];
@@ -3611,6 +3685,9 @@ async function sendRemoteHintToSelectedStudent() {
 
     // Clean Studio Shaded 3D Primitives (Cylinder, Cone, Sphere, Hemisphere)
     drawCyl(ctx, cx, cy, rx, h, opts) {
+      if (window.RB_GFX && window.RB_GFX.S3D && window.RB_GFX.S3D.drawCyl) {
+        return window.RB_GFX.S3D.drawCyl(ctx, cx, cy, rx, h, opts);
+      }
       const o = opts || {};
       const ry = rx * (o.tilt || 0.3);
       const yTop = cy - h / 2, yBot = cy + h / 2;
@@ -3635,6 +3712,9 @@ async function sendRemoteHintToSelectedStudent() {
     },
 
     drawCone(ctx, cx, cy, rx, h, opts) {
+      if (window.RB_GFX && window.RB_GFX.S3D && window.RB_GFX.S3D.drawCone) {
+        return window.RB_GFX.S3D.drawCone(ctx, cx, cy, rx, h, opts);
+      }
       const o = opts || {};
       const ry = rx * (o.tilt || 0.3);
       const yApex = cy - h / 2, yBot = cy + h / 2;
@@ -3654,6 +3734,9 @@ async function sendRemoteHintToSelectedStudent() {
     },
 
     drawSphere(ctx, cx, cy, r, opts) {
+      if (window.RB_GFX && window.RB_GFX.S3D && window.RB_GFX.S3D.drawSphere) {
+        return window.RB_GFX.S3D.drawSphere(ctx, cx, cy, r, opts);
+      }
       const o = opts || {};
       ctx.save();
       const grad = ctx.createRadialGradient(cx - r * 0.32, cy - r * 0.32, r * 0.08, cx, cy, r);
@@ -3677,6 +3760,9 @@ async function sendRemoteHintToSelectedStudent() {
       const o = opts || {};
       const ry = r * 0.32;
       const bowlDown = o.bowlDown !== false;
+      if (o.shadow !== false && bowlDown) {
+        this.drawContactShadow(ctx, cx, cy + r + 8, r * 0.8, r * 0.2, 0.13);
+      }
       ctx.save();
       const grad = ctx.createRadialGradient(cx - r * 0.25, cy + (bowlDown ? r * 0.2 : -r * 0.3), r * 0.1, cx, cy, r);
       grad.addColorStop(0, o.hi || '#ffffff');
@@ -3711,7 +3797,7 @@ async function sendRemoteHintToSelectedStudent() {
   const SolidGeomEngine = {
     canvas: null, ctx: null, width: 520, height: 420, dpr: 1,
     currentCode: '0-1', hitRegions: [], dragging: null, lastPtr: null, resizeObserver: null,
-    H: { P, FONT, rrect, fillStrokeBox, drawStr, drawHaloStr, drawBtn, drawTabBar, drawFooter, drawTrackHandle, S3D },
+    H: { P, FONT, rrect, fillStrokeBox, drawStage, drawStr, drawHaloStr, drawBtn, drawTabBar, drawFooter, drawTrackHandle, S3D },
     modes: {},
 
     ensureCanvas() {
@@ -3726,6 +3812,7 @@ async function sendRemoteHintToSelectedStudent() {
         this.canvas = c;
         this.ctx = c.getContext('2d');
         this.bindEvents(c);
+        if (window.RB_GFX && window.RB_GFX.trackEngine) window.RB_GFX.trackEngine(this);
         if (typeof ResizeObserver !== 'undefined') {
           if (this.resizeObserver) this.resizeObserver.disconnect();
           this.resizeObserver = new ResizeObserver(() => this.resize());
@@ -3837,8 +3924,12 @@ async function sendRemoteHintToSelectedStudent() {
       this.hitRegions = [];
       ctx.save();
       ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-      ctx.fillStyle = P.bg;
-      ctx.fillRect(0, 0, W, H);
+      if (window.RB_GFX && window.RB_GFX.UI) {
+        window.RB_GFX.UI.drawPaperBg(ctx, W, H);
+      } else {
+        ctx.fillStyle = P.bg;
+        ctx.fillRect(0, 0, W, H);
+      }
 
       const stepDef = SUBSTEPS_DATA[this.currentCode];
       const modeName = stepDef && stepDef.lab && stepDef.lab.mode;
@@ -3868,8 +3959,12 @@ async function sendRemoteHintToSelectedStudent() {
       container.appendChild(c);
       const ctx = c.getContext('2d');
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.fillStyle = P.bg;
-      ctx.fillRect(0, 0, W, H);
+      if (window.RB_GFX && window.RB_GFX.UI) {
+        window.RB_GFX.UI.drawPaperBg(ctx, W, H, { dots: false });
+      } else {
+        ctx.fillStyle = P.bg;
+        ctx.fillRect(0, 0, W, H);
+      }
       const stepDef = SUBSTEPS_DATA[stepCode];
       const modeName = stepDef && stepDef.lab && stepDef.lab.mode;
       const fn = modeName && this.modes[modeName];
@@ -3892,15 +3987,16 @@ async function sendRemoteHintToSelectedStudent() {
       const sub = drawTabBar(eng, ctx, area, ['① 안구 임플란트 (의료 3D)', '② 인디언 티피 (전통 가옥)', '③ 겨울 눈사람'], st.tabIdx, (i) => { st.tabIdx = i; }, isPreview);
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
-      const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surfaceSky, P.skyBorder, 1.3);
+      const bodyH = Math.max(76, sub.h - footH - (footH ? 8 : 0));
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
 
-      const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.52;
-      const sc = Math.min(sub.w * 0.25, bodyH * 0.36);
+      const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.5;
+      const sc = Math.min(sub.w * 0.25, bodyH * 0.34);
       if (st.tabIdx === 0) {
         // Horizontal layered cylinder ocular implant (p.212)
         const len = sc * 1.9, rO = sc * 0.62, rI = sc * 0.36;
         const xL = cx - len / 2, xR = cx + len / 2;
+        S3D.drawContactShadow(ctx, cx, cy + rO + 10, len * 0.56, rO * 0.24, 0.13);
         ctx.save();
         ctx.beginPath();
         ctx.ellipse(xR, cy, rO * 0.35, rO, 0, -Math.PI / 2, Math.PI / 2, false);
@@ -3918,20 +4014,20 @@ async function sendRemoteHintToSelectedStudent() {
         ctx.restore();
         drawHaloStr(ctx, cx + 10, cy - rO - 14, '외층 약물 b · 내층 약물 a (0.4 mm)', 10.6, P.emeraldDark);
       } else if (st.tabIdx === 1) {
-        S3D.drawCone(ctx, cx, cy + 6, sc * 0.9, sc * 1.6, { fill: 'rgba(251,191,36,0.32)', stroke: P.amberDark });
+        S3D.drawCone(ctx, cx, cy + 4, sc * 0.9, sc * 1.55, { rgb: [234, 154, 48], stroke: P.amberDark });
         // Poles sticking out of apex
         S3D.drawSeg(ctx, cx, cy - sc * 0.74, cx - 14, cy - sc * 1.05, { color: '#78350f', lw: 2.2 });
         S3D.drawSeg(ctx, cx, cy - sc * 0.74, cx + 14, cy - sc * 1.05, { color: '#78350f', lw: 2.2 });
         S3D.drawSeg(ctx, cx, cy - sc * 0.74, cx, cy - sc * 1.08, { color: '#78350f', lw: 2.2 });
-        drawHaloStr(ctx, cx, cy + sc * 0.96, '인디언 전통 가옥 티피', 10.8, P.amberDark);
+        drawHaloStr(ctx, cx, cy + sc * 1.05, '인디언 전통 가옥 티피', 10.8, P.amberDark);
       } else {
-        S3D.drawSphere(ctx, cx, cy + sc * 0.42, sc * 0.56, { hi: '#ffffff', mid: '#e0f2fe', lo: '#93c5fd' });
-        S3D.drawSphere(ctx, cx, cy - sc * 0.34, sc * 0.4, { hi: '#ffffff', mid: '#e0f2fe', lo: '#93c5fd' });
-        S3D.drawCyl(ctx, cx, cy - sc * 0.85, sc * 0.25, sc * 0.32, { fill: 'rgba(148,163,184,0.5)', topFill: '#cbd5e1' });
-        drawHaloStr(ctx, cx, cy + sc * 1.12, '구 + 원기둥 양동이 모자', 10.6, P.primaryDark);
+        S3D.drawSphere(ctx, cx, cy + sc * 0.40, sc * 0.54, { hi: '#ffffff', mid: '#e0f2fe', lo: '#93c5fd' });
+        S3D.drawSphere(ctx, cx, cy - sc * 0.34, sc * 0.38, { hi: '#ffffff', mid: '#e0f2fe', lo: '#93c5fd', shadow: false });
+        S3D.drawCyl(ctx, cx, cy - sc * 0.84, sc * 0.24, sc * 0.30, { rgb: [148, 163, 184], shadow: false });
+        drawHaloStr(ctx, cx, cy + sc * 1.15, '구 + 원기둥 양동이 모자', 10.6, P.primaryDark);
       }
       if (!isPreview) eng.addHit({ x: sub.x, y: sub.y, w: sub.w, h: bodyH, role: 'intro_sw', onClick: () => { st.tabIdx = (st.tabIdx + 1) % 3; } });
-      if (footH > 0) drawFooter(ctx, sub, sub.y + bodyH + 6, footH, P.skySoft, P.skyBorder,
+      if (footH > 0) drawFooter(ctx, sub, sub.y + bodyH + 8, footH, P.skySoft, P.skyBorder,
         '상단 탭을 눌러 의료용 3D 프린팅 임플란트와 생활 속 입체도형을 관찰해 보세요!', P.sky, isPreview);
     },
 
@@ -3943,23 +4039,27 @@ async function sendRemoteHintToSelectedStudent() {
       const sub = drawTabBar(eng, ctx, area, ['(1) 도형 보기', '(2) 도형 보기', '(3) 도형 보기'], st.tabIdx, (i) => { st.tabIdx = i; }, isPreview);
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
-      const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      const bodyH = Math.max(76, sub.h - footH - (footH ? 8 : 0));
+      const stageRect = { x: sub.x, y: sub.y, w: sub.w, h: bodyH };
+      drawStage(ctx, stageRect.x, stageRect.y, stageRect.w, stageRect.h, { dots: true });
 
-      const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.52;
-      const sc = Math.min(sub.w * 0.22, bodyH * 0.34);
+      const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.48;
+      const sc = Math.min(sub.w * 0.22, bodyH * 0.32);
       if (st.tabIdx === 0) {
         const m = S3D.prismMesh(3, 1.05, 1.4);
-        S3D.drawMesh(ctx, m.verts, m.faces, cx, cy, sc, st.yaw, st.pitch, { rgb: [59, 130, 246] });
-        if (!isPreview) S3D.addRotDrag(eng, { x: sub.x, y: sub.y, w: sub.w, h: bodyH }, st, 'rev1_rot');
+        S3D.drawMesh(ctx, m.verts, m.faces, cx, cy, sc, st.yaw, st.pitch, { rgb: [52, 120, 232] });
+        if (!isPreview) {
+          S3D.addRotDrag(eng, stageRect, st, 'rev1_rot');
+          if (!compact) S3D.drawOrbitHint(ctx, stageRect);
+        }
       } else if (st.tabIdx === 1) {
-        S3D.drawCyl(ctx, cx, cy, sc * 0.78, sc * 1.5, { fill: 'rgba(59,130,246,0.2)', topFill: 'rgba(147,197,253,0.45)' });
+        S3D.drawCyl(ctx, cx, cy, sc * 0.78, sc * 1.48, { rgb: [52, 120, 232] });
         if (!isPreview) eng.addHit({ x: sub.x, y: sub.y, w: sub.w, h: bodyH, role: 'rev1_sw', onClick: () => { st.tabIdx = 2; } });
       } else {
-        S3D.drawCone(ctx, cx, cy, sc * 0.85, sc * 1.6, { fill: 'rgba(59,130,246,0.2)' });
+        S3D.drawCone(ctx, cx, cy, sc * 0.85, sc * 1.56, { rgb: [52, 120, 232] });
         if (!isPreview) eng.addHit({ x: sub.x, y: sub.y, w: sub.w, h: bodyH, role: 'rev1_sw', onClick: () => { st.tabIdx = 0; } });
       }
-      if (footH > 0) drawFooter(ctx, sub, sub.y + bodyH + 6, footH, P.primarySoft, P.primaryBorder,
+      if (footH > 0) drawFooter(ctx, sub, sub.y + bodyH + 8, footH, P.primarySoft, P.primaryBorder,
         '(1)은 드래그로 3D 회전할 수 있습니다. 세 입체도형의 밑면·옆면을 보고 이름을 말해 보세요!', P.primaryDark, isPreview);
     },
 
@@ -3970,13 +4070,17 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = area.h < 190;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(82, area.h - footH - (footH ? 8 : 0));
-      fillStrokeBox(ctx, area.x, area.y, area.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      const stageRect = { x: area.x, y: area.y, w: area.w, h: bodyH };
+      drawStage(ctx, stageRect.x, stageRect.y, stageRect.w, stageRect.h, { dots: true });
 
-      const cx = area.x + area.w / 2, cy = area.y + bodyH * 0.52;
-      const sc = Math.min(area.w * 0.24, bodyH * 0.34);
+      const cx = area.x + area.w / 2, cy = area.y + bodyH * 0.48;
+      const sc = Math.min(area.w * 0.24, bodyH * 0.32);
       const m = S3D.pyramidMesh(4, 1.15, 1.6);
-      S3D.drawMesh(ctx, m.verts, m.faces, cx, cy, sc, st.yaw, st.pitch, { rgb: [168, 85, 247] });
-      if (!isPreview) S3D.addRotDrag(eng, { x: area.x, y: area.y, w: area.w, h: bodyH }, st, 'rev2_rot');
+      S3D.drawMesh(ctx, m.verts, m.faces, cx, cy, sc, st.yaw, st.pitch, { rgb: [118, 86, 224] });
+      if (!isPreview) {
+        S3D.addRotDrag(eng, stageRect, st, 'rev2_rot');
+        if (!compact) S3D.drawOrbitHint(ctx, stageRect);
+      }
       if (footH > 0) drawFooter(ctx, area, area.y + bodyH + 8, footH, P.purpleSoft, P.purpleBorder,
         '각뿔을 마우스나 손가락으로 자유롭게 돌려 보며 밑면과 옆면의 모양·개수를 세어 보세요!', P.purple, isPreview);
     },
@@ -3988,16 +4092,20 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = area.h < 190;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(82, area.h - footH - (footH ? 8 : 0));
-      fillStrokeBox(ctx, area.x, area.y, area.w, bodyH, 12, P.surfaceMint, P.emeraldBorder, 1.3);
+      const stageRect = { x: area.x, y: area.y, w: area.w, h: bodyH };
+      drawStage(ctx, stageRect.x, stageRect.y, stageRect.w, stageRect.h, { dots: true });
 
-      const cx = area.x + area.w / 2, cy = area.y + bodyH * 0.5;
+      const cx = area.x + area.w / 2, cy = area.y + bodyH * 0.48;
       const sc = Math.min(area.w * 0.14, bodyH * 0.24);
       const m = S3D.boxMesh(2.4, 1.2, 0.8);
-      const pts = S3D.drawMesh(ctx, m.verts, m.faces, cx, cy, sc, st.yaw, st.pitch, { rgb: [16, 185, 129] });
+      const pts = S3D.drawMesh(ctx, m.verts, m.faces, cx, cy, sc, st.yaw, st.pitch, { rgb: [16, 163, 127] });
       drawHaloStr(ctx, (pts[2][0] + pts[3][0]) / 2, (pts[2][1] + pts[3][1]) / 2 + 14, '6 cm', 10.8, P.ink);
       drawHaloStr(ctx, (pts[1][0] + pts[2][0]) / 2 + 18, (pts[1][1] + pts[2][1]) / 2 + 6, '3 cm', 10.8, P.ink);
       drawHaloStr(ctx, (pts[1][0] + pts[5][0]) / 2 + 18, (pts[1][1] + pts[5][1]) / 2, '2 cm', 10.8, P.emeraldDark);
-      if (!isPreview) S3D.addRotDrag(eng, { x: area.x, y: area.y, w: area.w, h: bodyH }, st, 'rev3_rot');
+      if (!isPreview) {
+        S3D.addRotDrag(eng, stageRect, st, 'rev3_rot');
+        if (!compact) S3D.drawOrbitHint(ctx, stageRect);
+      }
       if (footH > 0) drawFooter(ctx, area, area.y + bodyH + 8, footH, P.emeraldSoft, P.emeraldBorder,
         '직육면체(6 × 3 × 2 cm)를 3D로 돌려 보며 여섯 면의 넓이 합과 부피를 계산하세요!', P.emeraldDark, isPreview);
     },
@@ -4014,15 +4122,19 @@ async function sendRemoteHintToSelectedStudent() {
       const sub = drawTabBar(eng, ctx, area, ['① 문제 1 (1) 오각기둥', '② 문제 1 (2) 오각뿔'], st.tabIdx, (i) => { st.tabIdx = i; }, isPreview);
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
-      const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      const bodyH = Math.max(76, sub.h - footH - (footH ? 8 : 0));
+      const stageRect = { x: sub.x, y: sub.y, w: sub.w, h: bodyH };
+      drawStage(ctx, stageRect.x, stageRect.y, stageRect.w, stageRect.h, { dots: true });
 
-      const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.52;
-      const sc = Math.min(sub.w * 0.22, bodyH * 0.34);
+      const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.48;
+      const sc = Math.min(sub.w * 0.22, bodyH * 0.32);
       const m = st.tabIdx === 0 ? S3D.prismMesh(5, 1.0, 1.55) : S3D.pyramidMesh(5, 1.15, 1.65);
-      S3D.drawMesh(ctx, m.verts, m.faces, cx, cy, sc, st.yaw, st.pitch, { rgb: [244, 63, 94], showVerts: true });
-      if (!isPreview) S3D.addRotDrag(eng, { x: sub.x, y: sub.y, w: sub.w, h: bodyH }, st, 'poly11_rot');
-      if (footH > 0) drawFooter(ctx, sub, sub.y + bodyH + 6, footH, P.roseSoft, P.roseBorder,
+      S3D.drawMesh(ctx, m.verts, m.faces, cx, cy, sc, st.yaw, st.pitch, { rgb: [225, 72, 102], showVerts: true });
+      if (!isPreview) {
+        S3D.addRotDrag(eng, stageRect, st, 'poly11_rot');
+        if (!compact) S3D.drawOrbitHint(ctx, stageRect);
+      }
+      if (footH > 0) drawFooter(ctx, sub, sub.y + bodyH + 8, footH, P.roseSoft, P.roseBorder,
         '다면체를 드래그해 360° 돌려 보며 둘러싼 면, 모서리, 꼭짓점의 개수를 직접 확인하세요!', P.roseDark, isPreview);
     },
 
@@ -4034,16 +4146,20 @@ async function sendRemoteHintToSelectedStudent() {
       const sub = drawTabBar(eng, ctx, area, ['① 문제 2 (1)', '② 문제 2 (2)'], st.tabIdx, (i) => { st.tabIdx = i; }, isPreview);
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
-      const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      const bodyH = Math.max(76, sub.h - footH - (footH ? 8 : 0));
+      const stageRect = { x: sub.x, y: sub.y, w: sub.w, h: bodyH };
+      drawStage(ctx, stageRect.x, stageRect.y, stageRect.w, stageRect.h, { dots: true });
 
-      const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.52;
-      const sc = Math.min(sub.w * 0.22, bodyH * 0.34);
+      const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.48;
+      const sc = Math.min(sub.w * 0.22, bodyH * 0.32);
       const n = st.tabIdx === 0 ? 5 : 6;
       const m = S3D.frustumMesh(n, 1.12, 0.65, 1.45);
-      S3D.drawMesh(ctx, m.verts, m.faces, cx, cy, sc, st.yaw, st.pitch, { rgb: [132, 204, 22] });
-      if (!isPreview) S3D.addRotDrag(eng, { x: sub.x, y: sub.y, w: sub.w, h: bodyH }, st, 'frust12_rot');
-      if (footH > 0) drawFooter(ctx, sub, sub.y + bodyH + 6, footH, P.emeraldSoft, P.emeraldBorder,
+      S3D.drawMesh(ctx, m.verts, m.faces, cx, cy, sc, st.yaw, st.pitch, { rgb: [16, 163, 127] });
+      if (!isPreview) {
+        S3D.addRotDrag(eng, stageRect, st, 'frust12_rot');
+        if (!compact) S3D.drawOrbitHint(ctx, stageRect);
+      }
+      if (footH > 0) drawFooter(ctx, sub, sub.y + bodyH + 8, footH, P.emeraldSoft, P.emeraldBorder,
         '각뿔대를 3D로 돌려 위·아래 두 밑면의 변의 수와 옆면 모양을 직접 확인해 보세요!', P.emeraldDark, isPreview);
     },
 
@@ -4053,22 +4169,43 @@ async function sendRemoteHintToSelectedStudent() {
       if (st.yaw == null) st.yaw = 0.52;
       if (st.pitch == null) st.pitch = 0.34;
       const names = ['정사면체', '정육면체', '정팔면체', '정십이면체', '정이십면체'];
-      const sub = drawTabBar(eng, ctx, area, names, st.idx, (i) => { st.idx = i; }, isPreview);
+      const sub = drawTabBar(eng, ctx, area, names, st.idx, (i) => {
+        if (st.idx !== i) {
+          st.idx = i;
+          if (window.rbMotion && !(window.RB_GFX && window.RB_GFX.prefersReducedMotion())) {
+            window.rbMotion.trigger('u7_13_enter', 460, 'outCubic');
+          }
+        }
+      }, isPreview);
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
-      const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      const bodyH = Math.max(76, sub.h - footH - (footH ? 8 : 0));
+      const stageRect = { x: sub.x, y: sub.y, w: sub.w, h: bodyH };
+      drawStage(ctx, stageRect.x, stageRect.y, stageRect.w, stageRect.h, { dots: true });
 
-      const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.52;
-      const sc = Math.min(sub.w * 0.25, bodyH * 0.36);
+      const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.47;
+      const sc = Math.min(sub.w * 0.25, bodyH * 0.33);
       const meshes = [S3D.tetraMesh(), S3D.cubeMesh(), S3D.octaMesh(), S3D.dodecaMesh(), S3D.icosaMesh()];
-      const colors = [[245, 158, 11], [16, 185, 129], [244, 63, 94], [59, 130, 246], [139, 92, 246]];
+      const colors = [
+        [234, 154, 48],  // 정사면체 (warm editorial amber)
+        [16, 163, 127],  // 정육면체 (emerald)
+        [225, 72, 102],  // 정팔면체 (coral)
+        [52, 120, 232],  // 정십이면체 (cobalt)
+        [118, 86, 224]   // 정이십면체 (indigo)
+      ];
+      const enterP = (window.rbMotion && !eng.dragging && !isPreview)
+        ? window.rbMotion.prog('u7_13_enter', 1, isPreview)
+        : 1;
+      const visYaw = st.yaw - (1 - enterP) * 0.42;
       const m = meshes[st.idx];
-      S3D.drawMesh(ctx, m.verts, m.faces, cx, cy, sc, st.yaw, st.pitch, {
-        rgb: colors[st.idx], showHidden: st.idx <= 2, cullBack: st.idx >= 3, alpha: st.idx >= 3 ? 0.92 : 0.8
+      S3D.drawMesh(ctx, m.verts, m.faces, cx, cy, sc, visYaw, st.pitch, {
+        rgb: colors[st.idx], showHidden: st.idx <= 2, cullBack: st.idx >= 3, alpha: st.idx >= 3 ? 0.94 : 0.86
       });
-      if (!isPreview) S3D.addRotDrag(eng, { x: sub.x, y: sub.y, w: sub.w, h: bodyH }, st, 'platonic_rot');
-      if (footH > 0) drawFooter(ctx, sub, sub.y + bodyH + 6, footH, P.primarySoft, P.primaryBorder,
+      if (!isPreview) {
+        S3D.addRotDrag(eng, stageRect, st, 'platonic_rot');
+        if (!compact) S3D.drawOrbitHint(ctx, stageRect);
+      }
+      if (footH > 0) drawFooter(ctx, sub, sub.y + bodyH + 8, footH, P.primarySoft, P.primaryBorder,
         `${names[st.idx]}를 드래그해 회전하면서 면의 모양과 한 꼭짓점에 모인 면의 개수를 세어 보세요!`, P.primaryDark, isPreview);
     },
 
@@ -4080,15 +4217,19 @@ async function sendRemoteHintToSelectedStudent() {
       const sub = drawTabBar(eng, ctx, area, ['① 삼각기둥', '② 육각뿔'], st.tabIdx, (i) => { st.tabIdx = i; }, isPreview);
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
-      const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      const bodyH = Math.max(76, sub.h - footH - (footH ? 8 : 0));
+      const stageRect = { x: sub.x, y: sub.y, w: sub.w, h: bodyH };
+      drawStage(ctx, stageRect.x, stageRect.y, stageRect.w, stageRect.h, { dots: true });
 
-      const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.52;
-      const sc = Math.min(sub.w * 0.22, bodyH * 0.34);
+      const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.48;
+      const sc = Math.min(sub.w * 0.22, bodyH * 0.32);
       const m = st.tabIdx === 0 ? S3D.prismMesh(3, 1.05, 1.45) : S3D.pyramidMesh(6, 1.15, 1.6);
-      S3D.drawMesh(ctx, m.verts, m.faces, cx, cy, sc, st.yaw, st.pitch, { rgb: [124, 58, 237], showVerts: true });
-      if (!isPreview) S3D.addRotDrag(eng, { x: sub.x, y: sub.y, w: sub.w, h: bodyH }, st, 'c71_1_rot');
-      if (footH > 0) drawFooter(ctx, sub, sub.y + bodyH + 6, footH, P.purpleSoft, P.purpleBorder,
+      S3D.drawMesh(ctx, m.verts, m.faces, cx, cy, sc, st.yaw, st.pitch, { rgb: [118, 86, 224], showVerts: true });
+      if (!isPreview) {
+        S3D.addRotDrag(eng, stageRect, st, 'c71_1_rot');
+        if (!compact) S3D.drawOrbitHint(ctx, stageRect);
+      }
+      if (footH > 0) drawFooter(ctx, sub, sub.y + bodyH + 8, footH, P.purpleSoft, P.purpleBorder,
         '3D 입체도형을 돌려 보며 면, 꼭짓점(빨간 점), 모서리의 개수를 직접 확인하세요!', P.purple, isPreview);
     },
 
@@ -4100,15 +4241,19 @@ async function sendRemoteHintToSelectedStudent() {
       const sub = drawTabBar(eng, ctx, area, ['ㄱ. 삼각기둥', 'ㄴ. 사각뿔', 'ㄷ. 사각뿔대', 'ㄹ. 오각기둥'], st.sel, (i) => { st.sel = i; }, isPreview);
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
-      const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      const bodyH = Math.max(76, sub.h - footH - (footH ? 8 : 0));
+      const stageRect = { x: sub.x, y: sub.y, w: sub.w, h: bodyH };
+      drawStage(ctx, stageRect.x, stageRect.y, stageRect.w, stageRect.h, { dots: true });
 
-      const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.52;
-      const sc = Math.min(sub.w * 0.22, bodyH * 0.34);
+      const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.48;
+      const sc = Math.min(sub.w * 0.22, bodyH * 0.32);
       const meshes = [S3D.prismMesh(3, 1.05, 1.45), S3D.pyramidMesh(4, 1.1, 1.55), S3D.frustumMesh(4, 1.15, 0.65, 1.4), S3D.prismMesh(5, 1.0, 1.5)];
-      S3D.drawMesh(ctx, meshes[st.sel].verts, meshes[st.sel].faces, cx, cy, sc, st.yaw, st.pitch, { rgb: [37, 99, 235] });
-      if (!isPreview) S3D.addRotDrag(eng, { x: sub.x, y: sub.y, w: sub.w, h: bodyH }, st, 'c71_2_rot');
-      if (footH > 0) drawFooter(ctx, sub, sub.y + bodyH + 6, footH, P.primarySoft, P.primaryBorder,
+      S3D.drawMesh(ctx, meshes[st.sel].verts, meshes[st.sel].faces, cx, cy, sc, st.yaw, st.pitch, { rgb: [52, 120, 232] });
+      if (!isPreview) {
+        S3D.addRotDrag(eng, stageRect, st, 'c71_2_rot');
+        if (!compact) S3D.drawOrbitHint(ctx, stageRect);
+      }
+      if (footH > 0) drawFooter(ctx, sub, sub.y + bodyH + 8, footH, P.primarySoft, P.primaryBorder,
         '보기 ㄱ~ㄹ의 입체도형을 회전하며 각 다면체의 옆면 모양을 직접 확인해 보세요!', P.primaryDark, isPreview);
     },
 
@@ -4120,13 +4265,17 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = area.h < 190;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(82, area.h - footH - (footH ? 8 : 0));
-      fillStrokeBox(ctx, area.x, area.y, area.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, area.x, area.y, area.w, bodyH, { dots: true });
 
-      const cx = area.x + area.w / 2, cy = area.y + bodyH * 0.42;
-      const sc = Math.min(area.w * 0.2, bodyH * 0.27);
+      const cx = area.x + area.w / 2, cy = area.y + bodyH * 0.40;
+      const sc = Math.min(area.w * 0.2, bodyH * 0.26);
       const m = S3D.prismMesh(st.n, 1.05, 1.3);
-      S3D.drawMesh(ctx, m.verts, m.faces, cx, cy, sc, st.yaw, st.pitch, { rgb: [37, 99, 235] });
-      if (!isPreview) S3D.addRotDrag(eng, { x: area.x, y: area.y, w: area.w, h: Math.max(40, bodyH - 46) }, st, 'c71_3_rot');
+      S3D.drawMesh(ctx, m.verts, m.faces, cx, cy, sc, st.yaw, st.pitch, { rgb: [52, 120, 232] });
+      const rotArea = { x: area.x, y: area.y, w: area.w, h: Math.max(40, bodyH - 58) };
+      if (!isPreview) {
+        S3D.addRotDrag(eng, rotArea, st, 'c71_3_rot');
+        if (!compact) S3D.drawOrbitHint(ctx, rotArea);
+      }
 
       const ty = area.y + bodyH - (compact ? 14 : 29);
       drawTrackHandle(eng, ctx, area.x + 28, area.x + area.w - 28, ty, 3, 10, st.n, {
@@ -4146,15 +4295,19 @@ async function sendRemoteHintToSelectedStudent() {
       const sub = drawTabBar(eng, ctx, area, ['육각기둥', '칠각뿔', '육각뿔대'], st.sel, (i) => { st.sel = i; }, isPreview);
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
-      const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      const bodyH = Math.max(76, sub.h - footH - (footH ? 8 : 0));
+      const stageRect = { x: sub.x, y: sub.y, w: sub.w, h: bodyH };
+      drawStage(ctx, stageRect.x, stageRect.y, stageRect.w, stageRect.h, { dots: true });
 
-      const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.52;
-      const sc = Math.min(sub.w * 0.22, bodyH * 0.34);
+      const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.48;
+      const sc = Math.min(sub.w * 0.22, bodyH * 0.32);
       const meshes = [S3D.prismMesh(6, 1.05, 1.45), S3D.pyramidMesh(7, 1.12, 1.55), S3D.frustumMesh(6, 1.15, 0.65, 1.45)];
-      S3D.drawMesh(ctx, meshes[st.sel].verts, meshes[st.sel].faces, cx, cy, sc, st.yaw, st.pitch, { rgb: [2, 132, 199] });
-      if (!isPreview) S3D.addRotDrag(eng, { x: sub.x, y: sub.y, w: sub.w, h: bodyH }, st, 'c71_4_rot');
-      if (footH > 0) drawFooter(ctx, sub, sub.y + bodyH + 6, footH, P.skySoft, P.skyBorder,
+      S3D.drawMesh(ctx, meshes[st.sel].verts, meshes[st.sel].faces, cx, cy, sc, st.yaw, st.pitch, { rgb: [14, 132, 199] });
+      if (!isPreview) {
+        S3D.addRotDrag(eng, stageRect, st, 'c71_4_rot');
+        if (!compact) S3D.drawOrbitHint(ctx, stageRect);
+      }
+      if (footH > 0) drawFooter(ctx, sub, sub.y + bodyH + 8, footH, P.skySoft, P.skyBorder,
         '세 후보 팔면체를 회전하며 두 밑면 평행·옆면 사다리꼴 조건을 모두 만족하는 도형을 찾으세요!', P.sky, isPreview);
     },
 
@@ -4166,18 +4319,22 @@ async function sendRemoteHintToSelectedStudent() {
       const sub = drawTabBar(eng, ctx, area, ['정육면체', '정팔면체', '정십이면체', '정이십면체'], st.sel, (i) => { st.sel = i; }, isPreview);
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
-      const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      const bodyH = Math.max(76, sub.h - footH - (footH ? 8 : 0));
+      const stageRect = { x: sub.x, y: sub.y, w: sub.w, h: bodyH };
+      drawStage(ctx, stageRect.x, stageRect.y, stageRect.w, stageRect.h, { dots: true });
 
-      const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.52;
-      const sc = Math.min(sub.w * 0.25, bodyH * 0.36);
+      const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.47;
+      const sc = Math.min(sub.w * 0.25, bodyH * 0.33);
       const meshes = [S3D.cubeMesh(), S3D.octaMesh(), S3D.dodecaMesh(), S3D.icosaMesh()];
-      const cols = [[16, 185, 129], [244, 63, 94], [59, 130, 246], [139, 92, 246]];
+      const cols = [[16, 163, 127], [225, 72, 102], [52, 120, 232], [118, 86, 224]];
       S3D.drawMesh(ctx, meshes[st.sel].verts, meshes[st.sel].faces, cx, cy, sc, st.yaw, st.pitch, {
-        rgb: cols[st.sel], showHidden: st.sel <= 1, cullBack: st.sel >= 2, alpha: st.sel >= 2 ? 0.92 : 0.8
+        rgb: cols[st.sel], showHidden: st.sel <= 1, cullBack: st.sel >= 2, alpha: st.sel >= 2 ? 0.94 : 0.86
       });
-      if (!isPreview) S3D.addRotDrag(eng, { x: sub.x, y: sub.y, w: sub.w, h: bodyH }, st, 'c71_5_rot');
-      if (footH > 0) drawFooter(ctx, sub, sub.y + bodyH + 6, footH, P.primarySoft, P.primaryBorder,
+      if (!isPreview) {
+        S3D.addRotDrag(eng, stageRect, st, 'c71_5_rot');
+        if (!compact) S3D.drawOrbitHint(ctx, stageRect);
+      }
+      if (footH > 0) drawFooter(ctx, sub, sub.y + bodyH + 8, footH, P.primarySoft, P.primaryBorder,
         '각 정다면체를 회전시켜 면의 모양과 한 꼭짓점에 모이는 면의 개수를 직접 검산하세요!', P.primaryDark, isPreview);
     },
 
@@ -4189,18 +4346,22 @@ async function sendRemoteHintToSelectedStudent() {
       const sub = drawTabBar(eng, ctx, area, ['(가) 정삼각형 6개 붙인 다면체', '(나) 축구공 모양 다면체'], st.tabIdx, (i) => { st.tabIdx = i; }, isPreview);
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
-      const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surfaceWarm, P.amberBorder, 1.3);
+      const bodyH = Math.max(76, sub.h - footH - (footH ? 8 : 0));
+      const stageRect = { x: sub.x, y: sub.y, w: sub.w, h: bodyH };
+      drawStage(ctx, stageRect.x, stageRect.y, stageRect.w, stageRect.h, { dots: true });
 
-      const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.52;
-      const sc = Math.min(sub.w * 0.24, bodyH * 0.36);
+      const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.48;
+      const sc = Math.min(sub.w * 0.24, bodyH * 0.33);
       if (st.tabIdx === 0) {
         const m = S3D.bipyramidMesh();
-        S3D.drawMesh(ctx, m.verts, m.faces, cx, cy, sc, st.yaw, st.pitch, { rgb: [16, 185, 129], showVerts: true });
-        if (!isPreview) S3D.addRotDrag(eng, { x: sub.x, y: sub.y, w: sub.w, h: bodyH }, st, 't71_rot');
+        S3D.drawMesh(ctx, m.verts, m.faces, cx, cy, sc, st.yaw, st.pitch, { rgb: [16, 163, 127], showVerts: true });
+        if (!isPreview) {
+          S3D.addRotDrag(eng, stageRect, st, 't71_rot');
+          if (!compact) S3D.drawOrbitHint(ctx, stageRect);
+        }
       } else {
         // Crisp 3D Soccer Ball (Truncated Icosahedron: dark pentagons + white hexagons)
-        const r = sc * 1.05;
+        const r = sc * 1.02;
         S3D.drawSphere(ctx, cx, cy, r, { hi: '#ffffff', mid: '#f1f5f9', lo: '#cbd5e1', stroke: P.ink, lw: 2 });
         const drawReg = (px, py, rad, n, rot, fill) => {
           ctx.save(); ctx.beginPath();
@@ -4227,7 +4388,7 @@ async function sendRemoteHintToSelectedStudent() {
         ctx.save(); ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.strokeStyle = P.ink; ctx.lineWidth = 2; ctx.stroke(); ctx.restore();
         if (!isPreview) eng.addHit({ x: sub.x, y: sub.y, w: sub.w, h: bodyH, role: 't71_sw', onClick: () => { st.tabIdx = 0; } });
       }
-      if (footH > 0) drawFooter(ctx, sub, sub.y + bodyH + 6, footH, P.amberSoft, P.amberBorder,
+      if (footH > 0) drawFooter(ctx, sub, sub.y + bodyH + 8, footH, P.amberSoft, P.amberBorder,
         st.tabIdx === 0 ? '위·아래 꼭짓점과 가운데 꼭짓점에 모인 면의 개수가 서로 같은지 확인해 보세요!' : '축구공을 이루는 다각형 면들의 모양이 모두 합동인지 관찰해 보세요!', P.amberDark, isPreview);
     },
 
@@ -4240,18 +4401,18 @@ async function sendRemoteHintToSelectedStudent() {
       const sub = drawTabBar(eng, ctx, area, ['정팔면체 전개도', '정이십면체 전개도', '정십이면체 전개도'], st.sel, (i) => { st.sel = i; }, isPreview);
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
-      const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, '#fefce8', '#fde047', 1.3);
+      const bodyH = Math.max(76, sub.h - footH - (footH ? 8 : 0));
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
 
-      const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.42;
-      const sc = Math.min(sub.w * 0.22, bodyH * 0.30);
-      const visFold = (eng.activeDrag || !window.rbMotion)
+      const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.41;
+      const sc = Math.min(sub.w * 0.22, bodyH * 0.28);
+      const visFold = (eng.dragging || eng.activeDrag || !window.rbMotion)
         ? st.fold
         : window.rbMotion.follow('u7_110_fold', st.fold, 620, 'inOutCubic', isPreview);
       if (!compact) {
-        drawBtn(eng, ctx, sub.x + sub.w - 118, sub.y + 8, 108, 24, st.fold >= 0.85 ? '전개도 펼치기 ↺' : '3D 자동 접기 ▶', {
+        drawBtn(eng, ctx, sub.x + sub.w - 122, sub.y + 10, 112, 28, st.fold >= 0.85 ? '전개도 펼치기 ↺' : '3D 자동 접기 ▶', {
           active: st.fold < 0.85, bg: st.fold >= 0.85 ? '#ffffff' : P.emerald, border: P.emerald,
-          color: st.fold >= 0.85 ? P.emeraldDark : '#ffffff', size: 10.2, role: 'dig71_autofold',
+          color: st.fold >= 0.85 ? P.emeraldDark : '#ffffff', size: 10.4, r: 8.5, role: 'dig71_autofold',
           onClick: () => {
             st.fold = st.fold >= 0.85 ? 0 : 1;
             if (st.fold >= 0.85) st.foldedDone = true;
@@ -4321,21 +4482,25 @@ async function sendRemoteHintToSelectedStudent() {
       } else {
         // Folded 3D Rotatable Platonic Solid!
         const meshes = [S3D.octaMesh(), S3D.icosaMesh(), S3D.dodecaMesh()];
-        const colors = [[244, 63, 94], [139, 92, 246], [59, 130, 246]];
-        S3D.drawMesh(ctx, meshes[st.sel].verts, meshes[st.sel].faces, cx, cy, sc * 1.05, st.yaw, st.pitch, {
-          rgb: colors[st.sel], showHidden: st.sel === 0, cullBack: st.sel > 0, alpha: 0.92, showVerts: st.sel === 0
+        const colors = [[225, 72, 102], [118, 86, 224], [52, 120, 232]];
+        S3D.drawMesh(ctx, meshes[st.sel].verts, meshes[st.sel].faces, cx, cy, sc * 1.02, st.yaw, st.pitch, {
+          rgb: colors[st.sel], showHidden: st.sel === 0, cullBack: st.sel > 0, alpha: 0.94, showVerts: st.sel === 0
         });
-        if (!isPreview) S3D.addRotDrag(eng, { x: sub.x, y: sub.y, w: sub.w, h: Math.max(40, bodyH - 46) }, st, 'dig71_rot');
+        const rotArea = { x: sub.x, y: sub.y, w: sub.w, h: Math.max(40, bodyH - 58) };
+        if (!isPreview) {
+          S3D.addRotDrag(eng, rotArea, st, 'dig71_rot');
+          if (!compact) S3D.drawOrbitHint(ctx, rotArea);
+        }
       }
 
-      const ty = sub.y + bodyH - (compact ? 12 : 26);
+      const ty = sub.y + bodyH - (compact ? 12 : 28);
       drawTrackHandle(eng, ctx, sub.x + 28, sub.x + sub.w - 28, ty, 0, 1, st.fold, {
         step: 0.05, color: st.fold >= 0.85 ? P.emerald : P.primary, ticks: [0, 0.5, 1], showTickLabels: !compact,
         tickFmt: (v) => v === 0 ? '전개도' : (v === 1 ? '3D 완성' : '접는 중'),
         leftLabel: '전개도 접기 (AlgeoMath 체험)', rightLabel: `${Math.round(st.fold * 100)}%`, role: 'dig71_fold',
         onChange: (v) => { st.fold = v; if (v >= 0.85) st.foldedDone = true; }
       }, isPreview);
-      if (footH > 0) drawFooter(ctx, sub, sub.y + bodyH + 6, footH, P.emeraldSoft, P.emeraldBorder,
+      if (footH > 0) drawFooter(ctx, sub, sub.y + bodyH + 8, footH, P.emeraldSoft, P.emeraldBorder,
         '접기 손잡이를 오른쪽 끝까지 밀어 3D 정다면체를 완성하고 드래그해 회전하며 관찰하세요!', P.emeraldDark, isPreview);
     }
 
@@ -4349,7 +4514,7 @@ async function sendRemoteHintToSelectedStudent() {
 (function () {
   const E = window.SolidGeomEngine;
   if (!E || !E.H) return;
-  const { P, fillStrokeBox, drawStr, drawHaloStr, drawTabBar, drawFooter, drawTrackHandle, S3D } = E.H;
+  const { P, fillStrokeBox, drawStage, drawStr, drawHaloStr, drawTabBar, drawFooter, drawTrackHandle, S3D } = E.H;
 
   Object.assign(E.modes, {
 
@@ -4364,11 +4529,11 @@ async function sendRemoteHintToSelectedStudent() {
       const sub = drawTabBar(eng, ctx, area, ['직사각형', '직각삼각형', '반원', '문제1 (1)', '문제1 (2)', '문제1 (3)'], st.tabIdx, (i) => { st.tabIdx = i; }, isPreview);
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
-      const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      const bodyH = Math.max(76, sub.h - footH - (footH ? 8 : 0));
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
 
-      const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.44;
-      const sc = Math.min(sub.w * 0.2, bodyH * 0.28);
+      const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.43;
+      const sc = Math.min(sub.w * 0.22, bodyH * 0.30);
       const semi = [];
       for (let i = 0; i <= 12; i++) { const a = -Math.PI / 2 + (i * Math.PI) / 12; semi.push([Math.cos(a) * 0.9, Math.sin(a) * 0.9]); }
       const qtr = [[0, 0]];
@@ -4382,13 +4547,13 @@ async function sendRemoteHintToSelectedStudent() {
         [[0, -0.85], [0.85, 0.05], [0, 0.85]],
         [[0, -0.85], [0.35, -0.85], [0.35, -0.15], [0.9, 0.78], [0, 0.78]]
       ];
-      const cols = [[16, 185, 129], [59, 130, 246], [245, 158, 11], [2, 132, 199], [16, 185, 129], [99, 102, 241]];
+      const cols = [[52, 120, 232], [234, 154, 48], [118, 86, 224], [14, 132, 199], [16, 163, 127], [118, 86, 224]];
       const spinRun = window.rbMotion && window.rbMotion.isRunning('u7_21_spin');
       const visDeg = spinRun ? Math.round(360 * window.rbMotion.prog('u7_21_spin', 1, isPreview)) : st.deg;
       S3D.drawLathe(ctx, profiles[st.tabIdx], visDeg, cx, cy, sc, { rgb: cols[st.tabIdx] });
       if (!compact && E.H.drawBtn) {
-        E.H.drawBtn(eng, ctx, sub.x + sub.w - 114, sub.y + 8, 104, 24, '360° 1회전 ▶', {
-          active: true, bg: P.rose, border: P.roseDark, color: '#ffffff', size: 10.2, role: 'lathe21_spin',
+        E.H.drawBtn(eng, ctx, sub.x + sub.w - 122, sub.y + 10, 112, 28, '360° 1회전 ▶', {
+          active: true, bg: P.rose, border: P.roseDark, color: '#ffffff', size: 10.6, r: 8.5, role: 'lathe21_spin',
           onClick: () => {
             st.deg = 360;
             if (window.rbMotion) window.rbMotion.trigger('u7_21_spin', 1100, 'inOutCubic');
@@ -4396,13 +4561,13 @@ async function sendRemoteHintToSelectedStudent() {
         }, isPreview);
       }
 
-      const ty = sub.y + bodyH - (compact ? 12 : 26);
-      drawTrackHandle(eng, ctx, sub.x + 28, sub.x + sub.w - 28, ty, 0, 360, st.deg, {
+      const ty = sub.y + bodyH - (compact ? 12 : 28);
+      drawTrackHandle(eng, ctx, sub.x + 28, sub.x + sub.w - 28, ty, 0, 360, visDeg, {
         step: 15, color: P.rose, ticks: [0, 180, 360], showTickLabels: !compact, tickFmt: (v) => `${v}°`,
-        leftLabel: '회전축 l 기준 회전각', rightLabel: `${st.deg}° 회전`, role: 'lathe21_deg',
+        leftLabel: '회전축 l 기준 회전각', rightLabel: `${visDeg}° 회전`, role: 'lathe21_deg',
         onChange: (v) => { st.deg = v; }
       }, isPreview);
-      if (footH > 0) drawFooter(ctx, sub, sub.y + bodyH + 6, footH, P.roseSoft, P.roseBorder,
+      if (footH > 0) drawFooter(ctx, sub, sub.y + bodyH + 8, footH, P.roseSoft, P.roseBorder,
         '손잡이를 0°에서 360°까지 밀어 평면도형이 회전축 l 둘레로 1회전하며 만드는 입체를 관찰하세요!', P.roseDark, isPreview);
     },
 
@@ -4412,17 +4577,17 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = area.h < 190;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(82, area.h - footH - (footH ? 8 : 0));
-      fillStrokeBox(ctx, area.x, area.y, area.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, area.x, area.y, area.w, bodyH, { dots: true });
 
-      const cx = area.x + area.w / 2, cy = area.y + bodyH * 0.43;
-      const sc = Math.min(area.w * 0.2, bodyH * 0.28);
+      const cx = area.x + area.w / 2, cy = area.y + bodyH * 0.42;
+      const sc = Math.min(area.w * 0.2, bodyH * 0.27);
       const prof = [[0, -0.7], [0.65, -0.7], [1.05, 0.7], [0, 0.7]];
       const spin22 = window.rbMotion && window.rbMotion.isRunning('u7_22_spin');
       const visDeg22 = spin22 ? Math.round(360 * window.rbMotion.prog('u7_22_spin', 1, isPreview)) : st.deg;
-      S3D.drawLathe(ctx, prof, visDeg22, cx, cy, sc, { rgb: [2, 132, 199] });
+      S3D.drawLathe(ctx, prof, visDeg22, cx, cy, sc, { rgb: [37, 118, 218] });
       if (!compact && E.H.drawBtn) {
-        E.H.drawBtn(eng, ctx, area.x + area.w - 114, area.y + 8, 104, 24, '360° 1회전 ▶', {
-          active: true, bg: P.primary, border: P.primaryDark, color: '#ffffff', size: 10.2, role: 'lathe22_spin',
+        E.H.drawBtn(eng, ctx, area.x + area.w - 122, area.y + 10, 112, 28, '360° 1회전 ▶', {
+          active: true, bg: P.primary, border: P.primaryDark, color: '#ffffff', size: 10.6, r: 8.5, role: 'lathe22_spin',
           onClick: () => {
             st.deg = 360;
             if (window.rbMotion) window.rbMotion.trigger('u7_22_spin', 1100, 'inOutCubic');
@@ -4433,9 +4598,9 @@ async function sendRemoteHintToSelectedStudent() {
       drawHaloStr(ctx, cx + 22, cy, '4 cm', 10.6, P.roseDark);
 
       const ty = area.y + bodyH - (compact ? 14 : 29);
-      drawTrackHandle(eng, ctx, area.x + 28, area.x + area.w - 28, ty, 0, 360, st.deg, {
+      drawTrackHandle(eng, ctx, area.x + 28, area.x + area.w - 28, ty, 0, 360, visDeg22, {
         step: 15, color: P.primary, ticks: [0, 180, 360], showTickLabels: !compact, tickFmt: (v) => `${v}°`,
-        leftLabel: '사다리꼴 1회전 시뮬레이션', rightLabel: `${st.deg}°`, role: 'lathe22_deg',
+        leftLabel: '회전축 l 기준 사다리꼴 1회전', rightLabel: `${visDeg22}°`, role: 'lathe22_deg',
         onChange: (v) => { st.deg = v; }
       }, isPreview);
       if (footH > 0) drawFooter(ctx, area, area.y + bodyH + 8, footH, P.primarySoft, P.primaryBorder,
@@ -4450,7 +4615,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
 
       const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.48;
       const sc = Math.min(sub.w * 0.2, bodyH * 0.34);
@@ -4527,7 +4692,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
 
       const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.5;
       const sc = Math.min(sub.w * 0.22, bodyH * 0.34);
@@ -4550,20 +4715,20 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
 
-      const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.43;
-      const sc = Math.min(sub.w * 0.2, bodyH * 0.28);
+      const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.42;
+      const sc = Math.min(sub.w * 0.2, bodyH * 0.27);
       const p1 = [[0, -0.85], [0.82, -0.85], [0, 0], [0.82, 0.85], [0, 0.85]];
       const p2 = [[0, -0.95], [0.72, 0.15]];
       for (let i = 0; i <= 8; i++) { const a = (i * Math.PI) / 16; p2.push([Math.cos(a) * 0.72, 0.15 + Math.sin(a) * 0.72]); }
       p2.push([0, -0.95]);
-      S3D.drawLathe(ctx, st.tabIdx === 0 ? p1 : p2, st.deg, cx, cy, sc, { rgb: st.tabIdx === 0 ? [2, 132, 199] : [124, 58, 237] });
+      S3D.drawLathe(ctx, st.tabIdx === 0 ? p1 : p2, st.deg, cx, cy, sc, { rgb: st.tabIdx === 0 ? [37, 118, 218] : [118, 86, 224] });
 
-      const ty = sub.y + bodyH - (compact ? 12 : 26);
+      const ty = sub.y + bodyH - (compact ? 12 : 28);
       drawTrackHandle(eng, ctx, sub.x + 28, sub.x + sub.w - 28, ty, 0, 360, st.deg, {
         step: 15, color: P.primary, ticks: [0, 180, 360], showTickLabels: !compact, tickFmt: (v) => `${v}°`,
-        leftLabel: '1회전 시뮬레이터', rightLabel: `${st.deg}°`, role: 'lathe25_deg',
+        leftLabel: '회전축 l 기준 1회전', rightLabel: `${st.deg}°`, role: 'lathe25_deg',
         onChange: (v) => { st.deg = v; }
       }, isPreview);
       if (footH > 0) drawFooter(ctx, sub, sub.y + bodyH + 6, footH, P.primarySoft, P.primaryBorder,
@@ -4577,7 +4742,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
 
       const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.5;
       const r = Math.min(sub.w * 0.22, bodyH * 0.34);
@@ -4612,7 +4777,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
 
       const cy = sub.y + bodyH * 0.5;
       const s = Math.min(sub.w * 0.16, bodyH * 0.34);
@@ -4644,7 +4809,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
 
       const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.5;
       const sc = Math.min(sub.w * 0.2, bodyH * 0.34);
@@ -4669,7 +4834,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = area.h < 190;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(82, area.h - footH - (footH ? 8 : 0));
-      fillStrokeBox(ctx, area.x, area.y, area.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, area.x, area.y, area.w, bodyH, { dots: true });
 
       const cx = area.x + area.w / 2, cy = area.y + bodyH * 0.43;
       const sc = Math.min(area.w * 0.2, bodyH * 0.28);
@@ -4684,7 +4849,7 @@ async function sendRemoteHintToSelectedStudent() {
       const ty = area.y + bodyH - (compact ? 14 : 29);
       drawTrackHandle(eng, ctx, area.x + 28, area.x + area.w - 28, ty, 0, 360, st.deg, {
         step: 30, color: P.emerald, ticks: [0, 180, 360], showTickLabels: !compact, tickFmt: (v) => `${v}°`,
-        leftLabel: '직각삼각형 회전', rightLabel: `${st.deg}°`, role: 'lathe29_deg',
+        leftLabel: '회전축 l 기준 직각삼각형 회전', rightLabel: `${st.deg}°`, role: 'lathe29_deg',
         onChange: (v) => { st.deg = v; }
       }, isPreview);
       if (footH > 0) drawFooter(ctx, area, area.y + bodyH + 8, footH, P.emeraldSoft, P.emeraldBorder,
@@ -4699,7 +4864,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surfaceSky, P.skyBorder, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
 
       const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.44;
       const sc = Math.min(sub.w * 0.14, bodyH * 0.24);
@@ -4716,7 +4881,7 @@ async function sendRemoteHintToSelectedStudent() {
         const ty = sub.y + bodyH - (compact ? 12 : 26);
         drawTrackHandle(eng, ctx, sub.x + 28, sub.x + sub.w - 28, ty, 0, 360, st.deg, {
           step: 15, color: P.primary, ticks: [0, 180, 360], showTickLabels: !compact, tickFmt: (v) => `${v}°`,
-          leftLabel: '원 1회전 (도넛 생성)', rightLabel: `${st.deg}°`, role: 'torus_deg',
+          leftLabel: '회전축 l 기준 원 1회전 (도넛)', rightLabel: `${st.deg}°`, role: 'torus_deg',
           onChange: (v) => { st.deg = v; }
         }, isPreview);
       } else {
@@ -4747,7 +4912,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
 
       const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.5;
       if (st.tabIdx === 0) {
@@ -4811,7 +4976,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
 
       const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.5;
       const sc = Math.min(sub.w * 0.19, bodyH * 0.34);
@@ -4860,7 +5025,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = area.h < 190;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(82, area.h - footH - (footH ? 8 : 0));
-      fillStrokeBox(ctx, area.x, area.y, area.w, bodyH, 12, P.surfaceWarm, P.amberBorder, 1.3);
+      drawStage(ctx, area.x, area.y, area.w, bodyH, { dots: true });
 
       const cx = area.x + area.w / 2, cy = area.y + bodyH * 0.44;
       const r = Math.min(area.w * 0.08, bodyH * 0.115);
@@ -4898,7 +5063,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
 
       const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.52;
       const s = Math.min(sub.w * 0.038, bodyH * 0.068);
@@ -4942,7 +5107,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surfaceWarm, P.amberBorder, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
 
       const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.52;
       const rx = Math.min(sub.w * 0.28, bodyH * 0.44), ry = rx * 0.42, h = rx * 0.48;
@@ -4983,7 +5148,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = area.h < 190;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(82, area.h - footH - (footH ? 8 : 0));
-      fillStrokeBox(ctx, area.x, area.y, area.w, bodyH, 12, P.surfaceSky, P.skyBorder, 1.3);
+      drawStage(ctx, area.x, area.y, area.w, bodyH, { dots: true });
 
       const u = Math.min(area.w * 0.022, bodyH * 0.038);
       const yBot = area.y + bodyH * (compact ? 0.72 : 0.68);
@@ -4992,14 +5157,14 @@ async function sendRemoteHintToSelectedStudent() {
       // Can (가): r=3u, h=12u -> remaining liquid height = 12*(1 - pour)
       const h1 = 12 * u, r1 = 3.3 * u, liq1 = h1 * (1 - st.pour);
       S3D.drawCyl(ctx, x1, yBot - h1 / 2, r1, h1, { fill: 'rgba(255,255,255,0.6)', topFill: 'rgba(226,232,240,0.7)', stroke: P.sub });
-      if (liq1 > 2) S3D.drawCyl(ctx, x1, yBot - liq1 / 2, r1 - 1, liq1, { fill: 'rgba(251,146,60,0.68)', topFill: 'rgba(253,186,116,0.85)', stroke: P.amberDark, lw: 1.4 });
+      if (liq1 > 2) S3D.drawCyl(ctx, x1, yBot - liq1 / 2, r1 - 1, liq1, { fill: 'rgba(251,146,60,0.68)', topFill: 'rgba(253,186,116,0.85)', stroke: P.amberDark, lw: 1.4, shadow: false });
       drawHaloStr(ctx, x1, yBot - h1 - 14, '(가) r = 3 cm', 10, P.amberDark);
       drawHaloStr(ctx, x1 - r1 - 20, yBot - h1 / 2, '12 cm', 10, P.ink);
 
       // Glass (나): r=4u, h=11u -> rising liquid height = 6.75 * pour
       const h2 = 11 * u, r2 = 4.4 * u, liq2 = 6.75 * u * st.pour;
       S3D.drawCyl(ctx, x2, yBot - h2 / 2, r2, h2, { fill: 'rgba(224,242,254,0.45)', topFill: 'rgba(224,242,254,0.6)', stroke: P.sky });
-      if (liq2 > 2) S3D.drawCyl(ctx, x2, yBot - liq2 / 2, r2 - 1, liq2, { fill: 'rgba(251,146,60,0.68)', topFill: 'rgba(253,186,116,0.85)', stroke: P.amberDark, lw: 1.4 });
+      if (liq2 > 2) S3D.drawCyl(ctx, x2, yBot - liq2 / 2, r2 - 1, liq2, { fill: 'rgba(251,146,60,0.68)', topFill: 'rgba(253,186,116,0.85)', stroke: P.amberDark, lw: 1.4, shadow: false });
       drawHaloStr(ctx, x2, yBot - h2 - 14, '(나) r = 4 cm', 10, P.sky);
       drawHaloStr(ctx, x2 + r2 + 20, yBot - h2 / 2, '11 cm', 10, P.ink);
       if (st.pour >= 0.95) drawHaloStr(ctx, x2, yBot - liq2 / 2, '높이 h = ?', 10.4, '#ffffff');
@@ -5021,7 +5186,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surfaceMint, P.emeraldBorder, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
 
       const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.52;
       const R = Math.min(sub.w * 0.22, bodyH * 0.34), rIn = R * (13 / 25), h = R * 1.44;
@@ -5057,7 +5222,7 @@ async function sendRemoteHintToSelectedStudent() {
 (function () {
   const E = window.SolidGeomEngine;
   if (!E || !E.H) return;
-  const { P, fillStrokeBox, drawStr, drawHaloStr, drawTabBar, drawFooter, drawTrackHandle, S3D } = E.H;
+  const { P, fillStrokeBox, drawStage, drawStr, drawHaloStr, drawTabBar, drawFooter, drawTrackHandle, S3D } = E.H;
 
   Object.assign(E.modes, {
 
@@ -5073,7 +5238,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
 
       const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.44;
       const sc = Math.min(sub.w * 0.19, bodyH * 0.28);
@@ -5132,7 +5297,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
 
       const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.44;
       const sc = Math.min(sub.w * 0.18, bodyH * 0.3);
@@ -5148,7 +5313,7 @@ async function sendRemoteHintToSelectedStudent() {
         const layerCols = [['rgba(16,185,129,0.65)', 'rgba(52,211,153,0.85)'], ['rgba(245,158,11,0.65)', 'rgba(251,191,36,0.85)'], ['rgba(139,92,246,0.65)', 'rgba(167,139,250,0.85)']];
         const yBot = yC + h / 2, lh = h / 3;
         for (let k = 0; k < Math.min(3, st.scoops); k++) {
-          S3D.drawCyl(ctx, x2, yBot - lh * (k + 0.5), r - 1.5, lh, { fill: layerCols[k][0], topFill: layerCols[k][1], stroke: P.ink, lw: 1.2 });
+          S3D.drawCyl(ctx, x2, yBot - lh * (k + 0.5), r - 1.5, lh, { fill: layerCols[k][0], topFill: layerCols[k][1], stroke: P.ink, lw: 1.2, shadow: false });
         }
         drawStr(ctx, x2, lblY, `원기둥 (${st.scoops}/3 채움)`, 10, P.primaryDark);
 
@@ -5188,7 +5353,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
 
       const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.52;
       const sc = Math.min(sub.w * 0.22, bodyH * 0.34);
@@ -5216,7 +5381,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = area.h < 190;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(82, area.h - footH - (footH ? 8 : 0));
-      fillStrokeBox(ctx, area.x, area.y, area.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, area.x, area.y, area.w, bodyH, { dots: true });
 
       const cx = area.x + area.w / 2, cy = area.y + bodyH * 0.43;
       const sc = Math.min(area.w * 0.2, bodyH * 0.27);
@@ -5242,7 +5407,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
 
       const cx = sub.x + sub.w * 0.42, cy = sub.y + bodyH * 0.44;
       const R = Math.min(sub.w * 0.22, bodyH * 0.36);
@@ -5270,7 +5435,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = area.h < 190;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(82, area.h - footH - (footH ? 8 : 0));
-      fillStrokeBox(ctx, area.x, area.y, area.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, area.x, area.y, area.w, bodyH, { dots: true });
 
       const u = Math.min(area.w * 0.04, bodyH * 0.068);
       const cy = area.y + bodyH * 0.44;
@@ -5300,7 +5465,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surfaceWarm, P.amberBorder, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
 
       const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.5;
       const sc = Math.min(sub.w * 0.22, bodyH * 0.34);
@@ -5337,7 +5502,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surfaceSky, P.skyBorder, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
 
       const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.54;
       const sc = Math.min(sub.w * 0.22, bodyH * 0.34);
@@ -5385,7 +5550,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surfaceWarm, P.amberBorder, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
 
       const cy = sub.y + bodyH * 0.44;
       if (st.tabIdx === 0) {
@@ -5438,7 +5603,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surfaceSky, P.skyBorder, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
 
       const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.5;
       if (st.tabIdx === 0) {
@@ -5480,7 +5645,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = area.h < 190;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(82, area.h - footH - (footH ? 8 : 0));
-      fillStrokeBox(ctx, area.x, area.y, area.w, bodyH, 12, P.surfaceWarm, P.amberBorder, 1.3);
+      drawStage(ctx, area.x, area.y, area.w, bodyH, { dots: true });
 
       const cx = area.x + area.w / 2, cy = area.y + bodyH * 0.44;
       const r = Math.min(area.w * 0.24, bodyH * 0.34);
@@ -5512,7 +5677,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
 
       const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.44;
       const r = Math.min(sub.w * 0.24, bodyH * 0.38);
@@ -5533,7 +5698,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surfaceWarm, P.amberBorder, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { bg: P.surfaceWarm, border: P.amberBorder, dots: false });
 
       const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.5;
       const r = Math.min(sub.w * 0.24, bodyH * 0.39);
@@ -5601,7 +5766,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surfaceMint, P.emeraldBorder, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
 
       const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.42;
       const R = Math.min(sub.w * 0.25, bodyH * 0.4), r = R * (2 / 7);
@@ -5626,7 +5791,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = area.h < 190;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(82, area.h - footH - (footH ? 8 : 0));
-      fillStrokeBox(ctx, area.x, area.y, area.w, bodyH, 12, P.surfaceSky, P.skyBorder, 1.3);
+      drawStage(ctx, area.x, area.y, area.w, bodyH, { dots: true });
 
       const u = Math.min(area.w * 0.032, bodyH * 0.056);
       const yRim = area.y + bodyH * 0.28, yFoot = area.y + bodyH * 0.72;
@@ -5671,7 +5836,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surfaceSky, P.skyBorder, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
 
       const cy = sub.y + bodyH * 0.5;
       if (st.tabIdx === 0) {
@@ -5715,7 +5880,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = area.h < 190;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(80, area.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, area.x, area.y, area.w, bodyH, 12, P.surfaceWarm, P.amberBorder, 1.3);
+      drawStage(ctx, area.x, area.y, area.w, bodyH, { dots: true });
 
       const cx = area.x + area.w / 2;
       const cw = Math.min(156, (area.w - 28) / 3), ch = compact ? 36 : 58;
@@ -5753,7 +5918,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
       const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.52, sc = Math.min(sub.w * 0.22, bodyH * 0.34);
       const ms = [S3D.pyramidMesh(5, 1.1, 1.5), S3D.pyramidMesh(6, 1.1, 1.5), S3D.prismMesh(4, 1.0, 1.4), S3D.prismMesh(5, 1.0, 1.4), S3D.frustumMesh(4, 1.1, 0.65, 1.35), S3D.frustumMesh(6, 1.1, 0.65, 1.35)];
       S3D.drawMesh(ctx, ms[st.sel].verts, ms[st.sel].faces, cx, cy, sc, 0.5, 0.34, { rgb: [37, 99, 235] });
@@ -5767,7 +5932,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = area.h < 190;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(82, area.h - footH - (footH ? 8 : 0));
-      fillStrokeBox(ctx, area.x, area.y, area.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, area.x, area.y, area.w, bodyH, { dots: true });
       const cx = area.x + area.w / 2, cy = area.y + bodyH * 0.42, sc = Math.min(area.w * 0.2, bodyH * 0.28);
       const m = S3D.frustumMesh(st.n, 1.12, 0.66, 1.3);
       S3D.drawMesh(ctx, m.verts, m.faces, cx, cy, sc, 0.45, 0.34, { rgb: [37, 99, 235], showVerts: true });
@@ -5789,9 +5954,9 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = area.h < 190;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(82, area.h - footH - (footH ? 8 : 0));
-      fillStrokeBox(ctx, area.x, area.y, area.w, bodyH, 12, P.surfaceMint, P.emeraldBorder, 1.3);
-      const cx = area.x + area.w / 2, cy = area.y + bodyH * 0.43;
-      const sc = Math.min(area.w * 0.22, bodyH * 0.3);
+      drawStage(ctx, area.x, area.y, area.w, bodyH, { dots: true });
+      const cx = area.x + area.w / 2, cy = area.y + bodyH * 0.41;
+      const sc = Math.min(area.w * 0.22, bodyH * 0.28);
       if (st.fold < 0.7) {
         const s = sc * 0.58, hT = (s * Math.sqrt(3)) / 2;
         const bx = cx - s * 1.75, by = cy + hT * 0.25;
@@ -5805,8 +5970,12 @@ async function sendRemoteHintToSelectedStudent() {
         drawT(bx, by, false); drawT(bx + 2.5 * s, by - hT, true);
       } else {
         const m = S3D.octaMesh();
-        S3D.drawMesh(ctx, m.verts, m.faces, cx, cy, sc, st.yaw, st.pitch, { rgb: [16, 185, 129], showVerts: true });
-        if (!isPreview) S3D.addRotDrag(eng, { x: area.x, y: area.y, w: area.w, h: Math.max(40, bodyH - 46) }, st, 'f03_rot');
+        S3D.drawMesh(ctx, m.verts, m.faces, cx, cy, sc, st.yaw, st.pitch, { rgb: [16, 163, 127], showVerts: true });
+        const rotArea = { x: area.x, y: area.y, w: area.w, h: Math.max(40, bodyH - 58) };
+        if (!isPreview) {
+          S3D.addRotDrag(eng, rotArea, st, 'f03_rot');
+          if (!compact) S3D.drawOrbitHint(ctx, rotArea);
+        }
       }
       const ty = area.y + bodyH - (compact ? 14 : 29);
       drawTrackHandle(eng, ctx, area.x + 28, area.x + area.w - 28, ty, 0, 1, st.fold, {
@@ -5825,7 +5994,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
       const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.5, sc = Math.min(sub.w * 0.2, bodyH * 0.34);
       if (st.sel === 0) S3D.drawCyl(ctx, cx, cy, sc * 0.8, sc * 1.45, {});
       else if (st.sel === 1) S3D.drawCone(ctx, cx, cy, sc * 0.85, sc * 1.55, {});
@@ -5846,7 +6015,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = area.h < 190;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(82, area.h - footH - (footH ? 8 : 0));
-      fillStrokeBox(ctx, area.x, area.y, area.w, bodyH, 12, P.surfaceWarm, P.amberBorder, 1.3);
+      drawStage(ctx, area.x, area.y, area.w, bodyH, { dots: true });
       const cx = area.x + area.w / 2, cy = area.y + bodyH * 0.43, sc = Math.min(area.w * 0.2, bodyH * 0.28);
       // Trapezoid detached from axis l (inner vertical side at r=0.45, outer slanted 0.7 -> 1.05)
       const prof = [[0.42, -0.78], [1.05, -0.78], [0.72, 0.78], [0.42, 0.78]];
@@ -5854,7 +6023,7 @@ async function sendRemoteHintToSelectedStudent() {
       const ty = area.y + bodyH - (compact ? 14 : 29);
       drawTrackHandle(eng, ctx, area.x + 28, area.x + area.w - 28, ty, 0, 360, st.deg, {
         step: 15, color: P.amber, ticks: [0, 180, 360], showTickLabels: !compact, tickFmt: (v) => `${v}°`,
-        leftLabel: '축에서 떨어진 사다리꼴 회전', rightLabel: `${st.deg}°`, role: 'f05_deg',
+        leftLabel: '회전축 l에서 떨어진 사다리꼴 회전', rightLabel: `${st.deg}°`, role: 'f05_deg',
         onChange: (v) => { st.deg = v; }
       }, isPreview);
       if (footH > 0) drawFooter(ctx, area, area.y + bodyH + 8, footH, P.amberSoft, P.amberBorder,
@@ -5868,7 +6037,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
       const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.5;
       const r = Math.min(sub.w * 0.08, bodyH * 0.125);
       if (st.hl === 0) {
@@ -5895,7 +6064,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surfaceWarm, P.amberBorder, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
       const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.5;
       const rx = Math.min(sub.w * 0.25, bodyH * 0.38);
       if (st.hl === 0) {
@@ -5936,7 +6105,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surfaceMint, P.emeraldBorder, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
       const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.52;
       const sc = Math.min(sub.w * 0.14, bodyH * 0.24);
       const m = S3D.boxMesh(2.0, 1.8, 1.6);
@@ -5962,7 +6131,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
       const cx = sub.x + sub.w * 0.45, cy = sub.y + bodyH * 0.5;
       const r = Math.min(sub.w * 0.14, bodyH * 0.3), len = r * 2.15;
       const xL = cx - len / 2, xR = cx + len / 2;
@@ -5991,7 +6160,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = area.h < 190;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(82, area.h - footH - (footH ? 8 : 0));
-      fillStrokeBox(ctx, area.x, area.y, area.w, bodyH, 12, P.surfaceMint, P.emeraldBorder, 1.3);
+      drawStage(ctx, area.x, area.y, area.w, bodyH, { dots: true });
 
       const cx = area.x + area.w / 2, cy = area.y + bodyH * 0.44;
       const R = Math.min(area.w * 0.28, bodyH * 0.36);
@@ -6033,7 +6202,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surfaceMint, P.emeraldBorder, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
       const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.52;
       const u = Math.min(sub.w * 0.025, bodyH * 0.044);
       // Base polygon split by diagonal 8 cm into trapezoid (5,8,h=4) + right triangle (8,6,10)
@@ -6080,7 +6249,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = area.h < 190;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(82, area.h - footH - (footH ? 8 : 0));
-      fillStrokeBox(ctx, area.x, area.y, area.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, area.x, area.y, area.w, bodyH, { dots: true });
       const cx = area.x + area.w / 2, cy = area.y + bodyH * 0.44, sc = Math.min(area.w * 0.16, bodyH * 0.22);
       // Profile: (0, -0.45) -> (0.6, -1.0) -> (1.0, -1.0) -> (0, 1.2) -> (0, -0.45)
       const prof = [[0, -0.35], [0.6, -1.0], [1.0, -1.0], [0, 1.15]];
@@ -6106,13 +6275,13 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
 
       const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.5;
       const r = Math.min(sub.w * 0.21, bodyH * 0.36);
       if (st.hl === 0 || st.hl === 1) S3D.drawCyl(ctx, cx, cy, r, r * 2, { fill: st.hl === 1 ? 'rgba(59,130,246,0.28)' : 'rgba(148,163,184,0.1)', topFill: 'rgba(226,232,240,0.4)' });
-      if (st.hl === 0 || st.hl === 2) S3D.drawSphere(ctx, cx, cy, r, { hi: '#fff1f2', mid: st.hl === 2 ? '#fb7185' : 'rgba(251,113,133,0.45)', lo: st.hl === 2 ? '#e11d48' : 'rgba(225,29,72,0.55)' });
-      if (st.hl === 0 || st.hl === 3) S3D.drawCone(ctx, cx, cy, r, r * 2, { fill: st.hl === 3 ? 'rgba(16,185,129,0.34)' : 'rgba(16,185,129,0.2)' });
+      if (st.hl === 0 || st.hl === 2) S3D.drawSphere(ctx, cx, cy, r, { hi: '#fff1f2', mid: st.hl === 2 ? '#fb7185' : 'rgba(251,113,133,0.45)', lo: st.hl === 2 ? '#e11d48' : 'rgba(225,29,72,0.55)', shadow: st.hl === 2 });
+      if (st.hl === 0 || st.hl === 3) S3D.drawCone(ctx, cx, cy, r, r * 2, { fill: st.hl === 3 ? 'rgba(16,185,129,0.34)' : 'rgba(16,185,129,0.2)', shadow: st.hl === 3 });
       drawHaloStr(ctx, cx + r * 0.5, cy - r - 12, 'r = 2 cm', 10.4, P.primaryDark);
       drawHaloStr(ctx, cx + r + 22, cy, '4 cm', 10.4, P.ink);
       if (footH > 0) drawFooter(ctx, sub, sub.y + bodyH + 6, footH, P.primarySoft, P.primaryBorder,
@@ -6125,7 +6294,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = area.h < 190;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(82, area.h - footH - (footH ? 8 : 0));
-      fillStrokeBox(ctx, area.x, area.y, area.w, bodyH, 12, P.surfaceSky, P.skyBorder, 1.3);
+      drawStage(ctx, area.x, area.y, area.w, bodyH, { dots: true });
 
       const u = Math.min(area.w * 0.03, bodyH * 0.056);
       const yBot = area.y + bodyH * 0.68;
@@ -6138,7 +6307,7 @@ async function sendRemoteHintToSelectedStudent() {
       // Cylinder r=4, fills up by 1.125u per scoop (total 4.5u at 4 scoops!)
       const r2 = 4.2 * u, hCyl = 6.5 * u, liq = (4.5 / 6.5) * hCyl * (st.scoops / 4);
       S3D.drawCyl(ctx, x2, yBot - hCyl / 2, r2, hCyl, { fill: 'rgba(255,255,255,0.6)', topFill: 'rgba(226,232,240,0.55)', stroke: P.sub });
-      if (liq > 2) S3D.drawCyl(ctx, x2, yBot - liq / 2, r2 - 1.5, liq, { fill: 'rgba(56,189,248,0.55)', topFill: 'rgba(186,230,253,0.85)', stroke: P.sky, lw: 1.4 });
+      if (liq > 2) S3D.drawCyl(ctx, x2, yBot - liq / 2, r2 - 1.5, liq, { fill: 'rgba(56,189,248,0.55)', topFill: 'rgba(186,230,253,0.85)', stroke: P.sky, lw: 1.4, shadow: false });
       drawHaloStr(ctx, x2, yBot + 16, '원기둥 r = 4 cm', 10, P.primaryDark);
       drawHaloStr(ctx, x2, yBot - hCyl - 12, `${st.scoops}회 부음`, 10.2, P.sky);
 
@@ -6162,7 +6331,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surfaceWarm, P.amberBorder, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
 
       const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.52;
       const sc = Math.min(sub.w * 0.2, bodyH * 0.34);

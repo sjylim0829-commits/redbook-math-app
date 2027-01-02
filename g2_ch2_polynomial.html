@@ -8,6 +8,7 @@
   <!-- 영서중 수학 통합 LMS SDK (Firebase v5.0 All-Grade Custom Claims) & 태블릿 필기장 -->
   <script src="js/lms-integration-g1.js"></script>
   <script src="js/canvas-scratchpad.js"></script>
+  <script src="js/redbook-gfx.js"></script>
 
   <!-- Pretendard Variable Webfont (Korean + Editorial UI Typography) -->
   <link rel="stylesheet" as="style" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
@@ -924,7 +925,7 @@
     }
     .tab-btn { font-size: 0.83rem; padding: 5px 7px; }
     .tool-btn { font-size: 0.8rem; padding: 4px 9px; height: 27px; }
-    .coord-readout-pill { font-size: 0.79rem; max-width: 245px; padding: 3px 9px; }
+    .coord-readout-pill { font-size: 0.79rem; max-width: 360px; padding: 3px 9px; }
     .worksheet-eyebrow { font-size: 0.81rem; }
     #form-work-area { font-size: 0.96rem; line-height: 1.82; }
     .worksheet-step-title { font-size: 0.96rem; line-height: 1.55; }
@@ -3625,6 +3626,7 @@ async function sendRemoteHintToSelectedStudent() {
 
   const P = {
     bg: '#ffffff',
+    labBg: '#fafbfc',
     subtle: '#f8fafc',
     surface: '#f1f5f9',
     ink: '#0f172a',
@@ -3633,7 +3635,7 @@ async function sendRemoteHintToSelectedStudent() {
     border: '#cbd5e1',
     borderLight: '#e2e8f0',
     primary: '#2563eb',
-    primaryDark: '#1d4ed8',
+    primaryDark: '#1e40af',
     primarySoft: '#eff6ff',
     primaryBorder: '#bfdbfe',
     sky: '#0284c7',
@@ -3642,18 +3644,42 @@ async function sendRemoteHintToSelectedStudent() {
     emerald: '#059669',
     emeraldSoft: '#ecfdf5',
     emeraldBorder: '#a7f3d0',
+    sage: '#2f855a',
+    sageLight: '#4ca678',
+    sageSoft: '#edf7f1',
+    sageBorder: '#b7dec8',
     rose: '#e11d48',
     roseSoft: '#fff1f2',
     roseBorder: '#fecdd3',
     amber: '#d97706',
     amberSoft: '#fffbeb',
     amberBorder: '#fde68a',
-    violet: '#7c3aed',
+    violet: '#6d28d9',
     violetSoft: '#f5f3ff',
     violetBorder: '#ddd6fe'
   };
 
   const FONT = "'Pretendard Variable', 'Pretendard', -apple-system, BlinkMacSystemFont, sans-serif";
+  const FONT_MATH = "'KaTeX_Math', 'STIX Two Text', 'Cambria Math', 'Georgia', 'Times New Roman', serif";
+
+  function drawStageCard(ctx, x, y, w, h, opts) {
+    if (window.RB_GFX && window.RB_GFX.UI) {
+      window.RB_GFX.UI.drawStage(ctx, x, y, w, h, opts);
+    } else {
+      const o = opts || {};
+      fillStrokeBox(ctx, x, y, w, h, o.r != null ? o.r : 12, o.bg || '#ffffff', o.border || P.border, o.lw || 1.2);
+    }
+  }
+
+  function drawCaptionStrip(ctx, area, y, h, opts, isPreview) {
+    if (window.RB_GFX && window.RB_GFX.UI) {
+      window.RB_GFX.UI.drawSlimCaption(ctx, area, y, h, opts, isPreview);
+    } else {
+      const o = opts || {};
+      fillStrokeBox(ctx, area.x, y, area.w, h, 8, o.bg || P.subtle, P.borderLight, 1);
+      drawMathStr(ctx, area.x + 12, y + h / 2, String(o.text || ''), 11.2, o.color || P.sub, 'left', '600');
+    }
+  }
 
   function rrect(ctx, x, y, w, h, r) {
     r = Math.max(0, Math.min(r, w / 2, h / 2));
@@ -3675,13 +3701,33 @@ async function sendRemoteHintToSelectedStudent() {
   // Parse math strings with ^exp or ^{exp} or Unicode superscripts
   const UNI_SUP_REV = {
     '⁰': '0', '¹': '1', '²': '2', '³': '3', '⁴': '4',
-    '⁵': '5', '⁶': '6', '⁷': '7', '⁸': '8', '⁹': '9'
+    '⁵': '5', '⁶': '6', '⁷': '7', '⁸': '8', '⁹': '9',
+    'ⁿ': 'n', 'ᵐ': 'm', '⁺': '+', '⁻': '-'
   };
+
+  const SUP_MAP_FWD = {
+    '0': '⁰', '1': '¹', '2': '²', '3': '³', '4': '⁴',
+    '5': '⁵', '6': '⁶', '7': '⁷', '8': '⁸', '9': '⁹',
+    'm': 'ᵐ', 'n': 'ⁿ', 'k': 'ᵏ', '+': '⁺', '-': '⁻'
+  };
+
+  function formatInlineSuperscripts(str) {
+    return String(str == null ? '' : str).replace(/\^(?:\{([^}]+)\}|([0-9mnk]+))/g, (m, g1, g2) => {
+      const body = g1 || g2 || '';
+      const mapped = body.split('').map((c) => SUP_MAP_FWD[c] || c).join('');
+      return mapped;
+    });
+  }
+
+  const POLY_UNIT_WORDS = new Set([
+    'cm', 'mm', 'km', 'kg', 'mg', 'ml', 'mL', 'kB', 'MB', 'GB', 'TB',
+    'HUD', 'AI', 'AGV', 'EV', 'OX', 'OK', 'px', 'deg', 'sin', 'cos', 'tan', 'min', 'max'
+  ]);
 
   function parseMathRuns(raw) {
     let s = String(raw == null ? '' : raw)
       .replace(/(^|[\s,({+\-=×÷/])-([0-9a-zA-Z(])/g, '$1\u2212$2')
-      .replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]+/g, (seq) => '^{' + seq.split('').map((c) => UNI_SUP_REV[c] || '').join('') + '}');
+      .replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹ⁿᵐ⁺⁻]+/g, (seq) => '^{' + seq.split('').map((c) => UNI_SUP_REV[c] || '').join('') + '}');
     const runs = [];
     let i = 0;
     while (i < s.length) {
@@ -3718,43 +3764,115 @@ async function sendRemoteHintToSelectedStudent() {
     return runs;
   }
 
+  // Split a run into italic-serif math variables (x, y, a, b, m, n, h, ...) and sans tokens
+  function tokenizePolyRun(text, isSup) {
+    const out = [];
+    const re = /([A-Za-z]+|[0-9]+(?:\.[0-9]+)?|[^A-Za-z0-9]+)/g;
+    let m;
+    while ((m = re.exec(text)) !== null) {
+      const part = m[0];
+      if (/^[A-Za-z]+$/.test(part)) {
+        if (POLY_UNIT_WORDS.has(part)) {
+          out.push({ text: part, math: false });
+          continue;
+        }
+        const prev = out.length ? out[out.length - 1].text : '';
+        const prev2 = out.length > 1 ? out[out.length - 2].text : '';
+        const afterSpaceMath = prev === ' ' && /[0-9abxy]$/.test(prev2);
+        const nextChar = text[m.index + part.length] || '';
+        if (isSup) {
+          // Inside superscripts, single/short letters (m, n, x, y) are always italic math variables
+          for (const ch of part) out.push({ text: ch, math: true });
+        } else if (part === 'm') {
+          // '100 m', '3a m', 'b m', '2 m' -> meter unit (upright); '지수 m', 'm=3', 'ma' -> math var (italic)
+          const isMeterUnit = afterSpaceMath && (nextChar === '' || nextChar === ' ' || nextChar === '·');
+          out.push({ text: 'm', math: !isMeterUnit });
+        } else if (part === 'B' && ((prev === ' ' && (prev2 === '' || /[0-9]$/.test(prev2))) || prev.endsWith('('))) {
+          // '10^3 B' or '(B)' -> Byte unit
+          out.push({ text: 'B', math: false });
+        } else if (part.length === 1) {
+          out.push({ text: part, math: true });
+        } else if (part.length <= 3 && /^[a-z]+$/.test(part)) {
+          // Polynomial variable products: xy, ab, ma, nb, xyz
+          for (const ch of part) out.push({ text: ch, math: true });
+        } else {
+          out.push({ text: part, math: false });
+        }
+      } else {
+        out.push({ text: part, math: false });
+      }
+    }
+    return out;
+  }
+
+  function polyTokenFont(weight, sz, isMath) {
+    const mathFam = (window.RB_GFX && window.RB_GFX.FONT_MATH) || FONT_MATH;
+    const sansFam = (window.RB_GFX && window.RB_GFX.FONT_SANS) || FONT;
+    return isMath
+      ? `italic ${weight} ${(sz * 1.07).toFixed(1)}px ${mathFam}`
+      : `${weight} ${sz}px ${sansFam}`;
+  }
+
   function measureMathStr(ctx, str, fontSize = 16, weight = '700') {
     const runs = parseMathRuns(str);
     const hasSup = runs.some((r) => r.sup);
     const baseSz = rbFontPx(ctx, fontSize);
     const d = rbCanvasDims(ctx);
     const effBase = (hasSup && d.isFull && !d.isShort) ? Math.max(15.5, baseSz) : baseSz;
-    const supSz = (d.isFull && !d.isShort) ? Math.max(13, Math.round(effBase * 0.78)) : Math.round(effBase * 0.7);
+    const supSz = (d.isFull && !d.isShort) ? Math.max(12.5, Math.round(effBase * 0.74)) : Math.round(effBase * 0.68);
     let total = 0;
     for (const r of runs) {
-      ctx.font = `${weight} ${r.sup ? supSz : effBase}px ${FONT}`; /*rb*/
-      total += ctx.measureText(r.text).width;
+      const sz = r.sup ? supSz : effBase;
+      const toks = tokenizePolyRun(r.text, r.sup);
+      for (const tk of toks) {
+        ctx.font = polyTokenFont(weight, sz, tk.math); /*rb*/
+        total += ctx.measureText(tk.text).width + (tk.math ? 1.1 : 0);
+      }
     }
     return total;
   }
 
-  function drawMathStr(ctx, x, y, str, fontSize = 16, color = P.ink, align = 'center', weight = '700') {
-    ctx.save();
-    const runs = parseMathRuns(str);
+  function drawMathStr(ctx, x, y, str, fontSize = 16, color = P.ink, align = 'center', weight = '700', maxW = null) {
+    const rawStr = String(str == null ? '' : str);
+    const runs = parseMathRuns(rawStr);
     const hasSup = runs.some((r) => r.sup);
+    const needsCustomVars = /\b(?:m(?=[=\s,)]|$)|[a-z]{2,3})\b/.test(rawStr) || /[a-z]{2,3}/.test(rawStr.replace(/cm|mm|km|kg|ml|kB|MB|GB|px/g, ''));
+
+    // Fast path: delegate pure non-superscript strings directly to RB_GFX.MathText.draw
+    if (!hasSup && !needsCustomVars && window.RB_GFX && window.RB_GFX.MathText) {
+      return window.RB_GFX.MathText.draw(ctx, x, y, rawStr, {
+        size: fontSize, weight, color, align, maxW
+      });
+    }
+
+    ctx.save();
     const baseSz = rbFontPx(ctx, fontSize);
     const d = rbCanvasDims(ctx);
     const effBase = (hasSup && d.isFull && !d.isShort) ? Math.max(15.5, baseSz) : baseSz;
-    const supSz = (d.isFull && !d.isShort) ? Math.max(13, Math.round(effBase * 0.78)) : Math.round(effBase * 0.7);
-    const totalW = measureMathStr(ctx, str, fontSize, weight);
-    let cx = align === 'center' ? x - totalW / 2 : (align === 'right' ? x - totalW : x);
+    const supSz = (d.isFull && !d.isShort) ? Math.max(12.5, Math.round(effBase * 0.74)) : Math.round(effBase * 0.68);
+    const totalW = measureMathStr(ctx, rawStr, fontSize, weight);
+    const scaleX = (maxW && totalW > maxW && maxW > 20) ? Math.max(0.80, maxW / totalW) : 1;
+    const drawW = totalW * scaleX;
+    let cx = align === 'center' ? x - drawW / 2 : (align === 'right' ? x - drawW : x);
+
     ctx.fillStyle = color;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     for (const r of runs) {
       const sz = r.sup ? supSz : effBase;
-      const dy = r.sup ? -effBase * 0.34 : 0;
-      ctx.font = `${weight} ${sz}px ${FONT}`; /*rb*/
-      ctx.fillText(r.text, cx, y + dy);
-      cx += ctx.measureText(r.text).width;
+      const dy = r.sup ? -effBase * 0.35 : 0;
+      const toks = tokenizePolyRun(r.text, r.sup);
+      for (const tk of toks) {
+        ctx.font = polyTokenFont(weight, sz, tk.math); /*rb*/
+        const rawW = ctx.measureText(tk.text).width + (tk.math ? 1.1 : 0);
+        const tw = rawW * scaleX;
+        const mDy = tk.math ? -0.3 : 0;
+        ctx.fillText(tk.text, cx, y + dy + mDy, scaleX < 1 ? tw : undefined);
+        cx += tw;
+      }
     }
     ctx.restore();
-    return totalW;
+    return drawW;
   }
 
   function drawMathFraction(ctx, x, y, numStr, denStr, fontSize = 15, color = P.ink) {
@@ -3959,8 +4077,8 @@ async function sendRemoteHintToSelectedStudent() {
       ctx.quadraticCurveTo(cx, cy - r * 0.7, cx - r * 0.8, cy - r * 0.2);
       ctx.fill();
       ctx.stroke();
-      // Green calyx leaves
-      ctx.fillStyle = '#16a34a';
+      // Green calyx leaves (muted editorial sage)
+      ctx.fillStyle = P.sage;
       ctx.beginPath();
       ctx.ellipse(cx, cy - r * 0.45, r * 0.65, r * 0.28, 0, 0, Math.PI * 2);
       ctx.fill();
@@ -4106,6 +4224,9 @@ async function sendRemoteHintToSelectedStudent() {
         this.canvas = c;
         this.ctx = c.getContext('2d');
         this.bindPointerEvents(c);
+        if (window.RB_GFX && typeof window.RB_GFX.trackEngine === 'function') {
+          window.RB_GFX.trackEngine(this);
+        }
       }
       if (this._observedContainer !== container) {
         if (this._resizeObserver) {
@@ -4189,6 +4310,10 @@ async function sendRemoteHintToSelectedStudent() {
       const src = (e.touches && e.touches[0]) ? e.touches[0]
         : ((e.changedTouches && e.changedTouches[0]) ? e.changedTouches[0] : e);
       return { x: (src.clientX - rect.left) * sx, y: (src.clientY - rect.top) * sy };
+    },
+
+    toCanvasXY(e) {
+      return this.getCanvasPos(e);
     },
 
     setReadout(text) {
@@ -4329,7 +4454,10 @@ async function sendRemoteHintToSelectedStudent() {
       const tb = document.getElementById('dynamic-lab-toolbar');
       if (!tb) return;
       tb.innerHTML = '';
-      this.setReadout(lab.toolbarHint || '식의 계산 탐구 랩');
+      const stepDef = SUBSTEPS_DATA[code];
+      const titleText = (lab && (lab.title || lab.canvasTitle)) || (stepDef && stepDef.title) || (lab && lab.toolbarHint) || '식의 계산 탐구 랩';
+      this._syncedTitleCode = code;
+      this.setReadout(formatInlineSuperscripts(titleText));
     },
 
     bindPointerEvents(canvas) {
@@ -4377,6 +4505,10 @@ async function sendRemoteHintToSelectedStudent() {
     findHit(x, y) {
       for (let i = this.hitRegions.length - 1; i >= 0; i--) {
         const r = this.hitRegions[i];
+        if (r.shape === 'circle') {
+          if (Math.hypot(x - r.cx, y - r.cy) <= (r.r || 20)) return r;
+          continue;
+        }
         const pad = r.pad != null ? r.pad : 6;
         if (x >= r.x - pad && x <= r.x + r.w + pad && y >= r.y - pad && y <= r.y + r.h + pad) {
           return r;
@@ -4481,47 +4613,77 @@ async function sendRemoteHintToSelectedStudent() {
       ctx.restore();
     },
 
-    drawLabHeader(ctx, w, lab) {
-      const padX = 18;
-      const title = lab.title || '식의 계산 인터랙티브 탐구 랩';
-      const subtitle = lab.subtitle || '블록과 도형을 직접 조작하여 원리를 확인해 보세요.';
-      const lines = wrapLines(ctx, subtitle, w - padX * 2 - 28, `600 12px ${FONT}`);
-      const twoLine = lines.length >= 2;
-      const boxH = twoLine ? 74 : 58;
-      fillStrokeBox(ctx, padX, 10, w - padX * 2, boxH, 12, P.subtle, P.borderLight, 1.2);
-      drawMathStr(ctx, padX + 14, 27, title, 14, P.primaryDark, 'left', '800');
-
-      ctx.fillStyle = P.sub;
-      ctx.font = `600 ${rbFontPx(ctx, 12)}px ${FONT}`;
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(lines[0] || '', padX + 14, 47);
-      if (twoLine) {
-        ctx.fillText(lines[1] || '', padX + 14, 63);
+    drawLabHeader(ctx, w, lab, code, isPreview) {
+      // Frame Diet: Sync title into #coord-display and draw sleek 1-line eyebrow subtitle
+      if (!isPreview && this._syncedTitleCode !== code) {
+        this._syncedTitleCode = code;
+        const stepDef = SUBSTEPS_DATA[code];
+        const rawTitle = (lab && (lab.title || lab.canvasTitle)) || (stepDef && stepDef.title) || '식의 계산 탐구 랩';
+        this.setReadout(formatInlineSuperscripts(rawTitle));
       }
-      return 10 + boxH + 10;
+      const subtitle = formatInlineSuperscripts((lab && lab.subtitle) || '블록과 도형을 직접 조작하여 원리를 확인해 보세요.');
+      if (window.RB_GFX && window.RB_GFX.UI) {
+        return window.RB_GFX.UI.drawEyebrow(ctx, 18, 10, w - 36, subtitle, { accent: P.primary, gap: 24 });
+      }
+      ctx.fillStyle = P.muted;
+      ctx.font = `600 ${rbFontPx(ctx, 11.5)}px ${FONT}`;
+      ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+      rbFillTextSafe(ctx, subtitle, 20, 12, w - 40);
+      return 34;
     },
 
     drawTabChips(ctx, x, y, maxW, items, activeIdx, onSelect, isPreview) {
       if (!items || items.length <= 1) return y;
+      const count = items.length;
+      const labels = items.map((it, idx) => String(it.chipLabel || it.label || `항목 ${idx + 1}`));
+      const anySup = labels.some((l) => /[\^⁰¹²³⁴⁵⁶⁷⁸⁹ⁿᵐ]/.test(l) || /[a-z]{2,3}/.test(l.replace(/cm|mm|km|kg|ml|kB|MB|GB/g, '')));
+
+      if (window.RB_GFX && window.RB_GFX.UI && count <= 4 && maxW >= 320) {
+        const segItems = anySup ? labels.map(() => ({ chipLabel: ' ' })) : labels.map((l) => ({ chipLabel: l }));
+        const nextArea = window.RB_GFX.UI.drawSegTabs(this, ctx, { x, y, w: maxW, h: 300 }, segItems, activeIdx, onSelect, isPreview);
+        if (anySup) {
+          const h = 34, pad = 3, bw = (maxW - pad * 2) / count;
+          labels.forEach((lbl, idx) => {
+            const tx = x + pad + idx * bw;
+            const isSel = idx === activeIdx;
+            drawMathStr(ctx, tx + bw / 2, y + h / 2 + 0.5, lbl, count >= 4 ? 10.6 : 11.4,
+              isSel ? P.primaryDark : P.muted, 'center', isSel ? '800' : '600', bw - 10);
+          });
+        }
+        return nextArea.y;
+      }
+
       let cx = x;
       let cy = y;
-      const h = 30;
+      const h = 32;
       ctx.save();
-      ctx.font = `700 ${rbFontPx(ctx, 12.5)}px ${FONT}`;
       items.forEach((it, idx) => {
-        const lbl = it.chipLabel || it.label || `항목 ${idx + 1}`;
-        const tw = Math.max(58, measureMathStr(ctx, lbl, 12.5, '700') + 22);
+        const lbl = labels[idx];
+        const hasMath = /[\^⁰¹²³⁴⁵⁶⁷⁸⁹ⁿᵐ]/.test(lbl) || /[a-z]{2,3}/.test(lbl.replace(/cm|mm|km|kg|ml|kB|MB|GB/g, ''));
+        const tw = Math.min(maxW, Math.max(62, measureMathStr(ctx, lbl, 11.8, '700') + 24));
         if (cx + tw > x + maxW && cx > x) {
           cx = x;
           cy += h + 6;
         }
         const isSel = idx === activeIdx;
-        fillStrokeBox(ctx, cx, cy, tw, h, 8, isSel ? P.primarySoft : '#ffffff', isSel ? P.primary : P.border, isSel ? 1.8 : 1.2);
-        drawMathStr(ctx, cx + tw / 2, cy + h / 2, lbl, 12.5, isSel ? P.primaryDark : P.sub, 'center', '700');
-        if (!isPreview) {
-          const bx = cx, by = cy;
-          this.addHit({ x: bx, y: by, w: tw, h, onClick: () => onSelect(idx) });
+        if (window.RB_GFX && window.RB_GFX.UI) {
+          window.RB_GFX.UI.drawBtn(this, ctx, cx, cy, tw, h, hasMath ? ' ' : lbl, {
+            active: isSel, r: 8.5, size: 11.4, weight: isSel ? '800' : '600', role: `poly_tab_${idx}`,
+            bg: isSel ? P.primarySoft : '#ffffff',
+            border: isSel ? P.primary : P.border,
+            color: isSel ? P.primaryDark : P.sub,
+            onClick: () => onSelect(idx)
+          }, isPreview);
+          if (hasMath) {
+            drawMathStr(ctx, cx + tw / 2, cy + h / 2 + 0.5, lbl, 11.6, isSel ? P.primaryDark : P.sub, 'center', isSel ? '800' : '700', tw - 10);
+          }
+        } else {
+          fillStrokeBox(ctx, cx, cy, tw, h, 8, isSel ? P.primarySoft : '#ffffff', isSel ? P.primary : P.border, isSel ? 1.8 : 1.2);
+          drawMathStr(ctx, cx + tw / 2, cy + h / 2, lbl, 12.5, isSel ? P.primaryDark : P.sub, 'center', '700', tw - 10);
+          if (!isPreview) {
+            const bx = cx, by = cy;
+            this.addHit({ x: bx, y: by, w: tw, h, onClick: () => onSelect(idx) });
+          }
         }
         cx += tw + 6;
       });
@@ -4529,31 +4691,24 @@ async function sendRemoteHintToSelectedStudent() {
       return cy + h + 8;
     },
 
-    // Reusable Tactile Mechanical Dial Stepper (ZERO SLIDER!)
+    // Reusable Tactile Editorial Slim Stepper (delegates to RB_GFX.UI.drawSlimStepper)
     drawStepperChip(ctx, x, y, w, label, val, min, max, onChange, isPreview, unit = '') {
-      fillStrokeBox(ctx, x, y, w, 34, 9, P.subtle, P.borderLight, 1.2);
-      ctx.fillStyle = P.sub;
-      ctx.font = `700 ${rbFontPx(ctx, 12)}px ${FONT}`;
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(label, x + 10, y + 17);
-
-      const btnW = 28, valW = 44, gap = 4;
+      if (window.RB_GFX && window.RB_GFX.UI && typeof window.RB_GFX.UI.drawSlimStepper === 'function') {
+        return window.RB_GFX.UI.drawSlimStepper(this, ctx, x, y, w, label, val, min, max, 1, onChange, isPreview, unit);
+      }
+      fillStrokeBox(ctx, x, y, w, 34, 9, '#ffffff', P.border, 1.1);
+      drawMathStr(ctx, x + 10, y + 17, label, 11.4, P.sub, 'left', '700');
+      const btnW = 28, valW = 46, gap = 4;
       const rightX = x + w - (btnW * 2 + valW + gap * 2) - 6;
-
-      const canDec = val > min;
-      fillStrokeBox(ctx, rightX, y + 4, btnW, 26, 6, canDec ? '#ffffff' : P.surface, canDec ? P.primaryBorder : P.borderLight, 1.2);
-      drawMathStr(ctx, rightX + btnW / 2, y + 17, '−', 14, canDec ? P.primaryDark : P.muted, 'center', '800');
-
+      const canDec = val > min, canInc = val < max;
+      fillStrokeBox(ctx, rightX, y + 4, btnW, 26, 6, canDec ? '#ffffff' : P.surface, P.border, 1.1);
+      drawMathStr(ctx, rightX + btnW / 2, y + 17, '−', 13, canDec ? P.primaryDark : P.muted, 'center', '800');
       const vx = rightX + btnW + gap;
-      fillStrokeBox(ctx, vx, y + 4, valW, 26, 6, '#0f172a', P.primary, 1.2);
-      drawMathStr(ctx, vx + valW / 2, y + 17, `${val}${unit}`, 12.5, '#fde047', 'center', '800');
-
+      fillStrokeBox(ctx, vx, y + 4, valW, 26, 6, P.primarySoft, P.primaryBorder, 1.2);
+      drawMathStr(ctx, vx + valW / 2, y + 17, `${val}${unit}`, 11.5, P.primaryDark, 'center', '800');
       const px = vx + valW + gap;
-      const canInc = val < max;
-      fillStrokeBox(ctx, px, y + 4, btnW, 26, 6, canInc ? '#ffffff' : P.surface, canInc ? P.primaryBorder : P.borderLight, 1.2);
-      drawMathStr(ctx, px + btnW / 2, y + 17, '+', 14, canInc ? P.primaryDark : P.muted, 'center', '800');
-
+      fillStrokeBox(ctx, px, y + 4, btnW, 26, 6, canInc ? '#ffffff' : P.surface, P.border, 1.1);
+      drawMathStr(ctx, px + btnW / 2, y + 17, '+', 13, canInc ? P.primaryDark : P.muted, 'center', '800');
       if (!isPreview) {
         if (canDec) this.addHit({ x: rightX, y: y + 4, w: btnW, h: 26, onClick: () => onChange(Math.max(min, val - 1)) });
         if (canInc) this.addHit({ x: px, y: y + 4, w: btnW, h: 26, onClick: () => onChange(Math.min(max, val + 1)) });
@@ -4562,17 +4717,16 @@ async function sendRemoteHintToSelectedStudent() {
     },
 
     drawScene(ctx, w, h, code, lab, st, isPreview) {
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, w, h);
-      ctx.fillStyle = '#f1f5f9';
-      for (let gx = 20; gx < w - 12; gx += 24) {
-        for (let gy = 90; gy < h - 16; gy += 24) {
-          ctx.fillRect(gx, gy, 1.5, 1.5);
-        }
+      if (window.RB_GFX && window.RB_GFX.UI) {
+        window.RB_GFX.UI.drawPaperBg(ctx, w, h);
+      } else {
+        ctx.fillStyle = P.labBg;
+        ctx.fillRect(0, 0, w, h);
       }
 
-      const topY = this.drawLabHeader(ctx, w, lab);
-      const area = { x: 18, y: topY, w: w - 36, h: Math.max(250, h - topY - 52), code };
+      const topY = this.drawLabHeader(ctx, w, lab, code, isPreview);
+      const botReserve = isPreview ? 12 : 52;
+      const area = { x: 18, y: topY, w: w - 36, h: Math.max(250, h - topY - botReserve), code };
 
       const mode = lab.mode || 'power_blocks';
       if (mode === 'power_blocks') this.drawPowerBlocksLab(ctx, area, lab, st, isPreview);
@@ -4606,54 +4760,64 @@ async function sendRemoteHintToSelectedStudent() {
 
         const stepCnt = Math.max(0, Math.min(6, st.timeStep != null ? st.timeStep : 3));
 
-        // Direct Time-Step Controls & Clickable 0~60 min Timeline Dots (NO SLIDER!)
-        const b1W = 132, b2W = 92, b3W = 66;
+        // Direct Time-Step Controls & Clickable 0~60 min Timeline Dots (Editorial tactile buttons)
+        const b1W = 132, b2W = 96, b3W = 64;
         const bx0 = area.x + (area.w - (b1W + b2W + b3W + 14)) / 2;
-        fillStrokeBox(ctx, bx0, cy, b1W, 34, 9, stepCnt < 6 ? P.emerald : P.surface, stepCnt < 6 ? '#047857' : P.border, 1.4);
-        drawMathStr(ctx, bx0 + b1W / 2, cy + 17, '+10분 분열 (×2)', 12.5, stepCnt < 6 ? '#ffffff' : P.muted, 'center', '800');
-
-        fillStrokeBox(ctx, bx0 + b1W + 7, cy, b2W, 34, 9, stepCnt > 0 ? '#ffffff' : P.surface, P.border, 1.2);
-        drawMathStr(ctx, bx0 + b1W + 7 + b2W / 2, cy + 17, '−10분 되감기', 12, stepCnt > 0 ? P.ink : P.muted, 'center', '700');
-
-        fillStrokeBox(ctx, bx0 + b1W + b2W + 14, cy, b3W, 34, 9, '#ffffff', P.border, 1.2);
-        drawMathStr(ctx, bx0 + b1W + b2W + 14 + b3W / 2, cy + 17, '0분', 12, P.sub, 'center', '700');
-
-        if (!isPreview) {
-          this.addHit({
-            x: bx0, y: cy, w: b1W, h: 34,
-            onClick: () => {
-              if (stepCnt < 6) st.timeStep = stepCnt + 1;
-              this.setReadout(`${st.timeStep * 10}분 경과 → 세균 2^${st.timeStep} = ${Math.pow(2, st.timeStep)}마리`);
-            }
-          });
-          this.addHit({
-            x: bx0 + b1W + 7, y: cy, w: b2W, h: 34,
-            onClick: () => {
-              if (stepCnt > 0) st.timeStep = stepCnt - 1;
-              this.setReadout(`${st.timeStep * 10}분 경과 → 세균 2^${st.timeStep} = ${Math.pow(2, st.timeStep)}마리`);
-            }
-          });
-          this.addHit({
-            x: bx0 + b1W + b2W + 14, y: cy, w: b3W, h: 34,
-            onClick: () => { st.timeStep = 0; this.setReadout('0분 (처음 세균 1마리)'); }
-          });
+        const onAdd10 = () => {
+          if (stepCnt < 6) st.timeStep = stepCnt + 1;
+          this.setReadout(`${st.timeStep * 10}분 경과 → 세균 2^${st.timeStep} = ${Math.pow(2, st.timeStep)}마리`);
+        };
+        const onSub10 = () => {
+          if (stepCnt > 0) st.timeStep = stepCnt - 1;
+          this.setReadout(`${st.timeStep * 10}분 경과 → 세균 2^${st.timeStep} = ${Math.pow(2, st.timeStep)}마리`);
+        };
+        const onZero = () => { st.timeStep = 0; this.setReadout('0분 (처음 세균 1마리)'); };
+        if (window.RB_GFX && window.RB_GFX.UI) {
+          window.RB_GFX.UI.drawBtn(this, ctx, bx0, cy, b1W, 34, '+10분 분열 (×2)', {
+            active: stepCnt < 6, disabled: stepCnt >= 6, r: 9, size: 11.4, weight: '800', role: 'bac_add10',
+            bg: stepCnt < 6 ? P.emerald : undefined, border: stepCnt < 6 ? '#047857' : undefined, onClick: onAdd10
+          }, isPreview);
+          window.RB_GFX.UI.drawBtn(this, ctx, bx0 + b1W + 7, cy, b2W, 34, '−10분 되감기', {
+            disabled: stepCnt <= 0, r: 9, size: 11.2, weight: '700', role: 'bac_sub10', onClick: onSub10
+          }, isPreview);
+          window.RB_GFX.UI.drawBtn(this, ctx, bx0 + b1W + b2W + 14, cy, b3W, 34, '0분', {
+            r: 9, size: 11.2, weight: '700', color: P.sub, role: 'bac_zero', onClick: onZero
+          }, isPreview);
+        } else {
+          fillStrokeBox(ctx, bx0, cy, b1W, 34, 9, stepCnt < 6 ? P.emerald : P.surface, stepCnt < 6 ? '#047857' : P.border, 1.4);
+          drawMathStr(ctx, bx0 + b1W / 2, cy + 17, '+10분 분열 (×2)', 12.5, stepCnt < 6 ? '#ffffff' : P.muted, 'center', '800');
+          fillStrokeBox(ctx, bx0 + b1W + 7, cy, b2W, 34, 9, stepCnt > 0 ? '#ffffff' : P.surface, P.border, 1.2);
+          drawMathStr(ctx, bx0 + b1W + 7 + b2W / 2, cy + 17, '−10분 되감기', 12, stepCnt > 0 ? P.ink : P.muted, 'center', '700');
+          fillStrokeBox(ctx, bx0 + b1W + b2W + 14, cy, b3W, 34, 9, '#ffffff', P.border, 1.2);
+          drawMathStr(ctx, bx0 + b1W + b2W + 14 + b3W / 2, cy + 17, '0분', 12, P.sub, 'center', '700');
+          if (!isPreview) {
+            this.addHit({ x: bx0, y: cy, w: b1W, h: 34, onClick: onAdd10 });
+            this.addHit({ x: bx0 + b1W + 7, y: cy, w: b2W, h: 34, onClick: onSub10 });
+            this.addHit({ x: bx0 + b1W + b2W + 14, y: cy, w: b3W, h: 34, onClick: onZero });
+          }
         }
         cy += 42;
 
-        // Microscope Petri Dish Stage
+        // Editorial Bright Microscope Petri Dish Stage (replaces harsh #0f172a + #fde047 dark box!)
         const dishH = Math.max(158, area.y + area.h - cy);
-        fillStrokeBox(ctx, area.x, cy, area.w, dishH, 14, '#0f172a', '#334155', 1.6);
+        drawStageCard(ctx, area.x, cy, area.w, dishH, { r: 14, bg: '#ffffff', dots: true });
 
-        const cx = area.x + area.w * 0.34;
-        const py = cy + dishH * 0.48;
-        const rad = Math.min(dishH * 0.38, area.w * 0.25, 76);
-        // Glass rim + teal agar culture glow
-        ctx.fillStyle = '#064e3b';
-        ctx.strokeStyle = '#34d399';
-        ctx.lineWidth = 3;
+        const cx = area.x + area.w * 0.32;
+        const py = cy + dishH * 0.46;
+        const rad = Math.min(dishH * 0.36, area.w * 0.24, 74);
+        // Subtle contact shadow + soft frosted glass petri dish
+        if (window.RB_GFX && window.RB_GFX.Art) {
+          window.RB_GFX.Art.groundShadow(ctx, cx, py + rad + 5, rad * 0.78, 6, 0.10);
+        }
+        const dishGrad = ctx.createRadialGradient(cx - rad * 0.25, py - rad * 0.25, rad * 0.1, cx, py, rad);
+        dishGrad.addColorStop(0, '#f2fbf7');
+        dishGrad.addColorStop(1, '#dcefe6');
+        ctx.fillStyle = dishGrad;
+        ctx.strokeStyle = P.sage;
+        ctx.lineWidth = 2.6;
         ctx.beginPath(); ctx.arc(cx, py, rad, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-        ctx.strokeStyle = 'rgba(255,255,255,0.22)';
-        ctx.lineWidth = 1.4;
+        ctx.strokeStyle = 'rgba(255,255,255,0.75)';
+        ctx.lineWidth = 2;
         ctx.beginPath(); ctx.arc(cx, py, rad - 6, -Math.PI * 0.8, -Math.PI * 0.25); ctx.stroke();
 
         const cnt = Math.pow(2, stepCnt);
@@ -4664,26 +4828,31 @@ async function sendRemoteHintToSelectedStudent() {
           PolyVecArt.drawBacteriaCell(ctx, cx + Math.cos(ang) * rr, py + Math.sin(ang) * rr, cellR);
         }
 
-        // Right Microscope LED Readout (capped at 60 min so 2h = 120 min is never spoiled!)
-        const rx = area.x + area.w * 0.72;
-        fillStrokeBox(ctx, area.x + area.w * 0.54, cy + 16, area.w * 0.42, dishH - 56, 10, '#1e293b', '#334155', 1.2);
-        drawMathStr(ctx, rx, cy + 40, `경과: ${stepCnt * 10}분 (${stepCnt}회 분열)`, 13, '#e2e8f0', 'center', '700');
-        drawMathStr(ctx, rx, cy + 68, stepCnt === 0 ? '처음: 1마리' : `2^${stepCnt}마리`, 20, '#fde047', 'center', '800');
-        drawMathStr(ctx, rx, cy + 96, `= ${cnt}마리`, 13.5, '#6ee7b7', 'center', '700');
+        // Right Editorial Frosted Readout Card (capped at 60 min so 2h = 120 min is never spoiled!)
+        const rx = area.x + area.w * 0.73;
+        fillStrokeBox(ctx, area.x + area.w * 0.54, cy + 16, area.w * 0.42, dishH - 60, 11, P.primarySoft, P.primaryBorder, 1.3);
+        drawMathStr(ctx, rx, cy + 40, `경과: ${stepCnt * 10}분 (${stepCnt}회 분열)`, 12.2, P.sub, 'center', '700');
+        drawMathStr(ctx, rx, cy + 68, stepCnt === 0 ? '처음: 1마리' : `2^${stepCnt}마리`, 20, P.primaryDark, 'center', '800');
+        drawMathStr(ctx, rx, cy + 96, `= ${cnt}마리`, 13.5, P.emerald, 'center', '700');
 
-        // Clickable 0~60 min step dots along bottom bar
-        const dotY = cy + dishH - 20;
-        const dotSpan = area.w - 64;
+        // Clickable 0~60 min step dots along bottom rail
+        const dotY = cy + dishH - 22;
+        const dotSpan = area.w - 68;
+        ctx.strokeStyle = P.borderLight; ctx.lineWidth = 3; ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(area.x + 34, dotY - 7); ctx.lineTo(area.x + 34 + dotSpan, dotY - 7); ctx.stroke();
+        ctx.strokeStyle = P.emerald; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.moveTo(area.x + 34, dotY - 7); ctx.lineTo(area.x + 34 + (stepCnt / 6) * dotSpan, dotY - 7); ctx.stroke();
         for (let k = 0; k <= 6; k++) {
-          const dx = area.x + 32 + (k / 6) * dotSpan;
+          const dx = area.x + 34 + (k / 6) * dotSpan;
           const act = k === stepCnt;
-          ctx.fillStyle = act ? '#fde047' : (k < stepCnt ? '#34d399' : '#475569');
-          ctx.beginPath(); ctx.arc(dx, dotY - 7, act ? 6.5 : 4.5, 0, Math.PI * 2); ctx.fill();
-          ctx.fillStyle = act ? '#fde047' : '#94a3b8';
-          ctx.font = `700 ${rbFontPx(ctx, 10)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
-          ctx.fillText(`${k * 10}분`, dx, dotY + 2);
+          ctx.fillStyle = act ? P.primary : (k < stepCnt ? P.emerald : '#cbd5e1');
+          ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2;
+          ctx.beginPath(); ctx.arc(dx, dotY - 7, act ? 7 : 5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+          ctx.fillStyle = act ? P.primaryDark : P.muted;
+          ctx.font = `${act ? 800 : 600} ${rbFontPx(ctx, 10)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+          ctx.fillText(`${k * 10}분`, dx, dotY + 3);
           if (!isPreview) {
-            this.addHit({ x: dx - 16, y: dotY - 16, w: 32, h: 28, onClick: () => { st.timeStep = k; this.setReadout(`${k * 10}분 → 2^${k}마리`); } });
+            this.addHit({ x: dx - 16, y: dotY - 16, w: 32, h: 28, role: `bac_step_${k}`, onClick: () => { st.timeStep = k; this.setReadout(`${k * 10}분 → 2^${k}마리`); } });
           }
         }
         return;
@@ -4692,20 +4861,20 @@ async function sendRemoteHintToSelectedStudent() {
       const items = lab.items || [{ label: 'a^2 × a^3', base: 'a', m: 2, n: 3, kind: 'mul' }];
       let cy = area.y;
 
-      // Special 1-1 (p.32 생각해요): AI Smart Speaker + Hologram Storage Banner!
+      // Special 1-1 (p.32 생각해요): Editorial Frosted AI Smart Speaker Storage Card!
       if (area.code === '1-1') {
-        fillStrokeBox(ctx, area.x, cy, area.w, 66, 12, '#0f172a', '#38bdf8', 1.5);
+        drawStageCard(ctx, area.x, cy, area.w, 68, { r: 12, bg: P.skySoft, border: P.skyBorder, shadow: false });
         PolyVecArt.drawSmartSpeaker(ctx, area.x + 36, cy + 36, 0.85);
-        ctx.fillStyle = '#7dd3fc'; ctx.font = `800 ${rbFontPx(ctx, 11.5)}px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+        ctx.fillStyle = P.primaryDark; ctx.font = `800 ${rbFontPx(ctx, 11.2)}px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
         ctx.fillText('AI 스마트 스피커 · 컴퓨터 저장 용량 (교과서 p.32)', area.x + 70, cy + 9);
         const units = ['1 kB = 10^3 B', '1 MB = 10^3 kB', '1 GB = 10^3 MB'];
         const uw = Math.floor((area.w - 86) / 3);
         units.forEach((u, ui) => {
           const ux = area.x + 70 + ui * (uw + 4);
-          fillStrokeBox(ctx, ux, cy + 28, uw, 28, 7, '#1e293b', '#0284c7', 1.1);
-          drawMathStr(ctx, ux + uw / 2, cy + 42, u, 11.2, '#fde047', 'center', '800');
+          fillStrokeBox(ctx, ux, cy + 29, uw, 29, 8, '#ffffff', P.primaryBorder, 1.2);
+          drawMathStr(ctx, ux + uw / 2, cy + 43.5, u, 11.2, P.primaryDark, 'center', '800', uw - 10);
         });
-        cy += 74;
+        cy += 76;
       }
 
       cy = this.drawTabChips(ctx, area.x, cy, area.w, items, st.selectedIdx || 0, (idx) => {
@@ -4733,7 +4902,7 @@ async function sendRemoteHintToSelectedStudent() {
       }
 
       const stageH = Math.max(150, area.y + area.h - cy);
-      fillStrokeBox(ctx, area.x, cy, area.w, stageH, 12, '#ffffff', P.border, 1.3);
+      drawStageCard(ctx, area.x, cy, area.w, stageH, { r: 12, bg: '#ffffff', dots: true });
 
       if (cur.problemExpr) {
         fillStrokeBox(ctx, area.x + 12, cy + 10, area.w - 24, 34, 8, P.subtle, P.borderLight, 1);
@@ -4762,20 +4931,26 @@ async function sendRemoteHintToSelectedStudent() {
           sx += st.m * (beadW + 2) + packGap;
         }
 
-        const btnW = 204, btnH = 32;
-        const btnX = area.x + (area.w - btnW) / 2, btnY = cy + stageH - 42;
-        fillStrokeBox(ctx, btnX, btnY, btnW, btnH, 8, st.fused ? P.emerald : P.primary, null, 0);
-        drawMathStr(ctx, btnX + btnW / 2, btnY + btnH / 2,
-          st.fused ? `결합 완료: ${base}가 총 ${total}개 (${base}^${total})` : `괄호 묶음 펼치기·합치기 클릭`,
-          12.5, '#ffffff', 'center', '700');
+        const btnW = 216, btnH = 34;
+        const btnX = area.x + (area.w - btnW) / 2, btnY = cy + stageH - 44;
+        const powBtnLbl = st.fused ? `결합 완료: ${base}가 총 ${total}개 (${base}^${total})` : '괄호 묶음 펼치기·합치기 클릭';
+        const onTogglePow = () => {
+          st.fused = !st.fused;
+          this.setReadout(st.fused ? `(${base}^${st.m})^${st.n} → ${base}가 ${st.m}×${st.n}=${total}번 곱해짐` : '묶음 분리 상태');
+        };
+        if (window.RB_GFX && window.RB_GFX.UI) {
+          window.RB_GFX.UI.drawBtn(this, ctx, btnX, btnY, btnW, btnH, '', {
+            active: true, r: 9, role: 'pow_fuse_btn',
+            bg: st.fused ? P.emerald : P.primary, border: st.fused ? '#047857' : P.primaryDark,
+            onClick: onTogglePow
+          }, isPreview);
+          drawMathStr(ctx, btnX + btnW / 2, btnY + btnH / 2 + 0.5, powBtnLbl, 11.6, '#ffffff', 'center', '700', btnW - 14);
+        } else {
+          fillStrokeBox(ctx, btnX, btnY, btnW, btnH, 8, st.fused ? P.emerald : P.primary, null, 0);
+          drawMathStr(ctx, btnX + btnW / 2, btnY + btnH / 2, powBtnLbl, 12.5, '#ffffff', 'center', '700');
+        }
         if (!isPreview) {
-          this.addHit({
-            x: area.x + 10, y: midY - 30, w: area.w - 20, h: stageH - 30,
-            onClick: () => {
-              st.fused = !st.fused;
-              this.setReadout(st.fused ? `(${base}^${st.m})^${st.n} → ${base}가 ${st.m}×${st.n}=${total}번 곱해짐` : '묶음 분리 상태');
-            }
-          });
+          this.addHit({ x: area.x + 10, y: midY - 30, w: area.w - 20, h: Math.max(60, btnY - (midY - 30)), onClick: onTogglePow });
         }
       } else {
         // Direct Draggable Right Capsule onto Left Capsule!
@@ -4804,9 +4979,13 @@ async function sendRemoteHintToSelectedStudent() {
             fillStrokeBox(ctx, bx, midY - 15, beadW, 30, 6, '#ffffff', P.sky, 1.4);
             drawMathStr(ctx, bx + beadW / 2, midY, base, Math.min(13.5, beadW * 0.56), P.ink, 'center', '800');
           }
-          // Subtle drag cue badge
-          ctx.fillStyle = P.sky; ctx.font = `700 ${rbFontPx(ctx, 10.5)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
-          ctx.fillText('← 끌어다 합치기', rx + rightW / 2, midY - 27);
+          // Editorial frosted drag pill cue
+          if (window.RB_GFX && window.RB_GFX.UI) {
+            window.RB_GFX.UI.drawDragPill(ctx, rx + rightW / 2, midY - 39, '← 끌어다 합치기', { size: 9.8, h: 22, color: P.sky, border: P.skyBorder });
+          } else {
+            ctx.fillStyle = P.sky; ctx.font = `700 ${rbFontPx(ctx, 10.5)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+            ctx.fillText('← 끌어다 합치기', rx + rightW / 2, midY - 27);
+          }
 
           if (!isPreview) {
             this.addHit({
@@ -4831,22 +5010,25 @@ async function sendRemoteHintToSelectedStudent() {
           }
         }
 
-        const btnW = 228, btnH = 30;
-        const btnX = area.x + (area.w - btnW) / 2, btnY = cy + stageH - 40;
-        fillStrokeBox(ctx, btnX, btnY, btnW, btnH, 8, st.fused ? P.emerald : P.primary, null, 0);
-        drawMathStr(ctx, btnX + btnW / 2, btnY + btnH / 2,
-          st.fused ? `결합됨: ${base}가 총 ${total}개 (클릭하여 분리)` : `오른쪽 묶음을 왼쪽으로 드래그 또는 클릭`,
-          12, '#ffffff', 'center', '700');
-
-        if (!isPreview) {
-          this.addHit({
-            x: btnX, y: btnY, w: btnW, h: btnH,
-            onClick: () => {
-              st.fused = !st.fused;
-              st.dragOffsetX = 0;
-              this.setReadout(st.fused ? `${base}^${st.m} × ${base}^${st.n} → 인수 ${total}개` : '초기 분리 상태');
-            }
-          });
+        const btnW = 240, btnH = 33;
+        const btnX = area.x + (area.w - btnW) / 2, btnY = cy + stageH - 42;
+        const mulBtnLbl = st.fused ? `결합됨: ${base}가 총 ${total}개 (클릭하여 분리)` : '오른쪽 묶음을 왼쪽으로 드래그 또는 클릭';
+        const onToggleMul = () => {
+          st.fused = !st.fused;
+          st.dragOffsetX = 0;
+          this.setReadout(st.fused ? `${base}^${st.m} × ${base}^${st.n} → 인수 ${total}개` : '초기 분리 상태');
+        };
+        if (window.RB_GFX && window.RB_GFX.UI) {
+          window.RB_GFX.UI.drawBtn(this, ctx, btnX, btnY, btnW, btnH, '', {
+            active: true, r: 9, role: 'mul_fuse_btn',
+            bg: st.fused ? P.emerald : P.primary, border: st.fused ? '#047857' : P.primaryDark,
+            onClick: onToggleMul
+          }, isPreview);
+          drawMathStr(ctx, btnX + btnW / 2, btnY + btnH / 2 + 0.5, mulBtnLbl, 11.4, '#ffffff', 'center', '700', btnW - 14);
+        } else {
+          fillStrokeBox(ctx, btnX, btnY, btnW, btnH, 8, st.fused ? P.emerald : P.primary, null, 0);
+          drawMathStr(ctx, btnX + btnW / 2, btnY + btnH / 2, mulBtnLbl, 12, '#ffffff', 'center', '700');
+          if (!isPreview) this.addHit({ x: btnX, y: btnY, w: btnW, h: btnH, onClick: onToggleMul });
         }
       }
     },
@@ -4911,22 +5093,25 @@ async function sendRemoteHintToSelectedStudent() {
         for (let k = 1; k <= 5; k++) {
           const tx = area.x + 96 + (k - 1) * (tw + 5);
           const act = k === m;
-          fillStrokeBox(ctx, tx, cy + 8, tw, 30, 7, act ? P.primary : '#ffffff', act ? P.primaryDark : P.border, act ? 1.8 : 1.1);
-          drawMathStr(ctx, tx + tw / 2, cy + 23, `m=${k}`, 12.5, act ? '#ffffff' : P.ink, 'center', '800');
-          if (!isPreview) {
-            this.addHit({
-              x: tx, y: cy + 8, w: tw, h: 30,
-              onClick: () => {
-                st.packExp = k;
-                this.setReadout(`묶음을 ${k}번 곱함 (음수 부호 ${k}번 → ${cur.sign < 0 ? (k % 2 === 0 ? '+' : '−') : '+'})`);
-              }
-            });
+          const onPickM = () => {
+            st.packExp = k;
+            this.setReadout(`묶음을 ${k}번 곱함 (음수 부호 ${k}번 → ${cur.sign < 0 ? (k % 2 === 0 ? '+' : '−') : '+'})`);
+          };
+          if (window.RB_GFX && window.RB_GFX.UI) {
+            window.RB_GFX.UI.drawBtn(this, ctx, tx, cy + 8, tw, 30, '', {
+              active: act, r: 7, role: `pack_m_${k}`, onClick: onPickM
+            }, isPreview);
+            drawMathStr(ctx, tx + tw / 2, cy + 23, `m=${k}`, 11.8, act ? '#ffffff' : P.ink, 'center', '800');
+          } else {
+            fillStrokeBox(ctx, tx, cy + 8, tw, 30, 7, act ? P.primary : '#ffffff', act ? P.primaryDark : P.border, act ? 1.8 : 1.1);
+            drawMathStr(ctx, tx + tw / 2, cy + 23, `m=${k}`, 12.5, act ? '#ffffff' : P.ink, 'center', '800');
+            if (!isPreview) this.addHit({ x: tx, y: cy + 8, w: tw, h: 30, onClick: onPickM });
           }
         }
         cy += 54;
 
         const stageH = Math.max(155, area.y + area.h - cy);
-        fillStrokeBox(ctx, area.x, cy, area.w, stageH, 12, '#ffffff', P.border, 1.3);
+        drawStageCard(ctx, area.x, cy, area.w, stageH, { r: 12, bg: '#ffffff', dots: true });
         if (cur.problemExpr) {
           fillStrokeBox(ctx, area.x + 12, cy + 10, area.w - 24, 32, 8, P.subtle, P.borderLight, 1);
           drawMathStr(ctx, area.x + area.w / 2, cy + 26, `탐구 식:  ${cur.problemExpr}`, 14, P.ink, 'center', '700');
@@ -4950,9 +5135,10 @@ async function sendRemoteHintToSelectedStudent() {
           sx += cardW + 14;
         }
 
-        drawMathStr(ctx, area.x + area.w / 2, cy + stageH - 18,
-          `각 인수가 ${m}번씩 곱해짐${cur.sign < 0 ? ` · (−)가 ${m}번 → 결과 부호 (${m % 2 === 0 ? '+' : '−'})` : ''}`,
-          12.5, P.sub, 'center', '700');
+        drawCaptionStrip(ctx, { x: area.x + 12, w: area.w - 24 }, cy + stageH - 36, 28, {
+          accent: cur.sign < 0 ? P.rose : P.primary,
+          text: `각 인수가 ${m}번씩 곱해짐${cur.sign < 0 ? ` · (−)가 ${m}번 → 결과 부호 (${m % 2 === 0 ? '+' : '−'})` : ''}`
+        }, isPreview);
         return;
       }
 
@@ -4960,31 +5146,31 @@ async function sendRemoteHintToSelectedStudent() {
       const items = lab.items || [{ label: 'a^5 ÷ a^2', base: 'a', top: 5, bot: 2 }];
       let cy = area.y;
 
-      // Special 2-1 (p.36 생각해요): Smart Farm Strawberry Harvester Robot Banner!
-      if (area.code === '2-1') {
-        ctx.save();
-        rrect(ctx, area.x, cy, area.w, 68, 12);
-        ctx.clip();
-        const farmGrad = ctx.createLinearGradient(0, cy, 0, cy + 68);
-        farmGrad.addColorStop(0, '#ecfdf5');
-        farmGrad.addColorStop(0.62, '#dcfce7');
-        farmGrad.addColorStop(0.63, '#86efac');
-        farmGrad.addColorStop(1, '#4ade80');
-        ctx.fillStyle = farmGrad;
-        ctx.fillRect(area.x, cy, area.w, 68);
-        PolyVecArt.drawStrawberryRobot(ctx, area.x + 42, cy + 36, 0.92);
-        // Little strawberry row on right
-        [area.x + area.w - 48, area.x + area.w - 30, area.x + area.w - 14].forEach((sx) => {
-          PolyVecArt.drawStrawberry(ctx, sx, cy + 48, 5);
-        });
-        ctx.fillStyle = '#065f46'; ctx.font = `800 ${rbFontPx(ctx, 12)}px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
-        ctx.fillText('스마트 팜 딸기 수확 로봇 (교과서 p.36)', area.x + 92, cy + 10);
-        drawMathStr(ctx, area.x + 92, cy + 38, '1시간에 100 m^2 작업 · 전체 딸기밭 100000 m^2', 12, '#0f172a', 'left', '700');
-        ctx.restore();
-        rrect(ctx, area.x, cy, area.w, 68, 12);
-        ctx.strokeStyle = P.emeraldBorder; ctx.lineWidth = 1.4; ctx.stroke();
-        cy += 76;
-      }
+        // Special 2-1 (p.36 생각해요): Editorial Sage Smart Farm Strawberry Harvester Robot Banner!
+        if (area.code === '2-1') {
+          ctx.save();
+          rrect(ctx, area.x, cy, area.w, 68, 12);
+          ctx.clip();
+          const farmGrad = ctx.createLinearGradient(0, cy, 0, cy + 68);
+          farmGrad.addColorStop(0, '#f4fbf7');
+          farmGrad.addColorStop(0.62, '#e8f5ee');
+          farmGrad.addColorStop(0.63, '#b7dec8');
+          farmGrad.addColorStop(1, '#8cc5a6');
+          ctx.fillStyle = farmGrad;
+          ctx.fillRect(area.x, cy, area.w, 68);
+          PolyVecArt.drawStrawberryRobot(ctx, area.x + 42, cy + 36, 0.92);
+          // Little strawberry row on right
+          [area.x + area.w - 48, area.x + area.w - 30, area.x + area.w - 14].forEach((sx) => {
+            PolyVecArt.drawStrawberry(ctx, sx, cy + 48, 5);
+          });
+          ctx.fillStyle = '#1f5a3e'; ctx.font = `800 ${rbFontPx(ctx, 11.8)}px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+          ctx.fillText('스마트 팜 딸기 수확 로봇 (교과서 p.36)', area.x + 92, cy + 10);
+          drawMathStr(ctx, area.x + 92, cy + 38, '1시간에 100 m^2 작업 · 전체 딸기밭 100000 m^2', 11.6, P.ink, 'left', '700', area.w - 150);
+          ctx.restore();
+          rrect(ctx, area.x, cy, area.w, 68, 12);
+          ctx.strokeStyle = P.sageBorder; ctx.lineWidth = 1.25; ctx.stroke();
+          cy += 76;
+        }
 
       cy = this.drawTabChips(ctx, area.x, cy, area.w, items, st.selectedIdx || 0, (idx) => {
         st.selectedIdx = idx;
@@ -5009,7 +5195,7 @@ async function sendRemoteHintToSelectedStudent() {
       }
 
       const stageH = Math.max(150, area.y + area.h - cy);
-      fillStrokeBox(ctx, area.x, cy, area.w, stageH, 12, '#ffffff', P.border, 1.3);
+      drawStageCard(ctx, area.x, cy, area.w, stageH, { r: 12, bg: '#ffffff', dots: true });
 
       const maxCancel = Math.min(st.topCount, st.botCount);
       const canc = Math.min(st.cancelled || 0, maxCancel);
@@ -5051,32 +5237,38 @@ async function sendRemoteHintToSelectedStudent() {
       drawRow(st.topCount, barY - 26, true);
       drawRow(st.botCount, barY + 26, false);
 
-      // Action buttons (keep exact 156x30 for QA compatibility)
+      // Action buttons (keep exact 156x30 and 104x30 for QA compatibility)
       const btnY = cy + stageH - 38;
       const b1W = 156, b2W = 104;
       const b1X = area.x + (area.w - (b1W + b2W + 10)) / 2;
       const canMore = canc < maxCancel;
-      fillStrokeBox(ctx, b1X, btnY, b1W, 30, 8, canMore ? P.primary : P.emerald, null, 0);
-      drawMathStr(ctx, b1X + b1W / 2, btnY + 15,
-        canMore ? `공통 인수 1쌍 약분 (${canc}/${maxCancel})` : `약분 완료! 남은 인수 확인`,
-        12, '#ffffff', 'center', '700');
-
-      fillStrokeBox(ctx, b1X + b1W + 10, btnY, b2W, 30, 8, P.surface, P.border, 1.2);
-      drawMathStr(ctx, b1X + b1W + 10 + b2W / 2, btnY + 15, '약분 초기화', 12, P.sub, 'center', '700');
-
-      if (!isPreview) {
-        this.addHit({
-          x: b1X, y: btnY, w: b1W, h: 30,
-          onClick: () => {
-            if (canc < maxCancel) st.cancelled = canc + 1;
-            else st.cancelled = maxCancel;
-            this.setReadout(`약분 진행: 분자 ${st.topCount - st.cancelled}개, 분모 ${st.botCount - st.cancelled}개 남음`);
-          }
-        });
-        this.addHit({
-          x: b1X + b1W + 10, y: btnY, w: b2W, h: 30,
-          onClick: () => { st.cancelled = 0; }
-        });
+      const onCancelOne = () => {
+        if (canc < maxCancel) st.cancelled = canc + 1;
+        else st.cancelled = maxCancel;
+        this.setReadout(`약분 진행: 분자 ${st.topCount - st.cancelled}개, 분모 ${st.botCount - st.cancelled}개 남음`);
+      };
+      const onResetCancel = () => { st.cancelled = 0; };
+      if (window.RB_GFX && window.RB_GFX.UI) {
+        window.RB_GFX.UI.drawBtn(this, ctx, b1X, btnY, b1W, 30,
+          canMore ? `공통 인수 1쌍 약분 (${canc}/${maxCancel})` : '약분 완료! 남은 인수 확인', {
+            active: true, r: 8, size: 10.6, weight: '700', role: 'cancel_one',
+            bg: canMore ? P.primary : P.emerald, border: canMore ? P.primaryDark : '#047857',
+            onClick: onCancelOne
+          }, isPreview);
+        window.RB_GFX.UI.drawBtn(this, ctx, b1X + b1W + 10, btnY, b2W, 30, '약분 초기화', {
+          r: 8, size: 10.8, weight: '700', color: P.sub, role: 'cancel_reset', onClick: onResetCancel
+        }, isPreview);
+      } else {
+        fillStrokeBox(ctx, b1X, btnY, b1W, 30, 8, canMore ? P.primary : P.emerald, null, 0);
+        drawMathStr(ctx, b1X + b1W / 2, btnY + 15,
+          canMore ? `공통 인수 1쌍 약분 (${canc}/${maxCancel})` : `약분 완료! 남은 인수 확인`,
+          12, '#ffffff', 'center', '700');
+        fillStrokeBox(ctx, b1X + b1W + 10, btnY, b2W, 30, 8, P.surface, P.border, 1.2);
+        drawMathStr(ctx, b1X + b1W + 10 + b2W / 2, btnY + 15, '약분 초기화', 12, P.sub, 'center', '700');
+        if (!isPreview) {
+          this.addHit({ x: b1X, y: btnY, w: b1W, h: 30, onClick: onCancelOne });
+          this.addHit({ x: b1X + b1W + 10, y: btnY, w: b2W, h: 30, onClick: onResetCancel });
+        }
       }
     },
 
@@ -5107,11 +5299,11 @@ async function sendRemoteHintToSelectedStudent() {
         rrect(ctx, area.x, cy, area.w, boxH, 14);
         ctx.clip();
 
-        // Deep space starfield + Earth horizon glow
+        // Atmospheric deep-twilight space starfield + Earth horizon glow
         const spGrad = ctx.createLinearGradient(0, cy, 0, cy + boxH);
-        spGrad.addColorStop(0, '#020617');
-        spGrad.addColorStop(0.72, '#0f172a');
-        spGrad.addColorStop(1, '#1e3a8a');
+        spGrad.addColorStop(0, '#131d33');
+        spGrad.addColorStop(0.72, '#1e2c48');
+        spGrad.addColorStop(1, '#224075');
         ctx.fillStyle = spGrad;
         ctx.fillRect(area.x, cy, area.w, boxH);
 
@@ -5121,12 +5313,12 @@ async function sendRemoteHintToSelectedStudent() {
           ctx.beginPath(); ctx.arc(area.x + sx, cy + sy, 1.3, 0, Math.PI * 2); ctx.fill();
         });
 
-        // Curved Earth arc at bottom-left
+        // Curved Earth arc at bottom-left (muted editorial sage continent)
         ctx.fillStyle = '#0284c7';
         ctx.beginPath();
         ctx.arc(area.x + 56, cy + boxH + 74, 118, Math.PI * 1.15, Math.PI * 1.85);
         ctx.fill();
-        ctx.fillStyle = '#22c55e';
+        ctx.fillStyle = '#3f9368';
         ctx.beginPath();
         ctx.ellipse(area.x + 50, cy + boxH - 18, 26, 10, -0.2, 0, Math.PI * 2);
         ctx.fill();
@@ -5134,15 +5326,15 @@ async function sendRemoteHintToSelectedStudent() {
         // Orbital Satellite vector illustration in top-left corner
         PolyVecArt.drawSatellite(ctx, area.x + 54, cy + 34, 0.85);
 
-        // Magnified Solar Panel Array (right-centered with direct draggable corner handle!)
-        const maxGridW = area.w - 110;
-        const maxGridH = boxH - 86;
-        const cellW = Math.min(28, Math.floor(maxGridW / 10));
-        const cellH = Math.min(21, Math.floor(maxGridH / 6));
+        // Magnified Solar Panel Array (generously sized to fill reclaimed vertical space!)
+        const maxGridW = area.w - 130;
+        const maxGridH = boxH - 102;
+        const cellW = Math.min(38, Math.floor(maxGridW / 10));
+        const cellH = Math.min(30, Math.floor(maxGridH / 6));
         const gw = cols * cellW;
         const gh = rows * cellH;
-        const gx = area.x + 88;
-        const gy = cy + 36;
+        const gx = area.x + 104;
+        const gy = cy + 38;
 
         // Golden magnifying callout beam from satellite to grid
         ctx.strokeStyle = 'rgba(253, 224, 71, 0.35)'; ctx.lineWidth = 1.4; ctx.setLineDash([4, 3]);
@@ -5168,16 +5360,22 @@ async function sendRemoteHintToSelectedStudent() {
         drawMathStr(ctx, gx + cellW / 2, gy - 11, 'a', 12.5, '#fda4af', 'center', '800');
         drawMathStr(ctx, gx - 11, gy + cellH / 2, 'b', 12.5, '#fda4af', 'center', '800');
 
-        // Direct Draggable Golden Corner Handle (↘) on the Solar Panel!
+        // Direct Draggable Tactile Corner Handle (↘) on the Solar Panel!
         const hx = gx + gw, hy = gy + gh;
-        fillStrokeBox(ctx, hx - 11, hy - 11, 22, 22, 6, '#fbbf24', '#ffffff', 1.8);
-        ctx.fillStyle = '#0f172a'; ctx.font = `800 ${rbFontPx(ctx, 12)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        ctx.fillText('↘', hx, hy);
+        if (window.RB_GFX && window.RB_GFX.UI) {
+          window.RB_GFX.UI.drawDragHandle(this, ctx, hx, hy, {
+            color: P.amber, r: 11, label: '↘', fontSize: 10.5, role: 'solar_corner'
+          }, isPreview);
+        } else {
+          fillStrokeBox(ctx, hx - 11, hy - 11, 22, 22, 6, '#f59e0b', '#ffffff', 1.8);
+          ctx.fillStyle = '#ffffff'; ctx.font = `800 ${rbFontPx(ctx, 12)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.fillText('↘', hx, hy);
+        }
 
         if (!isPreview) {
           this.addHit({
             x: hx - 16, y: hy - 16, w: 32, h: 32,
-            draggable: true, cx: hx, cy: hy,
+            draggable: true, role: 'solar_corner', cx: hx, cy: hy,
             onDrag: (mx, my) => {
               const nc = Math.max(1, Math.min(10, Math.round((mx - gx) / cellW)));
               const nr = Math.max(1, Math.min(6, Math.round((my - gy) / cellH)));
@@ -5188,28 +5386,30 @@ async function sendRemoteHintToSelectedStudent() {
           });
         }
 
-        // Bottom status strip
-        fillStrokeBox(ctx, area.x + 12, cy + boxH - 34, area.w - 24, 24, 7, 'rgba(15,23,42,0.86)', '#334155', 1);
-        drawMathStr(ctx, area.x + area.w / 2, cy + boxH - 22,
-          `모서리(↘) 드래그 · 가로 ${cols === 1 ? 'a' : cols + 'a'} cm × 세로 ${rows === 1 ? 'b' : rows + 'b'} cm`,
-          12, '#fde047', 'center', '700');
+        // Bottom frosted editorial status strip (replaces dark #0f172a + #fde047 bar!)
+        drawCaptionStrip(ctx, { x: area.x + 12, w: area.w - 24 }, cy + boxH - 36, 26, {
+          accent: P.sky,
+          bg: 'rgba(255, 255, 255, 0.94)',
+          color: P.primaryDark,
+          text: `모서리(↘) 드래그 · 가로 ${cols === 1 ? 'a' : cols + 'a'} cm × 세로 ${rows === 1 ? 'b' : rows + 'b'} cm`
+        }, isPreview);
         ctx.restore();
         rrect(ctx, area.x, cy, area.w, boxH, 14);
-        ctx.strokeStyle = '#334155'; ctx.lineWidth = 1.4; ctx.stroke();
+        ctx.strokeStyle = '#334155'; ctx.lineWidth = 1.25; ctx.stroke();
         return;
       }
 
       if (lab.variant === 'rect_tri_equal') {
-        // 3-10 (p.44 #4): Textbook Emerald Rectangle + Warm Lime Triangle
+        // 3-10 (p.44 #4): Editorial Sage Rectangle + Warm Parchment Triangle
         const stageH = area.h;
-        fillStrokeBox(ctx, area.x, area.y, area.w, stageH, 12, '#ffffff', P.border, 1.3);
+        drawStageCard(ctx, area.x, area.y, area.w, stageH, { r: 12, bg: '#ffffff', dots: true });
 
         const sel = st.activeZone || 0;
         const midY = area.y + stageH * 0.45;
 
         const rx = area.x + 24, rw = Math.min(156, area.w * 0.33), rh = 84, ry = midY - rh / 2;
-        fillStrokeBox(ctx, rx, ry, rw, rh, 3, sel === 0 ? '#bbf7d0' : '#dcfce7', '#15803d', sel === 0 ? 2.4 : 1.6);
-        ctx.strokeStyle = '#15803d'; ctx.lineWidth = 1.3;
+        fillStrokeBox(ctx, rx, ry, rw, rh, 3, sel === 0 ? '#d1fae5' : '#ecfdf5', P.sage, sel === 0 ? 2.4 : 1.6);
+        ctx.strokeStyle = P.sage; ctx.lineWidth = 1.3;
         ctx.strokeRect(rx, ry, 10, 10);
         drawMathStr(ctx, rx + rw / 2, ry + rh + 24, '(2y^2 / x)^3', 13, P.ink, 'center', '700');
         drawMathFraction(ctx, rx + rw + 26, ry + rh / 2, 'x^3y^2', '4', 12.5, P.ink);
@@ -5217,18 +5417,18 @@ async function sendRemoteHintToSelectedStudent() {
         const tx = area.x + area.w * 0.56, tw = Math.min(172, area.w * 0.37), th = 102;
         const tyBot = ry + rh;
         const apexX = tx + tw * 0.56, apexY = tyBot - th;
-        ctx.fillStyle = sel === 1 ? '#fef08a' : '#fef9c3';
-        ctx.strokeStyle = '#a16207';
+        ctx.fillStyle = sel === 1 ? '#fde68a' : '#fffbeb';
+        ctx.strokeStyle = '#b45309';
         ctx.lineWidth = sel === 1 ? 2.4 : 1.6;
         ctx.beginPath();
         ctx.moveTo(tx, tyBot); ctx.lineTo(tx + tw, tyBot); ctx.lineTo(apexX, apexY); ctx.closePath();
         ctx.fill(); ctx.stroke();
 
         ctx.save();
-        ctx.setLineDash([4, 4]); ctx.strokeStyle = '#dc2626';
+        ctx.setLineDash([4, 4]); ctx.strokeStyle = P.rose;
         ctx.beginPath(); ctx.moveTo(apexX, apexY); ctx.lineTo(apexX, tyBot); ctx.stroke();
         ctx.restore();
-        ctx.strokeStyle = '#a16207'; ctx.strokeRect(apexX - 9, tyBot - 9, 9, 9);
+        ctx.strokeStyle = '#b45309'; ctx.strokeRect(apexX - 9, tyBot - 9, 9, 9);
         drawMathStr(ctx, apexX - 14, (apexY + tyBot) / 2, 'h', 14.5, P.rose, 'center', '800');
         drawMathStr(ctx, tx + tw / 2, tyBot + 24, '(2x^2y)^2', 13, P.ink, 'center', '700');
 
@@ -5237,10 +5437,11 @@ async function sendRemoteHintToSelectedStudent() {
           this.addHit({ x: tx, y: apexY, w: tw, h: th + 32, onClick: () => { st.activeZone = 1; this.setReadout('삼각형 선택: 1/2 × (밑변) × h'); } });
         }
 
-        fillStrokeBox(ctx, area.x + 14, area.y + stageH - 50, area.w - 28, 36, 9, P.subtle, P.borderLight, 1.1);
-        drawMathStr(ctx, area.x + area.w / 2, area.y + stageH - 32,
-          sel === 0 ? '직사각형 선택됨 (도형 클릭으로 전환) · 넓이 = 가로 × 세로' : '삼각형 선택됨 · 넓이 = 1/2 × 밑변 × 높이 h (두 도형 넓이 동일)',
-          12, P.primaryDark, 'center', '700');
+        drawCaptionStrip(ctx, { x: area.x + 12, w: area.w - 24 }, area.y + stageH - 44, 34, {
+          accent: sel === 0 ? P.sage : P.amber,
+          color: P.primaryDark,
+          text: sel === 0 ? '직사각형 선택됨 (도형 클릭으로 전환) · 넓이 = 가로 × 세로' : '삼각형 선택됨 · 넓이 = 1/2 × 밑변 × 높이 h (두 도형 넓이 동일)'
+        }, isPreview);
         return;
       }
 
@@ -5283,7 +5484,7 @@ async function sendRemoteHintToSelectedStudent() {
               ctx.arc(stemX + 4 + Math.cos(pa) * 5, y0 - hUp - 18 + Math.sin(pa) * 5, 4, 0, Math.PI * 2);
               ctx.fill();
             }
-            ctx.fillStyle = '#fde047';
+            ctx.fillStyle = '#fbbf24';
             ctx.beginPath(); ctx.arc(stemX + 4, y0 - hUp - 18, 3, 0, Math.PI * 2); ctx.fill();
             ctx.restore();
           }
@@ -5485,25 +5686,33 @@ async function sendRemoteHintToSelectedStudent() {
       });
 
       const activeZ = zones[st.activeZone || 0] || zones[0];
-      fillStrokeBox(ctx, area.x + 14, zy + 82, area.w - 28, 42, 8, P.emeraldSoft, P.emeraldBorder, 1.1);
-      ctx.fillStyle = '#065f46'; ctx.font = `600 ${rbFontPx(ctx, 12)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText(activeZ.hint, area.x + area.w / 2, zy + 103);
+      drawCaptionStrip(ctx, { x: area.x + 14, w: area.w - 28 }, zy + 82, 42, {
+        accent: P.emerald,
+        bg: P.emeraldSoft,
+        color: '#065f46',
+        text: activeZ.hint
+      }, isPreview);
 
       if (cur.recipExpr) {
-        const btnW = 210, btnH = 30;
-        const btnX = area.x + (area.w - btnW) / 2, btnY = cy + stageH - 38;
-        fillStrokeBox(ctx, btnX, btnY, btnW, btnH, 8, st.recipMode ? P.emerald : P.primary, null, 0);
-        drawMathStr(ctx, btnX + btnW / 2, btnY + 15,
-          st.recipMode ? '원래 나눗셈 식 보기' : '÷ 를 × (역수) 꼴로 변환해 보기',
-          12, '#ffffff', 'center', '700');
-        if (!isPreview) {
-          this.addHit({
-            x: btnX, y: btnY, w: btnW, h: btnH,
-            onClick: () => {
-              st.recipMode = !st.recipMode;
-              this.setReadout(st.recipMode ? '역수를 이용하여 나눗셈을 곱셈으로 변환함' : '원래 나눗셈 식');
-            }
-          });
+        const btnW = 216, btnH = 32;
+        const btnX = area.x + (area.w - btnW) / 2, btnY = cy + stageH - 40;
+        const onRecip = () => {
+          st.recipMode = !st.recipMode;
+          this.setReadout(st.recipMode ? '역수를 이용하여 나눗셈을 곱셈으로 변환함' : '원래 나눗셈 식');
+        };
+        if (window.RB_GFX && window.RB_GFX.UI) {
+          window.RB_GFX.UI.drawBtn(this, ctx, btnX, btnY, btnW, btnH,
+            st.recipMode ? '원래 나눗셈 식 보기' : '÷ 를 × (역수) 꼴로 변환해 보기', {
+              active: true, r: 8.5, size: 11.4, weight: '700', role: 'recip_toggle',
+              bg: st.recipMode ? P.emerald : P.primary, border: st.recipMode ? '#047857' : P.primaryDark,
+              onClick: onRecip
+            }, isPreview);
+        } else {
+          fillStrokeBox(ctx, btnX, btnY, btnW, btnH, 8, st.recipMode ? P.emerald : P.primary, null, 0);
+          drawMathStr(ctx, btnX + btnW / 2, btnY + 16,
+            st.recipMode ? '원래 나눗셈 식 보기' : '÷ 를 × (역수) 꼴로 변환해 보기',
+            12, '#ffffff', 'center', '700');
+          if (!isPreview) this.addHit({ x: btnX, y: btnY, w: btnW, h: btnH, onClick: onRecip });
         }
       }
     },
@@ -5580,7 +5789,7 @@ async function sendRemoteHintToSelectedStudent() {
       cy += 34;
 
       const stageH = Math.max(165, area.y + area.h - cy);
-      fillStrokeBox(ctx, area.x, cy, area.w, stageH, 12, '#ffffff', P.border, 1.3);
+      drawStageCard(ctx, area.x, cy, area.w, stageH, { r: 12, bg: '#ffffff' });
 
       const colTitles = deg2
         ? [`${v1}^2 항 구역`, `${v1} 항 구역`, '상수항 구역']
@@ -5666,33 +5875,20 @@ async function sendRemoteHintToSelectedStudent() {
         { fill: '#fef3c7', stroke: '#d97706', name: '마주 보는 쌍 ③ (앞·뒤 면)' }
       ];
 
-      // Top Direct Fold-State Buttons (NO SLIDER!)
+      // Top Direct Fold-State Segmented Tabs (Editorial Math v2)
       const foldBtns = [
-        { lbl: '전개도 펼침 (0%)', val: 0 },
-        { lbl: '반쯤 접기 (50%)', val: 0.5 },
-        { lbl: '입체 접기 (100%)', val: 1 }
+        { chipLabel: '전개도 펼침 (0%)', val: 0 },
+        { chipLabel: '반쯤 접기 (50%)', val: 0.5 },
+        { chipLabel: '입체 접기 (100%)', val: 1 }
       ];
-      let cy = area.y;
-      const fbw = Math.floor((area.w - 14) / 3);
-      foldBtns.forEach((fb, idx) => {
-        const bx = area.x + idx * (fbw + 7);
-        const act = Math.abs((st.fold || 0) - fb.val) < 0.2;
-        fillStrokeBox(ctx, bx, cy, fbw, 32, 8, act ? P.primary : '#ffffff', act ? P.primaryDark : P.border, 1.3);
-        drawMathStr(ctx, bx + fbw / 2, cy + 16, fb.lbl, 11.8, act ? '#ffffff' : P.ink, 'center', '800');
-        if (!isPreview) {
-          this.addHit({
-            x: bx, y: cy, w: fbw, h: 32,
-            onClick: () => {
-              st.fold = fb.val;
-              this.setReadout(`직육면체 전개도: ${fb.lbl}`);
-            }
-          });
-        }
-      });
-      cy += 40;
+      const activeFoldIdx = (st.fold || 0) < 0.25 ? 0 : ((st.fold || 0) < 0.75 ? 1 : 2);
+      let cy = this.drawTabChips(ctx, area.x, area.y, area.w, foldBtns, activeFoldIdx, (idx) => {
+        st.fold = foldBtns[idx].val;
+        this.setReadout(`직육면체 전개도: ${foldBtns[idx].chipLabel}`);
+      }, isPreview);
 
       const stageH = Math.max(200, area.y + area.h - cy);
-      fillStrokeBox(ctx, area.x, cy, area.w, stageH, 12, '#ffffff', P.border, 1.3);
+      drawStageCard(ctx, area.x, cy, area.w, stageH, { r: 12, bg: '#ffffff', dots: true });
 
       const rawFold = st.fold || 0;
       const fold = window.rbMotion ? window.rbMotion.follow('g2_u2_net_fold', rawFold, 540, 'inOutCubic', isPreview) : rawFold;
@@ -5791,9 +5987,11 @@ async function sendRemoteHintToSelectedStudent() {
       ctx.fillText('3D 접힌 모양 미리보기', isoCx, y0 + 10);
 
       const activeP = pairColors[selPair];
-      drawMathStr(ctx, area.x + area.w / 2, cy + stageH - 16,
-        `면을 클릭하세요 → ${activeP.name} (마주 보는 두 면의 합이 모두 같음)`,
-        11.8, activeP.stroke, 'center', '700');
+      drawCaptionStrip(ctx, { x: area.x + 12, w: area.w - 24 }, cy + stageH - 36, 28, {
+        accent: activeP.stroke,
+        color: activeP.stroke,
+        text: `면을 클릭하세요 → ${activeP.name} (마주 보는 두 면의 합이 모두 같음)`
+      }, isPreview);
     },
 
     // =========================================================================
@@ -5814,12 +6012,12 @@ async function sendRemoteHintToSelectedStudent() {
           ctx.save();
           rrect(ctx, area.x, area.y, area.w, stageH, 14);
           ctx.clip();
-          // Soft sky + cream architectural smart house facade
+          // Soft sky + warm editorial cream facade + muted sage lawn (ZERO neon green!)
           const bgGrad = ctx.createLinearGradient(0, area.y, 0, area.y + stageH);
-          bgGrad.addColorStop(0, '#f0f9ff');
-          bgGrad.addColorStop(0.76, '#fefce8');
-          bgGrad.addColorStop(0.77, '#bbf7d0');
-          bgGrad.addColorStop(1, '#86efac');
+          bgGrad.addColorStop(0, '#f0f7fd');
+          bgGrad.addColorStop(0.76, '#fdfbf4');
+          bgGrad.addColorStop(0.77, '#c7e3d2');
+          bgGrad.addColorStop(1, '#9ac7ac');
           ctx.fillStyle = bgGrad;
           ctx.fillRect(area.x, area.y, area.w, stageH);
 
@@ -5831,10 +6029,10 @@ async function sendRemoteHintToSelectedStudent() {
           ctx.stroke();
 
           const gap = split * 28;
-          const rw = Math.min(196, area.w * 0.48);
-          const h1 = 76, h2 = 48;
+          const rw = Math.min(242, area.w * 0.56);
+          const h1 = 80, h2 = 52;
           const rx = area.x + (area.w - rw) / 2;
-          const ry = area.y + 38;
+          const ry = area.y + 42;
 
           // Upper smart glass pane (3a × b — NO spoiler of 3ab!)
           fillStrokeBox(ctx, rx, ry, rw, h1, 6, '#e0f2fe', '#0284c7', 2.4);
@@ -5850,10 +6048,14 @@ async function sendRemoteHintToSelectedStudent() {
           fillStrokeBox(ctx, rx, ry2, rw, h2, 6, '#bae6fd', '#0369a1', 2.4);
           drawMathStr(ctx, rx + rw / 2, ry2 + h2 / 2 - 2, '아랫부분 창문 (가로 3a, 세로 2)', 12, '#0c4a6e', 'center', '800');
           drawMathStr(ctx, rx + rw + 14, ry2 + h2 / 2, '2 m', 13.5, P.ink, 'left', '800');
-          // Tactile vertical grab pill on bottom sash
-          fillStrokeBox(ctx, rx + rw / 2 - 28, ry2 + h2 - 10, 56, 18, 9, P.primary, '#ffffff', 1.6);
-          ctx.fillStyle = '#ffffff'; ctx.font = `800 ${rbFontPx(ctx, 10.5)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-          ctx.fillText('⇅ 끌기', rx + rw / 2, ry2 + h2 - 1);
+          // Frosted editorial drag pill on bottom sash
+          if (window.RB_GFX && window.RB_GFX.UI) {
+            window.RB_GFX.UI.drawDragPill(ctx, rx + rw / 2, ry2 + h2 + 1, '⇅ 끌기', { size: 9.8, h: 21 });
+          } else {
+            fillStrokeBox(ctx, rx + rw / 2 - 28, ry2 + h2 - 10, 56, 18, 9, P.primary, '#ffffff', 1.6);
+            ctx.fillStyle = '#ffffff'; ctx.font = `800 ${rbFontPx(ctx, 10.5)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+            ctx.fillText('⇅ 끌기', rx + rw / 2, ry2 + h2 - 1);
+          }
 
           if (!isPreview) {
             this.addHit({
@@ -6081,8 +6283,11 @@ async function sendRemoteHintToSelectedStudent() {
         ? `선택 분배 항 (${activeArc + 1}/${terms.length}): (${selTerm}) ${cur.op || '÷'} (${cur.outside}) — 각 항을 클릭하세요`
         : `선택 분배 항 (${activeArc + 1}/${terms.length}): (${cur.outside}) ${cur.op || '×'} (${selTerm}) — 각 항을 클릭하세요`;
 
-      fillStrokeBox(ctx, area.x + 12, cy + stageH - 44, area.w - 24, 32, 8, P.subtle, P.borderLight, 1);
-      drawMathStr(ctx, area.x + area.w / 2, cy + stageH - 28, pairDesc, 11.8, P.primaryDark, 'center', '700');
+      drawCaptionStrip(ctx, { x: area.x + 12, w: area.w - 24 }, cy + stageH - 42, 32, {
+        accent: P.primary,
+        color: P.primaryDark,
+        text: pairDesc
+      }, isPreview);
     },
 
     // =========================================================================
@@ -6092,7 +6297,7 @@ async function sendRemoteHintToSelectedStudent() {
     drawWrapupGeometryLab(ctx, area, lab, st, isPreview) {
       if (lab.variant === 'inscribed_triangle') {
         const stageH = area.h;
-        fillStrokeBox(ctx, area.x, area.y, area.w, stageH, 12, '#ffffff', P.border, 1.3);
+        drawStageCard(ctx, area.x, area.y, area.w, stageH, { r: 12, bg: '#ffffff', dots: true });
 
         const rw = Math.min(250, area.w * 0.62);
         const rh = Math.min(165, stageH * 0.56);
@@ -6145,16 +6350,18 @@ async function sendRemoteHintToSelectedStudent() {
         drawMathStr(ctx, rx + rw + 16, (ryPt + ry + rh) / 2, '3', 13.5, P.ink, 'left', '800');
         drawMathStr(ctx, (bxPt + rx + rw) / 2, ry + rh + 18, '4', 13.5, P.ink, 'center', '800');
 
-        drawMathStr(ctx, area.x + area.w / 2, area.y + stageH - 18,
-          '바깥 직각삼각형 ①, ②, ③을 클릭해 직사각형에서 빼낼 영역을 분리해 보세요.',
-          11.8, P.primaryDark, 'center', '700');
+        drawCaptionStrip(ctx, { x: area.x + 12, w: area.w - 24 }, area.y + stageH - 36, 28, {
+          accent: P.primary,
+          color: P.primaryDark,
+          text: '바깥 직각삼각형 ①, ②, ③을 클릭해 직사각형에서 빼낼 영역을 분리해 보세요.'
+        }, isPreview);
         return;
       }
 
       if (lab.variant === 'cone_cylinder') {
         // 6-15 (p.55 #14): Directly Lift/Drag the Cone straight off the Cylinder! (ZERO SLIDER!)
         const stageH = area.h;
-        fillStrokeBox(ctx, area.x, area.y, area.w, stageH, 12, '#ffffff', P.border, 1.3);
+        drawStageCard(ctx, area.x, area.y, area.w, stageH, { r: 12, bg: '#ffffff', dots: true });
 
         const peel = Math.max(0, Math.min(1, st.peelRatio || 0));
         const sep = peel * 32;
@@ -6189,10 +6396,14 @@ async function sendRemoteHintToSelectedStudent() {
         ctx.ellipse(cx, joinYTop, rx, ry, 0, Math.PI, 0, true);
         ctx.closePath(); ctx.fill(); ctx.stroke();
 
-        // Lift handle cue above cone apex
-        fillStrokeBox(ctx, cx - 26, coneApexY - 22, 52, 18, 9, P.sky, '#ffffff', 1.4);
-        ctx.fillStyle = '#ffffff'; ctx.font = `800 ${rbFontPx(ctx, 10)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        ctx.fillText('⇅ 끌기', cx, coneApexY - 13);
+        // Frosted editorial drag pill above cone apex
+        if (window.RB_GFX && window.RB_GFX.UI) {
+          window.RB_GFX.UI.drawDragPill(ctx, cx, coneApexY - 15, '⇅ 끌기', { size: 9.6, h: 21, color: P.sky, border: P.skyBorder });
+        } else {
+          fillStrokeBox(ctx, cx - 26, coneApexY - 22, 52, 18, 9, P.sky, '#ffffff', 1.4);
+          ctx.fillStyle = '#ffffff'; ctx.font = `800 ${rbFontPx(ctx, 10)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.fillText('⇅ 끌기', cx, coneApexY - 13);
+        }
 
         // Central dashed height axis h
         ctx.save(); ctx.setLineDash([4, 3]); ctx.strokeStyle = P.rose; ctx.lineWidth = 1.6;
@@ -6350,7 +6561,7 @@ async function sendRemoteHintToSelectedStudent() {
       }, isPreview);
 
       const stageH = Math.max(185, area.y + area.h - cy);
-      fillStrokeBox(ctx, area.x, cy, area.w, stageH, 12, '#ffffff', P.border, 1.3);
+      drawStageCard(ctx, area.x, cy, area.w, stageH, { r: 12, bg: '#ffffff', dots: true });
 
       const tIdx = st.tabIdx || 0;
       const ua = Math.min(34, Math.floor((area.w - 90) / 8));
@@ -6431,8 +6642,8 @@ async function sendRemoteHintToSelectedStudent() {
             ctx.beginPath(); ctx.moveTo(tx, ty); ctx.lineTo(tx + Math.cos(ba) * 11, ty + Math.sin(ba) * 11); ctx.stroke();
           }
         });
-        // Rolling green hill at bottom of wind tile
-        ctx.fillStyle = '#4ade80';
+        // Rolling muted sage hill at bottom of wind tile
+        ctx.fillStyle = '#5ca17e';
         ctx.fillRect(ox + sA + 1, oy + 4.2 * sB, 2 * sA - 2, 0.8 * sB - 1);
 
         drawMathStr(ctx, ox + 0.5 * sA, oy + 5 * sB + 14, 'a', 12.5, P.ink, 'center', '800');
@@ -6513,11 +6724,11 @@ async function sendRemoteHintToSelectedStudent() {
       ctx.clip();
 
       if (isSpace) {
-        // 0-5 (p.30~31): Space Station Observation Window + Stars + Earth + Hydroponic Sprout
+        // 0-5 (p.30~31): Space Station Observation Window + Stars + Earth (muted editorial sage continent)
         const spGrad = ctx.createLinearGradient(0, cy, 0, cy + stageH);
-        spGrad.addColorStop(0, '#020617');
-        spGrad.addColorStop(0.75, '#0f172a');
-        spGrad.addColorStop(1, '#1e293b');
+        spGrad.addColorStop(0, '#131d33');
+        spGrad.addColorStop(0.75, '#1e2c48');
+        spGrad.addColorStop(1, '#26395c');
         ctx.fillStyle = spGrad;
         ctx.fillRect(area.x, cy, area.w, stageH);
 
@@ -6531,24 +6742,24 @@ async function sendRemoteHintToSelectedStudent() {
         ctx.strokeStyle = '#fde68a'; ctx.lineWidth = 1.6;
         ctx.beginPath(); ctx.ellipse(area.x + 58, cy + 44, 18, 4.5, -0.3, 0, Math.PI * 2); ctx.stroke();
 
-        // Glowing Blue Earth curve on right
+        // Glowing Blue Earth curve on right (muted sage landmass)
         ctx.fillStyle = '#0284c7';
         ctx.beginPath();
         ctx.arc(area.x + area.w - 42, cy + stageH + 34, 96, Math.PI * 1.05, Math.PI * 1.9);
         ctx.fill();
-        ctx.fillStyle = '#4ade80';
+        ctx.fillStyle = '#3f9368';
         ctx.beginPath();
         ctx.ellipse(area.x + area.w - 64, cy + stageH - 36, 20, 9, 0.25, 0, Math.PI * 2);
         ctx.fill();
       } else {
         // 6-17 (p.58): Roboticist High-Tech Lab + Friendly Humanoid Assistant!
         const labGrad = ctx.createLinearGradient(0, cy, 0, cy + stageH);
-        labGrad.addColorStop(0, '#0f172a');
-        labGrad.addColorStop(1, '#1e293b');
+        labGrad.addColorStop(0, '#18243a');
+        labGrad.addColorStop(1, '#263854');
         ctx.fillStyle = labGrad;
         ctx.fillRect(area.x, cy, area.w, stageH);
         // Subtle blueprint grid lines
-        ctx.strokeStyle = 'rgba(56, 189, 248, 0.1)'; ctx.lineWidth = 1;
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.12)'; ctx.lineWidth = 1;
         for (let gx = area.x; gx < area.x + area.w; gx += 28) {
           ctx.beginPath(); ctx.moveTo(gx, cy); ctx.lineTo(gx, cy + stageH); ctx.stroke();
         }
@@ -6583,16 +6794,20 @@ async function sendRemoteHintToSelectedStudent() {
         ctx.beginPath(); ctx.arc(jx, jy, 5.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
       });
 
-      // Glowing Draggable Yellow Gripper End-Effector!
-      ctx.fillStyle = 'rgba(251, 191, 36, 0.25)';
-      ctx.beginPath(); ctx.arc(j2x, j2y, 16, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#fbbf24'; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.arc(j2x, j2y, 8, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      // Tactile Draggable Amber Gripper End-Effector!
+      if (window.RB_GFX && window.RB_GFX.UI) {
+        window.RB_GFX.UI.drawDragHandle(this, ctx, j2x, j2y, { color: P.amber, r: 9.5, role: 'robot_gripper' }, isPreview);
+      } else {
+        ctx.fillStyle = 'rgba(251, 191, 36, 0.25)';
+        ctx.beginPath(); ctx.arc(j2x, j2y, 16, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#f59e0b'; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(j2x, j2y, 8, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      }
 
       if (!isPreview) {
         this.addHit({
           x: j2x - 22, y: j2y - 22, w: 44, h: 44,
-          draggable: true, cx: j2x, cy: j2y,
+          draggable: true, role: 'robot_gripper', cx: j2x, cy: j2y,
           onDrag: (mx, my) => {
             const nm = Math.max(1, Math.min(6, Math.round((mx - (area.x + 86)) / 26)));
             const nn = Math.max(1, Math.min(6, Math.round((cy + stageH - 50 - my) / 18)));
@@ -6603,11 +6818,11 @@ async function sendRemoteHintToSelectedStudent() {
         });
       }
 
-      // Telemetry HUD on top-right
-      fillStrokeBox(ctx, area.x + area.w - 196, cy + 12, 184, 74, 10, 'rgba(15, 23, 42, 0.85)', '#38bdf8', 1.2);
-      drawMathStr(ctx, area.x + area.w - 104, cy + 28, isSpace ? '우주 정거장 로봇 제어 모델' : '로봇 공학자 다항식 제어 HUD', 11, '#93c5fd', 'center', '800');
-      drawMathStr(ctx, area.x + area.w - 104, cy + 50, `변위 식: ${m}a + ${n}b`, 16, '#fde047', 'center', '800');
-      drawMathStr(ctx, area.x + area.w - 104, cy + 72, `노란 집게를 직접 끌어 보세요!`, 10.5, '#6ee7b7', 'center', '700');
+      // Frosted Editorial Telemetry HUD on top-right (replaces harsh #0f172a + #fde047!)
+      fillStrokeBox(ctx, area.x + area.w - 204, cy + 12, 192, 76, 11, 'rgba(255, 255, 255, 0.94)', P.primaryBorder, 1.3);
+      drawMathStr(ctx, area.x + area.w - 108, cy + 28, isSpace ? '우주 정거장 로봇 제어 모델' : '로봇 공학자 다항식 제어 HUD', 10.6, P.muted, 'center', '700', 178);
+      drawMathStr(ctx, area.x + area.w - 108, cy + 50, `변위 식: ${m}a + ${n}b`, 15.5, P.primaryDark, 'center', '800', 178);
+      drawMathStr(ctx, area.x + area.w - 108, cy + 72, '주황 집게를 직접 끌어 보세요!', 10.2, P.emerald, 'center', '700', 178);
 
       ctx.restore();
       rrect(ctx, area.x, cy, area.w, stageH, 14);

@@ -8,6 +8,7 @@
   <!-- 영서중 수학 통합 LMS SDK (Firebase v5.0 All-Grade Custom Claims) & 태블릿 필기장 -->
   <script src="js/lms-integration-g1.js"></script>
   <script src="js/canvas-scratchpad.js"></script>
+  <script src="js/redbook-gfx.js"></script>
 
   <!-- Pretendard Variable Webfont (Korean + Editorial UI Typography) -->
   <link rel="stylesheet" as="style" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
@@ -935,7 +936,7 @@
     }
     .tab-btn { font-size: 0.83rem; padding: 5px 7px; }
     .tool-btn { font-size: 0.8rem; padding: 4px 9px; height: 27px; }
-    .coord-readout-pill { font-size: 0.79rem; max-width: 245px; padding: 3px 9px; }
+    .coord-readout-pill { font-size: 0.79rem; max-width: 360px; padding: 3px 9px; }
     .worksheet-eyebrow { font-size: 0.81rem; }
     #form-work-area { font-size: 0.96rem; line-height: 1.82; }
     .worksheet-step-title { font-size: 0.96rem; line-height: 1.55; }
@@ -3697,6 +3698,7 @@ async function sendRemoteHintToSelectedStudent() {
 // =========================================================================
 (function () {
   const FONT = "'Pretendard Variable', 'Pretendard', -apple-system, sans-serif";
+  const GFX = () => window.RB_GFX;
   const P = {
     ink: '#0f172a',
     sub: '#334155',
@@ -3723,6 +3725,41 @@ async function sendRemoteHintToSelectedStudent() {
     teal: '#0d9488'
   };
 
+  function drawStage(ctx, x, y, w, h, opts) {
+    const g = GFX();
+    if (g && g.UI && g.UI.drawStage) {
+      g.UI.drawStage(ctx, x, y, w, h, Object.assign({ r: 14 }, opts));
+      return;
+    }
+    const o = opts || {};
+    fillStrokeBox(ctx, x, y, w, h, o.r != null ? o.r : 12, o.bg || '#ffffff', o.border || P.border, o.lw || 1.3);
+  }
+
+  function drawPoly(ctx, pts, opts) {
+    const g = GFX();
+    if (g && g.Geom && g.Geom.drawPolygon) {
+      g.Geom.drawPolygon(ctx, pts, opts);
+      return;
+    }
+    if (!pts || pts.length < 3) return;
+    const o = opts || {};
+    ctx.save();
+    ctx.beginPath();
+    pts.forEach((p, i) => { if (i === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y); });
+    ctx.closePath();
+    if (o.fill !== false) { ctx.fillStyle = typeof o.fill === 'string' ? o.fill : (o.fillTop || 'rgba(37,99,235,0.10)'); ctx.fill(); }
+    if (o.stroke !== 'transparent') { ctx.strokeStyle = o.stroke || P.ink; ctx.lineWidth = o.lw || 2.1; ctx.lineJoin = 'round'; ctx.stroke(); }
+    ctx.restore();
+  }
+
+  function drawDragPill(ctx, x, y, text, opts) {
+    const g = GFX();
+    if (g && g.UI && g.UI.drawDragPill) return g.UI.drawDragPill(ctx, x, y, text, opts);
+    const o = opts || {};
+    fillStrokeBox(ctx, x - 40, y - 12, 80, 24, 12, 'rgba(255,255,255,0.94)', o.color || P.primary, 1.3);
+    drawStr(ctx, x, y, text, 10.2, o.color || P.primary, 'center', '700');
+  }
+
   function rrect(ctx, x, y, w, h, r) {
     const rr = Math.max(0, Math.min(r || 8, w / 2, h / 2));
     ctx.beginPath();
@@ -3740,7 +3777,26 @@ async function sendRemoteHintToSelectedStudent() {
     if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.stroke(); }
   }
 
+  function resolveAccent(border, color) {
+    if (color === '#065f46' || border === P.emeraldBorder) return P.emerald;
+    if (color === '#92400e' || border === P.amberBorder) return P.amber;
+    if (color === P.rose || border === P.roseBorder) return P.rose;
+    if (color === P.purple || border === P.purpleBorder) return P.purple;
+    if (color === P.primaryDark || border === P.primaryBorder) return P.primary;
+    return P.primary;
+  }
+
   function drawFooter(ctx, area, y, h, bg, border, text, color, isPreview) {
+    const g = GFX();
+    if (g && g.UI && g.UI.drawSlimCaption) {
+      g.UI.drawSlimCaption(ctx, area, y, h, {
+        accent: resolveAccent(border, color),
+        bg: bg || 'rgba(248, 250, 252, 0.96)',
+        color: color || P.sub,
+        text
+      }, isPreview);
+      return;
+    }
     const ff = typeof FONT !== 'undefined' ? FONT : "'Pretendard Variable', Pretendard, 'Malgun Gothic', sans-serif";
     rbDrawFooterBox(ctx, fillStrokeBox, area, y, h, bg, border, text, color, isPreview, ff);
   }
@@ -3749,15 +3805,26 @@ async function sendRemoteHintToSelectedStudent() {
     const raw = String(text == null ? '' : text);
     const ff = typeof FONT !== 'undefined' ? FONT : "'Pretendard Variable', Pretendard, 'Malgun Gothic', sans-serif";
     const wt = weight || '700';
-    const fz = rbFontPx(ctx, size || 12.5);
+    const sz = size || 12.5;
+    const fz = rbFontPx(ctx, sz);
+    const g = GFX();
     ctx.save();
     ctx.font = `${wt} ${fz}px ${ff}`; /*rb*/
     const lines = (maxW && maxW > 85) ? rbSplitBalancedLines(ctx, raw, maxW) : raw.split('\n');
+    const lh = fz * 1.26;
+    const startY = y - ((lines.length - 1) * lh) / 2;
+    if (g && g.MathText && g.MathText.draw) {
+      for (let i = 0; i < lines.length; i++) {
+        g.MathText.draw(ctx, x, startY + i * lh, lines[i], {
+          size: sz, weight: wt, color: color || P.ink, align: align || 'center', maxW: maxW || undefined
+        });
+      }
+      ctx.restore();
+      return;
+    }
     ctx.fillStyle = color || P.ink;
     ctx.textAlign = align || 'center';
     ctx.textBaseline = 'middle';
-    const lh = fz * 1.26;
-    const startY = y - ((lines.length - 1) * lh) / 2;
     for (let i = 0; i < lines.length; i++) {
       rbFillTextSafe(ctx, lines[i], x, startY + i * lh, maxW);
     }
@@ -3767,10 +3834,21 @@ async function sendRemoteHintToSelectedStudent() {
   function drawHaloStr(ctx, x, y, text, size, color, align, weight, haloColor) {
     const raw = String(text == null ? '' : text);
     const lines = raw.split('\n');
-    const ff = typeof FONT !== 'undefined' ? FONT : "'Pretendard Variable', Pretendard, 'Malgun Gothic', sans-serif";
-    const fz = rbFontPx(ctx, size || 12.5);
+    const sz = size || 12.5;
+    const fz = rbFontPx(ctx, sz);
     const lh = fz * 1.24;
     const startY = y - ((lines.length - 1) * lh) / 2;
+    const g = GFX();
+    if (g && g.MathText && g.MathText.draw) {
+      for (let i = 0; i < lines.length; i++) {
+        g.MathText.draw(ctx, x, startY + i * lh, lines[i], {
+          size: sz, weight: weight || '700', color: color || P.ink, align: align || 'center',
+          halo: true, haloWidth: 4, haloColor: haloColor || 'rgba(255,255,255,0.95)'
+        });
+      }
+      return;
+    }
+    const ff = typeof FONT !== 'undefined' ? FONT : "'Pretendard Variable', Pretendard, 'Malgun Gothic', sans-serif";
     ctx.save();
     ctx.font = `${weight || '800'} ${fz}px ${ff}`; /*rb*/
     ctx.textAlign = align || 'center';
@@ -3823,7 +3901,12 @@ async function sendRemoteHintToSelectedStudent() {
   };
 
   const QDraw = {
-    rightAngle(ctx, V, P1, P2, sz = 10, color = P.ink) {
+    rightAngle(ctx, V, P1, P2, sz = 10, color = '#334155') {
+      const g = GFX();
+      if (g && g.Geom && g.Geom.drawRightAngle) {
+        g.Geom.drawRightAngle(ctx, V, P1, P2, sz, color);
+        return;
+      }
       const d1 = QMath.dist(V, P1) || 1;
       const d2 = QMath.dist(V, P2) || 1;
       const u1 = { x: (P1.x - V.x) / d1, y: (P1.y - V.y) / d1 };
@@ -3866,17 +3949,19 @@ async function sendRemoteHintToSelectedStudent() {
       ctx.save();
       ctx.translate(m.x, m.y);
       ctx.rotate(ang);
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 1.9;
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
-      for (let i = 0; i < n; i++) {
-        const ox = (i - (n - 1) / 2) * 5.2;
-        ctx.beginPath();
-        ctx.moveTo(ox - 4, -4.2);
-        ctx.lineTo(ox + 2.5, 0);
-        ctx.lineTo(ox - 4, 4.2);
-        ctx.stroke();
+      for (let pass = 0; pass < 2; pass++) {
+        ctx.strokeStyle = pass === 0 ? 'rgba(255,255,255,0.88)' : color;
+        ctx.lineWidth = pass === 0 ? 4.0 : 1.95;
+        for (let i = 0; i < n; i++) {
+          const ox = (i - (n - 1) / 2) * 5.6;
+          ctx.beginPath();
+          ctx.moveTo(ox - 4.2, -4.4);
+          ctx.lineTo(ox + 2.8, 0);
+          ctx.lineTo(ox - 4.2, 4.4);
+          ctx.stroke();
+        }
       }
       ctx.restore();
     },
@@ -3947,10 +4032,30 @@ async function sendRemoteHintToSelectedStudent() {
     vertexLabel(ctx, V, centroid, text, off = 15, color = P.ink) {
       const d = QMath.dist(V, centroid) || 1;
       const ux = (V.x - centroid.x) / d, uy = (V.y - centroid.y) / d;
-      drawHaloStr(ctx, V.x + ux * off, V.y + uy * off, text, 12.2, color, 'center', '800');
+      const lx = V.x + ux * off, ly = V.y + uy * off;
+      const g = GFX();
+      if (g && g.MathText && g.MathText.draw) {
+        g.MathText.draw(ctx, lx, ly, text, {
+          size: 12.8, weight: '700', color: color || P.ink, align: 'center', halo: true, haloWidth: 4.2
+        });
+        return;
+      }
+      drawHaloStr(ctx, lx, ly, text, 12.2, color, 'center', '800');
     },
 
-    dragVertex(ctx, x, y, label, fill = P.primary, textCol = '#ffffff') {
+    dragVertex(ctx, x, y, label, fill = P.primary, textCol = '#ffffff', role = null, isPreview = false) {
+      const g = GFX();
+      if (g && g.UI && g.UI.drawDragHandle) {
+        g.UI.drawDragHandle(QuadGeomLabEngine, ctx, x, y, {
+          color: fill || P.primary,
+          label: label || '',
+          role: role || null,
+          r: 10.2,
+          fontSize: 10.4,
+          textColor: textCol || '#ffffff'
+        }, !!isPreview);
+        return;
+      }
       ctx.save();
       ctx.fillStyle = 'rgba(37, 99, 235, 0.16)';
       ctx.beginPath(); ctx.arc(x, y, 16, 0, Math.PI * 2); ctx.fill();
@@ -4018,6 +4123,7 @@ async function sendRemoteHintToSelectedStudent() {
       }
       this.canvas = canvas;
       this.ctx = canvas.getContext('2d');
+      if (window.RB_GFX && window.RB_GFX.trackEngine) window.RB_GFX.trackEngine(this);
       this.bindResizeObservers(container);
       this.resize();
       return canvas;
@@ -4252,11 +4358,15 @@ async function sendRemoteHintToSelectedStudent() {
 
     mount(code) {
       this.currentCode = code;
+      this._syncedTitleCode = null;
       this.dragTarget = null;
       this.activePointerId = null;
       this.dragOffset = { x: 0, y: 0 };
       this.ensureCanvas();
-      this.setReadout('사각형의 성질 기하 랩');
+      const def = SUBSTEPS_DATA[code];
+      const title = (def && def.lab && def.lab.title) || '사각형의 성질 기하 랩';
+      this.setReadout(title);
+      this._syncedTitleCode = code;
       this.render();
     },
 
@@ -4294,35 +4404,61 @@ async function sendRemoteHintToSelectedStudent() {
       ctx.restore();
     },
 
-    drawHeaderBanner(ctx, x, y, w, title, subtitle) {
-      const subLines = subtitle ? wrapLines(ctx, subtitle, w - 24, `500 11.4px ${FONT}`) : [];
-      const bh = 30 + subLines.length * 15 + 6;
-      fillStrokeBox(ctx, x, y, w, bh, 11, P.bgCard, '#e2e8f0', 1.2);
-      ctx.fillStyle = P.primaryDark;
-      ctx.font = `800 ${rbFontPx(ctx, 12.2)}px ${FONT}`;
-      ctx.textAlign = 'left'; ctx.textBaseline = 'top';
-      ctx.fillText(title || '사각형의 성질 탐구 랩', x + 12, y + 8);
-      if (subLines.length) {
-        ctx.fillStyle = P.sub;
-        ctx.font = `500 ${rbFontPx(ctx, 11.4)}px ${FONT}`;
-        subLines.forEach((ln, i) => ctx.fillText(ln, x + 12, y + 26 + i * 15));
+    drawHeaderBanner(ctx, x, y, w, title, subtitle, isPreview) {
+      if (!isPreview && title && this._syncedTitleCode !== this.currentCode) {
+        this.setReadout(title);
+        this._syncedTitleCode = this.currentCode;
       }
-      return y + bh + 8;
+      const lineText = subtitle || title || '';
+      if (!lineText) return y;
+      const g = GFX();
+      if (g && g.UI && g.UI.drawEyebrow) {
+        ctx.save();
+        const fz = rbFontPx(ctx, 10.4);
+        ctx.font = `600 ${fz}px ${FONT}`;
+        const maxTw = Math.max(100, w - 18);
+        const fullW = ctx.measureText(lineText).width;
+        if (fullW <= maxTw / 0.87) {
+          ctx.restore();
+          return g.UI.drawEyebrow(ctx, x, y, w, lineText, { accent: P.primary, size: 10.4, color: P.muted, gap: 22 });
+        }
+        const lines = rbSplitBalancedLines(ctx, lineText, maxTw);
+        ctx.restore();
+        g.UI.drawEyebrow(ctx, x, y, w, lines[0], { accent: P.primary, size: 10.2, color: P.muted, gap: 19 });
+        if (lines[1]) {
+          g.MathText.draw(ctx, x + 13, y + 25, lines.slice(1).join(' '), {
+            size: 10.2, weight: '600', color: P.muted, align: 'left', maxW: maxTw
+          });
+          return y + 37;
+        }
+        return y + 22;
+      }
+      return y + 22;
     },
 
     drawTabChips(ctx, x, y, w, items, activeIdx, onSelect, isPreview) {
+      const g = GFX();
+      if (g && g.UI && g.UI.drawSegTabs && items.length <= 4) {
+        const nextArea = g.UI.drawSegTabs(this, ctx, { x, y, w, h: isPreview ? 160 : Math.max(220, this.height - y) }, items, activeIdx, onSelect, isPreview);
+        return nextArea.y;
+      }
       let cx = x, cy = y;
-      const h = 28;
+      const h = 30;
       ctx.save(); ctx.font = `700 ${rbFontPx(ctx, 11.2)}px ${FONT}`;
       items.forEach((it, idx) => {
         const lbl = typeof it === 'string' ? it : (it.chipLabel || it.label || `(${idx + 1})`);
-        const tw = Math.min(w, Math.max(58, ctx.measureText(lbl).width + 20));
+        const tw = Math.min(w, Math.max(62, ctx.measureText(lbl).width + 24));
         if (cx + tw > x + w + 1) { cx = x; cy += h + 6; }
         const active = idx === activeIdx;
-        fillStrokeBox(ctx, cx, cy, tw, h, 8, active ? P.primarySoft : P.white, active ? P.primary : P.border, active ? 1.8 : 1.1);
-        drawStr(ctx, cx + tw / 2, cy + h / 2, lbl, 11.2, active ? P.primaryDark : P.sub, 'center', active ? '800' : '600');
-        if (!isPreview) {
-          this.addHit({ x: cx, y: cy, w: tw, h, role: 'tab_chip', onClick: () => onSelect(idx) });
+        if (g && g.UI && g.UI.drawBtn) {
+          g.UI.drawBtn(this, ctx, cx, cy, tw, h, lbl, {
+            active, role: `tab_chip_${idx}`, r: 8.5, size: 11, weight: active ? '700' : '600',
+            onClick: () => onSelect(idx)
+          }, isPreview);
+        } else {
+          fillStrokeBox(ctx, cx, cy, tw, h, 8, active ? P.primarySoft : P.white, active ? P.primary : P.border, active ? 1.8 : 1.1);
+          drawStr(ctx, cx + tw / 2, cy + h / 2, lbl, 11.2, active ? P.primaryDark : P.sub, 'center', active ? '800' : '600');
+          if (!isPreview) this.addHit({ x: cx, y: cy, w: tw, h, role: `tab_chip_${idx}`, onClick: () => onSelect(idx) });
         }
         cx += tw + 6;
       });
@@ -4331,16 +4467,30 @@ async function sendRemoteHintToSelectedStudent() {
     },
 
     drawToggleBar(ctx, x, y, w, buttons, isPreview) {
+      const g = GFX();
       let cx = x, cy = y;
-      const h = 28;
+      const h = 30;
       ctx.save(); ctx.font = `700 ${rbFontPx(ctx, 11.2)}px ${FONT}`;
-      buttons.forEach((btn) => {
-        const tw = Math.min(w, Math.max(72, ctx.measureText(btn.label).width + 22));
+      buttons.forEach((btn, idx) => {
+        const tw = Math.min(w, Math.max(76, ctx.measureText(btn.label).width + 24));
         if (cx + tw > x + w + 1) { cx = x; cy += h + 6; }
-        fillStrokeBox(ctx, cx, cy, tw, h, 8, btn.active ? (btn.bg || P.primarySoft) : P.white, btn.active ? (btn.col || P.primary) : P.border, btn.active ? 1.8 : 1.1);
-        drawStr(ctx, cx + tw / 2, cy + h / 2, btn.label, 11.2, btn.active ? (btn.textCol || P.primaryDark) : P.sub, 'center', btn.active ? '800' : '600');
-        if (!isPreview) {
-          this.addHit({ x: cx, y: cy, w: tw, h, role: btn.role || 'toggle_btn', onClick: btn.onClick });
+        const role = btn.role || `toggle_btn_${idx}`;
+        if (g && g.UI && g.UI.drawBtn) {
+          g.UI.drawBtn(this, ctx, cx, cy, tw, h, btn.label, {
+            active: !!btn.active,
+            role,
+            r: 8.5,
+            size: 11,
+            weight: btn.active ? '700' : '600',
+            bg: btn.active && btn.bg ? btn.bg : undefined,
+            border: btn.active && btn.col ? btn.col : undefined,
+            color: btn.active && btn.textCol ? btn.textCol : undefined,
+            onClick: btn.onClick
+          }, isPreview);
+        } else {
+          fillStrokeBox(ctx, cx, cy, tw, h, 8, btn.active ? (btn.bg || P.primarySoft) : P.white, btn.active ? (btn.col || P.primary) : P.border, btn.active ? 1.8 : 1.1);
+          drawStr(ctx, cx + tw / 2, cy + h / 2, btn.label, 11.2, btn.active ? (btn.textCol || P.primaryDark) : P.sub, 'center', btn.active ? '800' : '600');
+          if (!isPreview) this.addHit({ x: cx, y: cy, w: tw, h, role, onClick: btn.onClick });
         }
         cx += tw + 6;
       });
@@ -4349,8 +4499,9 @@ async function sendRemoteHintToSelectedStudent() {
     },
 
     drawForCode(ctx, code, w, h, isPreview) {
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, w, h);
+      const g = GFX();
+      if (g && g.UI && g.UI.drawPaperBg) g.UI.drawPaperBg(ctx, w, h);
+      else { ctx.fillStyle = '#fafbfc'; ctx.fillRect(0, 0, w, h); }
       const stepDef = SUBSTEPS_DATA[code];
       if (!stepDef || !stepDef.lab) return;
       const lab = stepDef.lab;
@@ -4358,7 +4509,7 @@ async function sendRemoteHintToSelectedStudent() {
 
       const pad = h < 240 ? 6 : 12;
       let curY = pad;
-      if (lab.title && h >= 220) curY = this.drawHeaderBanner(ctx, pad, curY, w - pad * 2, lab.title, lab.subtitle);
+      if ((lab.title || lab.subtitle) && h >= 210) curY = this.drawHeaderBanner(ctx, pad, curY, w - pad * 2, lab.title, lab.subtitle, isPreview);
       const area = { x: pad, y: curY, w: w - pad * 2, h: Math.max(72, h - curY - pad) };
 
       const mode = lab.mode || 'diagram_inspector_lab';
@@ -4378,8 +4529,8 @@ async function sendRemoteHintToSelectedStudent() {
       // --- 0-1: Textbook p.172 Grid Quadrilaterals (가, 나, 다, 라) ---
       if (v === 'grid_quad_names') {
         const showFoot = area.h >= 165;
-        const stageH = Math.max(72, area.h - (showFoot ? 42 : 0));
-        fillStrokeBox(ctx, area.x, area.y, area.w, stageH, 12, '#ffffff', P.border, 1.3);
+        const stageH = Math.max(72, area.h - (showFoot ? 44 : 0));
+        drawStage(ctx, area.x, area.y, area.w, stageH, { dots: false });
 
         // Crisp square grid paper
         const cols = 20, rows = 6;
@@ -4387,7 +4538,7 @@ async function sendRemoteHintToSelectedStudent() {
         const gx0 = area.x + (area.w - cols * cell) / 2;
         const gy0 = area.y + (stageH - rows * cell) / 2;
         ctx.save();
-        ctx.strokeStyle = '#e2e8f0'; ctx.lineWidth = 1;
+        ctx.strokeStyle = '#e6ecf2'; ctx.lineWidth = 1;
         for (let c = 0; c <= cols; c++) {
           ctx.beginPath(); ctx.moveTo(gx0 + c * cell, gy0); ctx.lineTo(gx0 + c * cell, gy0 + rows * cell); ctx.stroke();
         }
@@ -4396,6 +4547,7 @@ async function sendRemoteHintToSelectedStudent() {
         }
         ctx.restore();
 
+        const g = GFX();
         const shapes = [
           { id: '가', pts: [[2, 1], [5, 1], [4, 5], [1, 5]], col: P.primary, tip: '가: 두 쌍의 마주 보는 변이 평행하고 길이가 같음!' },
           { id: '나', pts: [[6, 1], [9, 1], [9, 4], [6, 4]], col: P.emerald, tip: '나: 네 변의 길이가 모두 같고(3칸) 네 각이 모두 직각!' },
@@ -4407,12 +4559,14 @@ async function sendRemoteHintToSelectedStudent() {
         shapes.forEach((sh, idx) => {
           const pxPts = sh.pts.map(([cx, cy]) => ({ x: gx0 + cx * cell, y: gy0 + cy * cell }));
           const active = sel === idx;
-          ctx.fillStyle = active ? `${sh.col}26` : 'rgba(248, 250, 252, 0.75)';
-          ctx.strokeStyle = active ? sh.col : P.ink;
-          ctx.lineWidth = active ? 2.8 : 2;
-          ctx.beginPath();
-          pxPts.forEach((p, pi) => pi === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y));
-          ctx.closePath(); ctx.fill(); ctx.stroke();
+          const role = `grid_shape_${idx}`;
+          const hov = !isPreview && g && g.isHovered && g.isHovered(this, role);
+          drawPoly(ctx, pxPts, {
+            fillTop: active ? `${sh.col}2c` : (hov ? `${sh.col}18` : 'rgba(248, 250, 252, 0.85)'),
+            fillBot: active ? `${sh.col}0e` : 'rgba(241, 245, 249, 0.45)',
+            stroke: active || hov ? sh.col : '#1e293b',
+            lw: active ? 2.6 : 2
+          });
 
           if (active) {
             if (idx === 1 || idx === 3) {
@@ -4439,7 +4593,7 @@ async function sendRemoteHintToSelectedStudent() {
             this.addHit({
               x: Math.min(...xs) - 4, y: Math.min(...ys) - 4,
               w: Math.max(...xs) - Math.min(...xs) + 8, h: Math.max(...ys) - Math.min(...ys) + 8,
-              role: `grid_shape_${idx}`,
+              role,
               onClick: () => { st.highlightIdx = idx; this.setReadout(sh.tip); }
             });
           }
@@ -4447,7 +4601,7 @@ async function sendRemoteHintToSelectedStudent() {
 
         if (showFoot) {
           const cur = shapes[sel];
-          drawFooter(ctx, area, area.y + stageH + 6, 36, P.primarySoft, P.primaryBorder, cur.tip, P.primaryDark, isPreview);
+          drawFooter(ctx, area, area.y + stageH + 8, 36, P.primarySoft, P.primaryBorder, cur.tip, P.primaryDark, isPreview);
         }
         return;
       }
@@ -4464,16 +4618,16 @@ async function sendRemoteHintToSelectedStudent() {
           return;
         }
         const showFoot = subArea.h >= 155;
-        const stageH = Math.max(72, subArea.h - (showFoot ? 40 : 0));
-        fillStrokeBox(ctx, subArea.x, subArea.y, subArea.w, stageH, 12, '#f8fafc', P.border, 1.3);
+        const stageH = Math.max(72, subArea.h - (showFoot ? 42 : 0));
+        drawStage(ctx, subArea.x, subArea.y, subArea.w, stageH, { dots: true });
         const yL = subArea.y + stageH * 0.30, yM = subArea.y + stageH * 0.72;
-        const x1 = subArea.x + 24, x2 = subArea.x + subArea.w - 24;
-        ctx.strokeStyle = P.ink; ctx.lineWidth = 2.2;
+        const x1 = subArea.x + 24, x2 = subArea.x + subArea.w - 28;
+        ctx.strokeStyle = '#1e293b'; ctx.lineWidth = 2.2;
         ctx.beginPath(); ctx.moveTo(x1, yL); ctx.lineTo(x2, yL); ctx.moveTo(x1, yM); ctx.lineTo(x2, yM); ctx.stroke();
-        QDraw.parallelArrows(ctx, { x: x1, y: yL }, { x: x2, y: yL }, 1, P.primary);
-        QDraw.parallelArrows(ctx, { x: x1, y: yM }, { x: x2, y: yM }, 1, P.primary);
-        drawHaloStr(ctx, x2 + 8, yL, 'l', 12, P.ink);
-        drawHaloStr(ctx, x2 + 8, yM, 'm', 12, P.ink);
+        QDraw.parallelArrows(ctx, { x: x1, y: yL }, { x: x2, y: yL }, 1, P.primary, 0.20);
+        QDraw.parallelArrows(ctx, { x: x1, y: yM }, { x: x2, y: yM }, 1, P.primary, 0.20);
+        drawHaloStr(ctx, x2 + 12, yL, 'l', 12.6, P.ink);
+        drawHaloStr(ctx, x2 + 12, yM, 'm', 12.6, P.ink);
 
         if (st.ax == null) st.ax = 0.60;
         const Ptop = { x: subArea.x + st.ax * subArea.w, y: yL };
@@ -4488,10 +4642,10 @@ async function sendRemoteHintToSelectedStudent() {
 
         const deg = Math.round(QMath.angleDeg({ x: x2, y: yM }, Qbot, Ptop));
         const supp = 180 - deg;
-        QDraw.angleArc(ctx, Ptop, { x: x2, y: yL }, extTop, 20, { color: P.rose, label: `${deg}°`, labelOff: 15 });
-        QDraw.angleArc(ctx, Qbot, { x: x2, y: yM }, Ptop, 20, { color: P.primary, label: `${deg}°`, labelOff: 15 });
-        QDraw.angleArc(ctx, Ptop, { x: x1, y: yL }, Qbot, 20, { color: P.emerald, label: `${deg}°(엇각)`, labelOff: 18, fontSize: 10.2 });
-        QDraw.dragVertex(ctx, Ptop.x, Ptop.y, '↔', P.primary, '#ffffff');
+        QDraw.angleArc(ctx, Ptop, { x: x2, y: yL }, extTop, 20, { color: P.rose, fill: 'rgba(225,29,72,0.12)', label: `${deg}°`, labelOff: 15 });
+        QDraw.angleArc(ctx, Qbot, { x: x2, y: yM }, Ptop, 20, { color: P.primary, fill: 'rgba(37,99,235,0.12)', label: `${deg}°`, labelOff: 15 });
+        QDraw.angleArc(ctx, Ptop, { x: x1, y: yL }, Qbot, 20, { color: P.emerald, fill: 'rgba(5,150,105,0.12)', label: `${deg}°(엇각)`, labelOff: 18, fontSize: 10.2 });
+        QDraw.dragVertex(ctx, Ptop.x, Ptop.y, '↔', P.primary, '#ffffff', 'drag_transversal', isPreview);
 
         if (!isPreview) {
           this.addHit({
@@ -4505,7 +4659,7 @@ async function sendRemoteHintToSelectedStudent() {
           });
         }
         if (showFoot) {
-          drawFooter(ctx, subArea, subArea.y + stageH + 6, 34, P.emeraldSoft, P.emeraldBorder, `l // m → 동위각 = ${deg}°, 엇각 = ${deg}°, 동측내각 = ${deg}° + ${supp}° = 180°`, '#065f46', isPreview);
+          drawFooter(ctx, subArea, subArea.y + stageH + 8, 34, P.emeraldSoft, P.emeraldBorder, `l // m → 동위각 = ${deg}°, 엇각 = ${deg}°, 동측내각 = ${deg}° + ${supp}° = 180°`, '#065f46', isPreview);
         }
         return;
       }
@@ -4518,61 +4672,102 @@ async function sendRemoteHintToSelectedStudent() {
         ], st.pageIdx || 0, (i) => { st.pageIdx = i; }, isPreview);
         const availH = Math.max(72, area.y + area.h - cy);
         const showFoot = availH >= 155;
-        const stageH = Math.max(72, availH - (showFoot ? 40 : 0));
-        fillStrokeBox(ctx, area.x, cy, area.w, stageH, 12, '#f8fafc', P.border, 1.3);
+        const stageH = Math.max(72, availH - (showFoot ? 42 : 0));
+        drawStage(ctx, area.x, cy, area.w, stageH, { dots: true });
 
-        const A = { x: area.x + area.w * 0.34, y: cy + stageH * 0.22 };
-        const B = { x: area.x + area.w * 0.18, y: cy + stageH * 0.78 };
-        const C = { x: area.x + area.w * 0.66, y: cy + stageH * 0.78 };
-        const D = { x: area.x + area.w * 0.82, y: cy + stageH * 0.22 };
+        const A = { x: area.x + area.w * 0.38, y: cy + stageH * 0.21 };
+        const B = { x: area.x + area.w * 0.26, y: cy + stageH * 0.69 };
+        const C = { x: area.x + area.w * 0.62, y: cy + stageH * 0.69 };
+        const D = { x: area.x + area.w * 0.74, y: cy + stageH * 0.21 };
         const O = QMath.mid(A, C);
 
         if ((st.pageIdx || 0) === 1) {
-          ctx.fillStyle = 'rgba(37,99,235,0.10)';
-          ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(B.x, B.y); ctx.lineTo(C.x, C.y); ctx.closePath(); ctx.fill();
-          ctx.fillStyle = 'rgba(124,58,237,0.10)';
-          ctx.beginPath(); ctx.moveTo(C.x, C.y); ctx.lineTo(D.x, D.y); ctx.lineTo(A.x, A.y); ctx.closePath(); ctx.fill();
-          ctx.strokeStyle = P.ink; ctx.lineWidth = 2.2;
+          drawPoly(ctx, [A, B, C], { fillTop: 'rgba(37,99,235,0.14)', fillBot: 'rgba(37,99,235,0.04)', stroke: 'transparent', lw: 0 });
+          drawPoly(ctx, [C, D, A], { fillTop: 'rgba(124,58,237,0.14)', fillBot: 'rgba(124,58,237,0.04)', stroke: 'transparent', lw: 0 });
+          ctx.strokeStyle = '#1e293b'; ctx.lineWidth = 2.2; ctx.lineJoin = 'round';
           ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(B.x, B.y); ctx.lineTo(C.x, C.y); ctx.lineTo(D.x, D.y); ctx.closePath(); ctx.stroke();
           ctx.strokeStyle = P.primary; ctx.lineWidth = 2.2;
           ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(C.x, C.y); ctx.stroke();
           QDraw.parallelArrows(ctx, A, B, 1, P.primary); QDraw.parallelArrows(ctx, D, C, 1, P.primary);
           QDraw.parallelArrows(ctx, A, D, 2, P.emerald); QDraw.parallelArrows(ctx, B, C, 2, P.emerald);
-          QDraw.angleArc(ctx, A, B, C, 20, { color: P.rose, mark: 'x' });
-          QDraw.angleArc(ctx, C, D, A, 20, { color: P.rose, mark: 'x' });
-          QDraw.angleArc(ctx, C, A, B, 22, { color: P.primary, mark: 'dot' });
-          QDraw.angleArc(ctx, A, C, D, 22, { color: P.primary, mark: 'dot' });
-          drawHaloStr(ctx, A.x - 13, A.y - 8, 'A'); drawHaloStr(ctx, B.x - 13, B.y + 8, 'B');
-          drawHaloStr(ctx, C.x + 13, C.y + 8, 'C'); drawHaloStr(ctx, D.x + 13, D.y - 8, 'D');
+          QDraw.angleArc(ctx, A, B, C, 20, { color: P.rose, fill: 'rgba(225,29,72,0.10)', mark: 'x' });
+          QDraw.angleArc(ctx, C, D, A, 20, { color: P.rose, fill: 'rgba(225,29,72,0.10)', mark: 'x' });
+          QDraw.angleArc(ctx, C, A, B, 22, { color: P.primary, fill: 'rgba(37,99,235,0.10)', mark: 'dot' });
+          QDraw.angleArc(ctx, A, C, D, 22, { color: P.primary, fill: 'rgba(37,99,235,0.10)', mark: 'dot' });
+          drawHaloStr(ctx, A.x - 14, A.y - 10, 'A', 12.8); drawHaloStr(ctx, B.x - 14, B.y + 8, 'B', 12.8);
+          drawHaloStr(ctx, C.x + 14, C.y + 8, 'C', 12.8); drawHaloStr(ctx, D.x + 14, D.y - 10, 'D', 12.8);
           if (showFoot) {
-            drawFooter(ctx, area, cy + stageH + 6, 34, P.primarySoft, P.primaryBorder, '엇각 ∠BAC=∠DCA, ∠ACB=∠CAD, AC 공통 → △ABC ≡ △CDA (ASA 합동)', P.primaryDark, isPreview);
+            drawFooter(ctx, area, cy + stageH + 8, 34, P.primarySoft, P.primaryBorder, '엇각 ∠BAC=∠DCA, ∠ACB=∠CAD, AC 공통 → △ABC ≡ △CDA (ASA 합동)', P.primaryDark, isPreview);
           }
           return;
         }
 
+        const rawFold = Math.max(0, Math.min(1, Number(st.fold || 0)));
+        const fold = (this.dragTarget || !window.rbMotion)
+          ? rawFold
+          : window.rbMotion.follow('g2_u6_para_fold', rawFold, 620, 'inOutCubic', isPreview);
+
+        // Subtle dashed original ghost outline of △CDA + curved rotation guide arc around O
+        if (fold > 0.04) {
+          ctx.save(); ctx.setLineDash([4, 3]); ctx.strokeStyle = 'rgba(148, 163, 184, 0.55)'; ctx.lineWidth = 1.4;
+          ctx.beginPath(); ctx.moveTo(C.x, C.y); ctx.lineTo(D.x, D.y); ctx.lineTo(A.x, A.y); ctx.stroke(); ctx.restore();
+        }
+        const orbitR = QMath.dist(O, D);
+        const angD0 = Math.atan2(D.y - O.y, D.x - O.x);
+        ctx.save();
+        rrect(ctx, area.x + 1, cy + 1, area.w - 2, stageH - 2, 13);
+        ctx.clip();
+        ctx.setLineDash([4, 4]);
+        ctx.strokeStyle = 'rgba(124, 58, 237, 0.30)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(O.x, O.y, orbitR, angD0, angD0 + Math.PI, false);
+        ctx.stroke();
+        ctx.restore();
+
         // Fixed lower half △ABC
-        ctx.fillStyle = 'rgba(37, 99, 235, 0.14)'; ctx.strokeStyle = P.primary; ctx.lineWidth = 2.2;
-        ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(B.x, B.y); ctx.lineTo(C.x, C.y); ctx.closePath();
-        ctx.fill(); ctx.stroke();
+        drawPoly(ctx, [A, B, C], {
+          fillTop: 'rgba(37, 99, 235, 0.16)',
+          fillBot: 'rgba(37, 99, 235, 0.04)',
+          stroke: P.primary, lw: 2.3
+        });
+        QDraw.parallelArrows(ctx, A, B, 1, P.primary);
+        QDraw.parallelArrows(ctx, B, C, 2, P.emerald);
 
         // Rotating upper half △CDA around midpoint O of AC by fold * 180°
-        const fold = Math.max(0, Math.min(1, Number(st.fold || 0)));
         const theta = fold * Math.PI;
         const rot = (pt) => {
           const rx = pt.x - O.x, ry = pt.y - O.y;
           return { x: O.x + rx * Math.cos(theta) - ry * Math.sin(theta), y: O.y + rx * Math.sin(theta) + ry * Math.cos(theta) };
         };
         const rC = rot(C), rD = rot(D), rA = rot(A);
-        ctx.fillStyle = fold > 0.92 ? 'rgba(5, 150, 105, 0.22)' : 'rgba(124, 58, 237, 0.16)';
-        ctx.strokeStyle = fold > 0.92 ? P.emerald : P.purple; ctx.lineWidth = 2.3;
-        ctx.beginPath(); ctx.moveTo(rC.x, rC.y); ctx.lineTo(rD.x, rD.y); ctx.lineTo(rA.x, rA.y); ctx.closePath();
-        ctx.fill(); ctx.stroke();
+        const docked = fold > 0.92;
+        drawPoly(ctx, [rC, rD, rA], {
+          fillTop: docked ? 'rgba(5, 150, 105, 0.24)' : 'rgba(124, 58, 237, 0.18)',
+          fillBot: docked ? 'rgba(5, 150, 105, 0.06)' : 'rgba(124, 58, 237, 0.05)',
+          stroke: docked ? P.emerald : P.purple, lw: 2.35
+        });
+        if (fold < 0.7) {
+          QDraw.parallelArrows(ctx, rD, rC, 1, P.primary);
+          QDraw.parallelArrows(ctx, rA, rD, 2, P.emerald);
+        }
 
-        drawHaloStr(ctx, A.x - 13, A.y - 8, 'A', 12, P.primaryDark);
-        drawHaloStr(ctx, B.x - 13, B.y + 8, fold > 0.92 ? 'B(D)' : 'B', 12, P.primaryDark);
-        drawHaloStr(ctx, C.x + 13, C.y + 8, 'C', 12, P.primaryDark);
-        QDraw.dragVertex(ctx, rD.x, rD.y, 'D', fold > 0.92 ? P.emerald : P.purple, '#ffffff');
-        if (fold < 0.85) drawHaloStr(ctx, rD.x, rD.y - 20, '← 점 D를 B로 회전 포개기', 10.3, P.purple, 'center', '800');
+        // Crisp diagonal cut line AC + rotation pivot dot O
+        ctx.save(); ctx.setLineDash([5, 3]); ctx.strokeStyle = 'rgba(30, 41, 59, 0.55)'; ctx.lineWidth = 1.6;
+        ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(C.x, C.y); ctx.stroke(); ctx.restore();
+        ctx.fillStyle = P.purple; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(O.x, O.y, 4.8, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        drawHaloStr(ctx, O.x + 13, O.y - 10, 'O', 11.8, P.purple);
+
+        drawHaloStr(ctx, A.x - 14, A.y - 10, 'A', 12.8, P.primaryDark);
+        drawHaloStr(ctx, B.x - 14, B.y + 10, docked ? 'B(D)' : 'B', 12.6, P.primaryDark);
+        drawHaloStr(ctx, C.x + 14, C.y + 10, 'C', 12.8, P.primaryDark);
+        QDraw.dragVertex(ctx, rD.x, rD.y, 'D', docked ? P.emerald : P.purple, '#ffffff', 'drag_fold', isPreview);
+        if (fold < 0.85) {
+          const pillX = Math.max(area.x + 80, Math.min(area.x + area.w - 80, rD.x - 10));
+          const pillY = Math.max(cy + 20, rD.y - 26);
+          drawDragPill(ctx, pillX, pillY, '↻ D를 B로 180° 회전', { color: P.purple, border: 'rgba(124,58,237,0.38)', size: 9.8, h: 22 });
+        }
 
         if (!isPreview) {
           this.addHit({
@@ -4585,12 +4780,25 @@ async function sendRemoteHintToSelectedStudent() {
               if (t > 0.92) t = 1;
               if (t < 0.06) t = 0;
               st.fold = t;
-              this.setReadout(t >= 0.95 ? '★ 180° 회전 완료! △CDA가 △ABC에 완전히 포개어졌습니다 (AD=BC, ∠D=∠B)' : `회전 포개기: ${Math.round(t * 180)}°`);
+              this.setReadout(t >= 0.95 ? '180° 회전 완료! △CDA가 △ABC에 완전히 포개어졌습니다 (AD=BC, ∠D=∠B)' : `회전 포개기: ${Math.round(t * 180)}°`);
             }
           });
         }
+        if (stageH >= 150) {
+          const bx = area.x + 12, by = cy + 10;
+          const g = GFX();
+          if (g && g.UI && g.UI.drawBtn) {
+            g.UI.drawBtn(this, ctx, bx, by, 118, 28, rawFold > 0.5 ? '원래대로 ↺' : '자동 180° 회전 ▶', {
+              active: rawFold <= 0.5, role: 'auto_para_rot', r: 9, size: 10.4,
+              bg: rawFold <= 0.5 ? P.purple : undefined, border: P.purple, color: rawFold <= 0.5 ? '#ffffff' : P.purple,
+              onClick: () => { st.fold = rawFold > 0.5 ? 0 : 1; }
+            }, isPreview);
+          }
+        }
         if (showFoot) {
-          drawFooter(ctx, area, cy + stageH + 6, 34, fold > 0.92 ? P.emeraldSoft : P.purpleSoft, fold > 0.92 ? P.emeraldBorder : P.purpleBorder, fold > 0.92 ? '★ △ABC ≡ △CDA 완전히 포개어짐! 변 BC = 변 AD, ∠B = ∠D 확인!' : '꼭짓점 D를 시계 방향으로 아래쪽 꼭짓점 B까지 끌어 180° 포개어 보세요!', fold > 0.92 ? '#065f46' : P.purple, isPreview);
+          drawFooter(ctx, area, cy + stageH + 8, 34, docked ? P.emeraldSoft : P.purpleSoft, docked ? P.emeraldBorder : P.purpleBorder,
+            docked ? '△ABC ≡ △CDA 완전히 포개어짐! 변 BC = 변 AD, ∠B = ∠D 확인!' : '꼭짓점 D를 시계 방향으로 아래쪽 꼭짓점 B까지 끌어 180° 포개어 보세요!',
+            docked ? '#065f46' : P.purple, isPreview);
         }
         return;
       }
@@ -4598,8 +4806,8 @@ async function sendRemoteHintToSelectedStudent() {
       // --- 2-1: 4-Straw Linkage Parallelogram (교과서 p.178 생각해요) ---
       if (v === 'straw_linkage_lab') {
         const showFoot = area.h >= 165;
-        const stageH = Math.max(72, area.h - (showFoot ? 42 : 0));
-        fillStrokeBox(ctx, area.x, area.y, area.w, stageH, 12, '#f0f9ff', '#bae6fd', 1.3);
+        const stageH = Math.max(72, area.h - (showFoot ? 44 : 0));
+        drawStage(ctx, area.x, area.y, area.w, stageH, { dots: true, bg: '#f6fbff' });
 
         const baseLen = Math.min(area.w * 0.48, 220);
         const sideLen = Math.min(stageH * 0.56, 130);
@@ -4611,6 +4819,8 @@ async function sendRemoteHintToSelectedStudent() {
         const A = { x: B.x + Math.cos(rad) * sideLen, y: B.y - Math.sin(rad) * sideLen };
         const D = { x: C.x + Math.cos(rad) * sideLen, y: C.y - Math.sin(rad) * sideLen };
 
+        drawPoly(ctx, [A, B, C, D], { fillTop: 'rgba(37, 99, 235, 0.08)', fillBot: 'rgba(37, 99, 235, 0.02)', stroke: 'transparent', lw: 0 });
+
         // Draw colored straw tubes (pink long straws AD & BC, sky-blue short straws AB & DC)
         const drawStraw = (p1, p2, fillCol, borderCol, lbl, curve) => {
           ctx.save();
@@ -4618,6 +4828,8 @@ async function sendRemoteHintToSelectedStudent() {
           ctx.beginPath(); ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.stroke();
           ctx.strokeStyle = fillCol; ctx.lineWidth = 6.5;
           ctx.beginPath(); ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.stroke();
+          ctx.strokeStyle = 'rgba(255,255,255,0.45)'; ctx.lineWidth = 1.6;
+          ctx.beginPath(); ctx.moveTo(p1.x, p1.y - 1.5); ctx.lineTo(p2.x, p2.y - 1.5); ctx.stroke();
           ctx.restore();
           QDraw.dimArc(ctx, p1, p2, lbl, curve, borderCol);
         };
@@ -4635,10 +4847,10 @@ async function sendRemoteHintToSelectedStudent() {
         [B, C].forEach((pt, idx) => {
           ctx.fillStyle = '#334155'; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2;
           ctx.beginPath(); ctx.arc(pt.x, pt.y, 6, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-          drawHaloStr(ctx, pt.x + (idx === 0 ? -14 : 14), pt.y + 8, idx === 0 ? 'B' : 'C', 12, P.ink);
+          drawHaloStr(ctx, pt.x + (idx === 0 ? -14 : 14), pt.y + 8, idx === 0 ? 'B' : 'C', 12.6, P.ink);
         });
-        QDraw.dragVertex(ctx, A.x, A.y, 'A', P.primary, '#ffffff');
-        QDraw.dragVertex(ctx, D.x, D.y, 'D', P.rose, '#ffffff');
+        QDraw.dragVertex(ctx, A.x, A.y, 'A', P.primary, '#ffffff', 'drag_A', isPreview);
+        QDraw.dragVertex(ctx, D.x, D.y, 'D', P.rose, '#ffffff', 'drag_D', isPreview);
 
         if (!isPreview) {
           [['A', A, B], ['D', D, C]].forEach(([lbl, pt, pivot]) => {
@@ -4656,7 +4868,7 @@ async function sendRemoteHintToSelectedStudent() {
           });
         }
         if (showFoot) {
-          drawFooter(ctx, area, area.y + stageH + 6, 36, P.emeraldSoft, P.emeraldBorder, `꼭짓점 A나 D를 좌우로 끌어 보세요! 내각(${Math.round(degB)}°)이 변해도 항상 평행사변형!`, '#065f46', isPreview);
+          drawFooter(ctx, area, area.y + stageH + 8, 36, P.emeraldSoft, P.emeraldBorder, `꼭짓점 A나 D를 좌우로 끌어 보세요! 내각(${Math.round(degB)}°)이 변해도 항상 평행사변형!`, '#065f46', isPreview);
         }
         return;
       }
@@ -4670,14 +4882,14 @@ async function sendRemoteHintToSelectedStudent() {
         ], st.pageIdx || 0, (i) => { st.pageIdx = i; }, isPreview);
         const availH = Math.max(72, area.y + area.h - cy);
         const showFoot = availH >= 155;
-        const stageH = Math.max(72, availH - (showFoot ? 40 : 0));
+        const stageH = Math.max(72, availH - (showFoot ? 42 : 0));
         const tab = st.pageIdx || 0;
 
         // Tab 1: Drag A along parallel line l // m -> constant area!
         if (tab === 0) {
-          fillStrokeBox(ctx, area.x, cy, area.w, stageH, 12, '#ffffff', P.border, 1.3);
-          const yL = cy + stageH * 0.24, yM = cy + stageH * 0.78;
-          ctx.strokeStyle = P.ink; ctx.lineWidth = 1.8;
+          drawStage(ctx, area.x, cy, area.w, stageH, { dots: true });
+          const yL = cy + stageH * 0.26, yM = cy + stageH * 0.78;
+          ctx.strokeStyle = '#1e293b'; ctx.lineWidth = 1.8;
           ctx.beginPath(); ctx.moveTo(area.x + 14, yL); ctx.lineTo(area.x + area.w - 14, yL);
           ctx.moveTo(area.x + 14, yM); ctx.lineTo(area.x + area.w - 14, yM); ctx.stroke();
           QDraw.parallelArrows(ctx, { x: area.x + 20, y: yL }, { x: area.x + 70, y: yL }, 1, P.primary);
@@ -4689,21 +4901,18 @@ async function sendRemoteHintToSelectedStudent() {
           if (st.ax == null) st.ax = 0.34;
           const A = { x: area.x + st.ax * area.w, y: yL };
 
-          // Reference △DBC
-          ctx.fillStyle = 'rgba(2, 132, 199, 0.12)'; ctx.strokeStyle = '#0284c7'; ctx.lineWidth = 1.8;
-          ctx.beginPath(); ctx.moveTo(D.x, D.y); ctx.lineTo(B.x, B.y); ctx.lineTo(C.x, C.y); ctx.closePath(); ctx.fill(); ctx.stroke();
-          // Moving △ABC
-          ctx.fillStyle = 'rgba(225, 29, 72, 0.14)'; ctx.strokeStyle = P.rose; ctx.lineWidth = 2.3;
-          ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(B.x, B.y); ctx.lineTo(C.x, C.y); ctx.closePath(); ctx.fill(); ctx.stroke();
+          // Reference △DBC & Moving △ABC
+          drawPoly(ctx, [D, B, C], { fillTop: 'rgba(2, 132, 199, 0.14)', fillBot: 'rgba(2, 132, 199, 0.03)', stroke: '#0284c7', lw: 1.9 });
+          drawPoly(ctx, [A, B, C], { fillTop: 'rgba(225, 29, 72, 0.16)', fillBot: 'rgba(225, 29, 72, 0.04)', stroke: P.rose, lw: 2.3 });
 
           // Height dashed line
           ctx.save(); ctx.setLineDash([4, 3]); ctx.strokeStyle = P.emerald; ctx.lineWidth = 1.6;
           ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(A.x, yM); ctx.stroke(); ctx.restore();
           QDraw.rightAngle(ctx, { x: A.x, y: yM }, { x: A.x, y: A.y }, C, 8, P.emerald);
 
-          drawHaloStr(ctx, B.x, B.y + 13, 'B'); drawHaloStr(ctx, C.x, C.y + 13, 'C'); drawHaloStr(ctx, D.x, D.y - 13, 'D', 12, '#0284c7');
-          QDraw.dragVertex(ctx, A.x, A.y, 'A', P.rose, '#ffffff');
-          drawHaloStr(ctx, A.x, A.y - 19, '← 평행선 l 위 A 끌기 →', 10.2, P.rose);
+          drawHaloStr(ctx, B.x, B.y + 14, 'B', 12.6); drawHaloStr(ctx, C.x, C.y + 14, 'C', 12.6); drawHaloStr(ctx, D.x, D.y - 14, 'D', 12.6, '#0284c7');
+          QDraw.dragVertex(ctx, A.x, A.y, 'A', P.rose, '#ffffff', 'drag_A', isPreview);
+          drawDragPill(ctx, Math.max(area.x + 76, Math.min(area.x + area.w - 76, A.x)), Math.max(cy + 16, A.y - 25), '← 평행선 l 위 A 끌기 →', { color: P.rose, border: 'rgba(225,29,72,0.35)', size: 9.6, h: 21 });
 
           if (!isPreview) {
             this.addHit({
@@ -4716,34 +4925,27 @@ async function sendRemoteHintToSelectedStudent() {
             });
           }
           if (showFoot) {
-            drawFooter(ctx, area, cy + stageH + 6, 34, P.emeraldSoft, P.emeraldBorder, '★ 꼭짓점 A를 평행선 l 위로 끌어도 밑변 BC·높이 h 불변 → △ABC = △DBC!', '#065f46', isPreview);
+            drawFooter(ctx, area, cy + stageH + 8, 34, P.emeraldSoft, P.emeraldBorder, '꼭짓점 A를 평행선 l 위로 끌어도 밑변 BC·높이 h 불변 → △ABC = △DBC!', '#065f46', isPreview);
           }
           return;
         }
 
         // Tab 2: 활동 1 (□ABCD -> △DEC: EB=5, BC=10, h=6 -> 45 cm²)
         if (tab === 1) {
-          fillStrokeBox(ctx, area.x, cy, area.w, stageH, 12, '#f8fafc', P.border, 1.3);
+          drawStage(ctx, area.x, cy, area.w, stageH, { dots: true });
           const E = { x: area.x + area.w * 0.14, y: cy + stageH * 0.78 };
           const B = { x: area.x + area.w * 0.36, y: cy + stageH * 0.78 };
           const C = { x: area.x + area.w * 0.82, y: cy + stageH * 0.78 };
           const D = { x: area.x + area.w * 0.56, y: cy + stageH * 0.24 };
-          // AE // DB -> A = E + (D - B) * 0.85
           const A = { x: E.x + (D.x - B.x) * 1.15, y: E.y + (D.y - B.y) * 1.15 };
           const fold = Math.max(0, Math.min(1, Number(st.fold || 0)));
           const Acur = QMath.lerp(A, E, fold);
 
-          // Fixed △DBC (green)
-          ctx.fillStyle = 'rgba(16, 185, 129, 0.20)'; ctx.strokeStyle = P.emerald; ctx.lineWidth = 2;
-          ctx.beginPath(); ctx.moveTo(D.x, D.y); ctx.lineTo(B.x, B.y); ctx.lineTo(C.x, C.y); ctx.closePath(); ctx.fill(); ctx.stroke();
-          // Sliding △AcurBD (blue)
-          ctx.fillStyle = 'rgba(37, 99, 235, 0.18)'; ctx.strokeStyle = P.primary; ctx.lineWidth = 2.2;
-          ctx.beginPath(); ctx.moveTo(Acur.x, Acur.y); ctx.lineTo(B.x, B.y); ctx.lineTo(D.x, D.y); ctx.closePath(); ctx.fill(); ctx.stroke();
+          drawPoly(ctx, [D, B, C], { fillTop: 'rgba(5, 150, 105, 0.20)', fillBot: 'rgba(5, 150, 105, 0.05)', stroke: P.emerald, lw: 2.1 });
+          drawPoly(ctx, [Acur, B, D], { fillTop: 'rgba(37, 99, 235, 0.20)', fillBot: 'rgba(37, 99, 235, 0.05)', stroke: P.primary, lw: 2.2 });
 
-          // Parallel line AE // DB
           ctx.save(); ctx.setLineDash([4, 3]); ctx.strokeStyle = P.rose; ctx.lineWidth = 1.6;
           ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(E.x, E.y); ctx.stroke(); ctx.restore();
-          // Height from D to BC
           ctx.save(); ctx.setLineDash([3, 3]); ctx.strokeStyle = P.ink; ctx.lineWidth = 1.4;
           ctx.beginPath(); ctx.moveTo(D.x, D.y); ctx.lineTo(D.x, C.y); ctx.stroke(); ctx.restore();
           QDraw.rightAngle(ctx, { x: D.x, y: C.y }, D, C, 8, P.ink);
@@ -4751,9 +4953,9 @@ async function sendRemoteHintToSelectedStudent() {
           QDraw.dimArc(ctx, E, B, '5 cm', 14, P.primaryDark);
           QDraw.dimArc(ctx, B, C, '10 cm', 14, P.emerald);
 
-          drawHaloStr(ctx, D.x, D.y - 13, 'D'); drawHaloStr(ctx, B.x, B.y + 14, 'B');
-          drawHaloStr(ctx, C.x + 12, C.y + 8, 'C'); drawHaloStr(ctx, E.x - 12, E.y + 8, 'E');
-          QDraw.dragVertex(ctx, Acur.x, Acur.y, fold > 0.9 ? 'E' : 'A', P.rose, '#ffffff');
+          drawHaloStr(ctx, D.x, D.y - 13, 'D', 12.6); drawHaloStr(ctx, B.x, B.y + 14, 'B', 12.6);
+          drawHaloStr(ctx, C.x + 12, C.y + 8, 'C', 12.6); drawHaloStr(ctx, E.x - 12, E.y + 8, 'E', 12.6);
+          QDraw.dragVertex(ctx, Acur.x, Acur.y, fold > 0.9 ? 'E' : 'A', P.rose, '#ffffff', 'drag_A_to_E', isPreview);
 
           if (!isPreview) {
             this.addHit({
@@ -4763,37 +4965,37 @@ async function sendRemoteHintToSelectedStudent() {
                 const d2 = Math.max(100, vx * vx + vy * vy);
                 const t = Math.max(0, Math.min(1, ((mx - A.x) * vx + (my - A.y) * vy) / d2));
                 st.fold = t > 0.9 ? 1 : (t < 0.08 ? 0 : t);
-                this.setReadout(st.fold > 0.9 ? '★ △ABD → △EBD 변환 완료! □ABCD = △DEC (밑변 15 cm, 높이 6 cm)!' : `등적변형 진행: ${Math.round(st.fold * 100)}%`);
+                this.setReadout(st.fold > 0.9 ? '△ABD → △EBD 변환 완료! □ABCD = △DEC (밑변 15 cm, 높이 6 cm)!' : `등적변형 진행: ${Math.round(st.fold * 100)}%`);
               }
             });
           }
           if (showFoot) {
-            drawFooter(ctx, area, cy + stageH + 6, 34, fold > 0.9 ? P.emeraldSoft : P.amberSoft, fold > 0.9 ? P.emeraldBorder : P.amberBorder, fold > 0.9 ? '★ □ABCD와 넓이가 같은 △DEC 완성! 밑변 15 cm × 높이 6 cm ÷ 2!' : '꼭짓점 A를 평행선(빨간 점선)을 따라 점 E까지 직접 끌어 보세요!', fold > 0.9 ? '#065f46' : '#92400e', isPreview);
+            drawFooter(ctx, area, cy + stageH + 8, 34, fold > 0.9 ? P.emeraldSoft : P.amberSoft, fold > 0.9 ? P.emeraldBorder : P.amberBorder,
+              fold > 0.9 ? '□ABCD와 넓이가 같은 △DEC 완성! 밑변 15 cm × 높이 6 cm ÷ 2!' : '꼭짓점 A를 평행선(빨간 점선)을 따라 점 E까지 직접 끌어 보세요!',
+              fold > 0.9 ? '#065f46' : '#92400e', isPreview);
           }
           return;
         }
 
         // Tab 3: 활동 2 (Two Vegetable Farms with Bent Boundary A-B-C Straightened via DE // AC!)
-        fillStrokeBox(ctx, area.x, cy, area.w, stageH, 12, '#ecfccb', '#84cc16', 1.4);
+        drawStage(ctx, area.x, cy, area.w, stageH, { dots: false, bg: '#f6fce9', border: 'rgba(132,204,22,0.45)' });
         const fx = area.x + 16, fy0 = cy + 14, fw = area.w - 32, fh = stageH - 28;
         const A = { x: fx + fw * 0.56, y: fy0 };
         const C = { x: fx + fw * 0.62, y: fy0 + fh };
         const B0 = { x: fx + fw * 0.42, y: fy0 + fh * 0.56 };
-        // Line through B0 parallel to AC meets top edge at D and bottom edge at E
         const slopeX = (C.x - A.x) / Math.max(1, C.y - A.y);
         const D = { x: B0.x + slopeX * (fy0 - B0.y), y: fy0 };
         const E = { x: B0.x + slopeX * (fy0 + fh - B0.y), y: fy0 + fh };
         const tB = st.val != null ? st.val : 0.56;
         const Bcur = QMath.lerp(D, E, tB);
 
-        // Left cabbage farm (soft green soil) & Right carrot farm (warm tan soil)
-        ctx.fillStyle = '#d9f99d';
+        // Left cabbage farm (soft sage) & Right carrot farm (warm sand)
+        ctx.fillStyle = '#dcfce7';
         ctx.beginPath(); ctx.moveTo(fx, fy0); ctx.lineTo(A.x, A.y); ctx.lineTo(Bcur.x, Bcur.y); ctx.lineTo(C.x, C.y); ctx.lineTo(fx, fy0 + fh); ctx.closePath(); ctx.fill();
         ctx.fillStyle = '#fef3c7';
         ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(fx + fw, fy0); ctx.lineTo(fx + fw, fy0 + fh); ctx.lineTo(C.x, C.y); ctx.lineTo(Bcur.x, Bcur.y); ctx.closePath(); ctx.fill();
-        ctx.strokeStyle = '#65a30d'; ctx.lineWidth = 2; ctx.strokeRect(fx, fy0, fw, fh);
+        ctx.strokeStyle = '#65a30d'; ctx.lineWidth = 1.8; ctx.strokeRect(fx, fy0, fw, fh);
 
-        // Farm crop icons
         for (let r = 0; r < 3; r++) {
           ctx.fillStyle = '#16a34a'; ctx.beginPath(); ctx.arc(fx + fw * 0.16, fy0 + fh * (0.24 + r * 0.26), 6, 0, Math.PI * 2); ctx.fill();
           ctx.fillStyle = '#f97316'; ctx.beginPath(); ctx.arc(fx + fw * 0.84, fy0 + fh * (0.24 + r * 0.26), 5.5, 0, Math.PI * 2); ctx.fill();
@@ -4801,17 +5003,15 @@ async function sendRemoteHintToSelectedStudent() {
         drawHaloStr(ctx, fx + fw * 0.17, fy0 + fh * 0.10, '왼쪽 배추밭', 10.2, '#15803d');
         drawHaloStr(ctx, fx + fw * 0.83, fy0 + fh * 0.10, '오른쪽 당근밭', 10.2, '#c2410c');
 
-        // Dashed AC and parallel line DE
         ctx.save(); ctx.setLineDash([4, 3]); ctx.strokeStyle = P.primary; ctx.lineWidth = 1.6;
         ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(C.x, C.y); ctx.moveTo(D.x, D.y); ctx.lineTo(E.x, E.y); ctx.stroke(); ctx.restore();
 
-        // Current boundary A - Bcur - C
         ctx.strokeStyle = P.rose; ctx.lineWidth = 3;
         ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(Bcur.x, Bcur.y); ctx.lineTo(C.x, C.y); ctx.stroke();
 
         drawHaloStr(ctx, A.x + 12, A.y + 8, 'A'); drawHaloStr(ctx, C.x + 12, C.y - 8, 'C');
-        drawHaloStr(ctx, D.x - 12, D.y + 8, 'D', 11.5, P.primaryDark); drawHaloStr(ctx, E.x - 12, E.y - 8, 'E', 11.5, P.primaryDark);
-        QDraw.dragVertex(ctx, Bcur.x, Bcur.y, 'B', P.rose, '#ffffff');
+        drawHaloStr(ctx, D.x - 12, D.y + 8, 'D', 11.8, P.primaryDark); drawHaloStr(ctx, E.x - 12, E.y - 8, 'E', 11.8, P.primaryDark);
+        QDraw.dragVertex(ctx, Bcur.x, Bcur.y, 'B', P.rose, '#ffffff', 'drag_farm_B', isPreview);
 
         const isStraight = tB <= 0.05 || tB >= 0.95;
         if (!isPreview) {
@@ -4822,12 +5022,14 @@ async function sendRemoteHintToSelectedStudent() {
               if (nt < 0.08) nt = 0;
               if (nt > 0.92) nt = 1;
               st.val = nt;
-              this.setReadout(nt === 0 ? '★ 점 B→D 이동 완료! 새 일직선 경계 DC (두 밭 넓이 100% 보존!)' : (nt === 1 ? '★ 점 B→E 이동 완료! 새 일직선 경계 AE (두 밭 넓이 100% 보존!)' : '점 B를 평행선 DE 위끝(D)이나 아래끝(E)까지 끌어 보세요!'));
+              this.setReadout(nt === 0 ? '점 B→D 이동 완료! 새 일직선 경계 DC (두 밭 넓이 100% 보존!)' : (nt === 1 ? '점 B→E 이동 완료! 새 일직선 경계 AE (두 밭 넓이 100% 보존!)' : '점 B를 평행선 DE 위끝(D)이나 아래끝(E)까지 끌어 보세요!'));
             }
           });
         }
         if (showFoot) {
-          drawFooter(ctx, area, cy + stageH + 6, 34, isStraight ? P.emeraldSoft : P.amberSoft, isStraight ? P.emeraldBorder : P.amberBorder, isStraight ? `★ 넓이 변화 0%! 일직선 경계선 ${tB <= 0.05 ? 'DC' : 'AE'} 완성 (△BCA = △${tB <= 0.05 ? 'DCA' : 'ECA'})!` : '점 B를 파란 평행선 DE를 따라 위쪽 D나 아래쪽 E로 끌어 경계선을 일직선으로 만드세요!', isStraight ? '#065f46' : '#92400e', isPreview);
+          drawFooter(ctx, area, cy + stageH + 8, 34, isStraight ? P.emeraldSoft : P.amberSoft, isStraight ? P.emeraldBorder : P.amberBorder,
+            isStraight ? `넓이 변화 0%! 일직선 경계선 ${tB <= 0.05 ? 'DC' : 'AE'} 완성 (△BCA = △${tB <= 0.05 ? 'DCA' : 'ECA'})!` : '점 B를 파란 평행선 DE를 따라 위쪽 D나 아래쪽 E로 끌어 경계선을 일직선으로 만드세요!',
+            isStraight ? '#065f46' : '#92400e', isPreview);
         }
         return;
       }
@@ -4835,8 +5037,8 @@ async function sendRemoteHintToSelectedStudent() {
       // --- 3-1: Digital Art Museum Wide Rectangular Monitor (Drag Corner D!) ---
       if (v === 'rect_monitor_lab') {
         const showFoot = area.h >= 165;
-        const stageH = Math.max(72, area.h - (showFoot ? 42 : 0));
-        fillStrokeBox(ctx, area.x, area.y, area.w, stageH, 12, '#f1f5f9', P.border, 1.3);
+        const stageH = Math.max(72, area.h - (showFoot ? 44 : 0));
+        drawStage(ctx, area.x, area.y, area.w, stageH, { dots: true });
 
         const B = { x: area.x + area.w * 0.16, y: area.y + stageH * 0.80 };
         if (st.ax == null) { st.ax = 0.82; st.ay = 0.22; }
@@ -4846,34 +5048,73 @@ async function sendRemoteHintToSelectedStudent() {
         const O = QMath.mid(A, C);
         const rw = C.x - B.x, rh = B.y - A.y;
 
-        // Monitor bezel & museum landscape art inside
-        fillStrokeBox(ctx, A.x - 6, A.y - 6, rw + 12, rh + 12, 8, '#1e293b', '#0f172a', 2);
+        // Soft gallery wall contact shadow beneath monitor
+        const g = GFX();
+        if (g && g.Art && g.Art.groundShadow) {
+          g.Art.groundShadow(ctx, (B.x + C.x) / 2, B.y + 18, rw * 0.48, 8, 0.14);
+        }
+
+        // Sleek architectural gallery display bezel
+        ctx.save();
+        ctx.shadowColor = 'rgba(15, 23, 42, 0.14)'; ctx.shadowBlur = 16; ctx.shadowOffsetY = 6;
+        fillStrokeBox(ctx, A.x - 8, A.y - 8, rw + 16, rh + 16, 11, '#1e293b', '#0f172a', 1.6);
+        ctx.restore();
+        rrect(ctx, A.x - 6.5, A.y - 6.5, rw + 13, rh + 13, 9.5);
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)'; ctx.lineWidth = 1; ctx.stroke();
+
+        // Editorial Digital-Art Landscape inside the monitor screen
         ctx.save(); ctx.beginPath(); ctx.rect(A.x, A.y, rw, rh); ctx.clip();
         const sky = ctx.createLinearGradient(0, A.y, 0, B.y);
-        sky.addColorStop(0, '#dbeafe'); sky.addColorStop(1, '#f8fafc');
+        sky.addColorStop(0, '#c7e0fe');
+        sky.addColorStop(0.55, '#eef6ff');
+        sky.addColorStop(1, '#fff8eb');
         ctx.fillStyle = sky; ctx.fillRect(A.x, A.y, rw, rh);
-        // Stylized ink mountain art
-        ctx.fillStyle = '#93c5fd';
-        ctx.beginPath(); ctx.moveTo(A.x, B.y); ctx.lineTo(A.x + rw * 0.30, A.y + rh * 0.36); ctx.lineTo(A.x + rw * 0.58, B.y); ctx.closePath(); ctx.fill();
-        ctx.fillStyle = '#60a5fa';
-        ctx.beginPath(); ctx.moveTo(A.x + rw * 0.36, B.y); ctx.lineTo(A.x + rw * 0.72, A.y + rh * 0.28); ctx.lineTo(C.x, B.y); ctx.closePath(); ctx.fill();
+
+        // Warm atmospheric sun glow
+        const sunX = A.x + rw * 0.78, sunY = A.y + rh * 0.28;
+        const sunG = ctx.createRadialGradient(sunX, sunY, 3, sunX, sunY, Math.min(rw, rh) * 0.26);
+        sunG.addColorStop(0, 'rgba(254, 243, 199, 0.95)');
+        sunG.addColorStop(0.45, 'rgba(253, 230, 138, 0.35)');
+        sunG.addColorStop(1, 'rgba(253, 230, 138, 0)');
+        ctx.fillStyle = sunG;
+        ctx.beginPath(); ctx.arc(sunX, sunY, Math.min(rw, rh) * 0.26, 0, Math.PI * 2); ctx.fill();
+
+        // Layered atmospheric indigo/cobalt ink mountains
+        ctx.fillStyle = 'rgba(147, 197, 253, 0.55)';
+        ctx.beginPath(); ctx.moveTo(A.x - 10, B.y); ctx.lineTo(A.x + rw * 0.22, A.y + rh * 0.38); ctx.lineTo(A.x + rw * 0.52, B.y); ctx.closePath(); ctx.fill();
+        const mG1 = ctx.createLinearGradient(0, A.y + rh * 0.26, 0, B.y);
+        mG1.addColorStop(0, 'rgba(96, 165, 250, 0.62)'); mG1.addColorStop(1, 'rgba(59, 130, 246, 0.22)');
+        ctx.fillStyle = mG1;
+        ctx.beginPath(); ctx.moveTo(A.x + rw * 0.30, B.y); ctx.lineTo(A.x + rw * 0.66, A.y + rh * 0.28); ctx.lineTo(C.x + 10, B.y); ctx.closePath(); ctx.fill();
+        const mG2 = ctx.createLinearGradient(0, A.y + rh * 0.52, 0, B.y);
+        mG2.addColorStop(0, 'rgba(37, 99, 235, 0.34)'); mG2.addColorStop(1, 'rgba(30, 64, 175, 0.10)');
+        ctx.fillStyle = mG2;
+        ctx.beginPath(); ctx.moveTo(A.x, B.y); ctx.quadraticCurveTo(A.x + rw * 0.25, A.y + rh * 0.56, A.x + rw * 0.55, A.y + rh * 0.72); ctx.quadraticCurveTo(A.x + rw * 0.80, A.y + rh * 0.82, C.x, A.y + rh * 0.66); ctx.lineTo(C.x, B.y); ctx.closePath(); ctx.fill();
         ctx.restore();
 
-        // Diagonals AC & BD
-        ctx.strokeStyle = '#e11d48'; ctx.lineWidth = 2.2;
+        // Crisp rectangle outline & diagonals AC, BD
+        ctx.strokeStyle = '#1e293b'; ctx.lineWidth = 1.6;
+        ctx.strokeRect(A.x, A.y, rw, rh);
+        ctx.strokeStyle = P.rose; ctx.lineWidth = 2.3;
         ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(C.x, C.y); ctx.stroke();
-        ctx.strokeStyle = '#2563eb'; ctx.lineWidth = 2.2;
+        ctx.strokeStyle = P.primary; ctx.lineWidth = 2.3;
         ctx.beginPath(); ctx.moveTo(B.x, B.y); ctx.lineTo(D.x, D.y); ctx.stroke();
-        QDraw.rightAngle(ctx, B, A, C, 10, '#0f172a');
-        QDraw.rightAngle(ctx, C, B, D, 10, '#0f172a');
+
+        // Equal half-diagonal tick marks & tinted right angles
+        QDraw.tickMarks(ctx, O, A, 1, P.rose, 1.8); QDraw.tickMarks(ctx, O, C, 1, P.rose, 1.8);
+        QDraw.tickMarks(ctx, O, B, 1, P.primary, 1.8); QDraw.tickMarks(ctx, O, D, 1, P.primary, 1.8);
+        QDraw.rightAngle(ctx, B, A, C, 11, '#1e293b');
+        QDraw.rightAngle(ctx, C, B, D, 11, '#1e293b');
 
         const diagCm = (QMath.dist(A, C) * 1.4).toFixed(1);
         const halfCm = (Number(diagCm) / 2).toFixed(1);
-        ctx.fillStyle = '#0f172a'; ctx.beginPath(); ctx.arc(O.x, O.y, 4.5, 0, Math.PI * 2); ctx.fill();
-        drawHaloStr(ctx, O.x, O.y - 14, 'O', 11.5, P.ink);
-        drawHaloStr(ctx, A.x - 14, A.y - 10, 'A'); drawHaloStr(ctx, B.x - 14, B.y + 12, 'B');
-        drawHaloStr(ctx, C.x + 14, C.y + 12, 'C');
-        QDraw.dragVertex(ctx, D.x, D.y, 'D', P.rose, '#ffffff');
+        ctx.fillStyle = P.ink; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(O.x, O.y, 4.8, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        drawHaloStr(ctx, O.x, O.y - 16, 'O', 12.2, P.ink);
+        drawHaloStr(ctx, A.x - 16, A.y - 10, 'A', 12.8); drawHaloStr(ctx, B.x - 16, B.y + 12, 'B', 12.8);
+        drawHaloStr(ctx, C.x + 16, C.y + 12, 'C', 12.8);
+        QDraw.dragVertex(ctx, D.x, D.y, 'D', P.rose, '#ffffff', 'drag_D', isPreview);
+        drawDragPill(ctx, Math.min(area.x + area.w - 48, D.x), Math.max(area.y + 16, D.y - 26), '⤢ 크기 조절', { color: P.rose, border: 'rgba(225,29,72,0.36)', size: 9.6, h: 21 });
 
         if (!isPreview) {
           this.addHit({
@@ -4889,7 +5130,7 @@ async function sendRemoteHintToSelectedStudent() {
           });
         }
         if (showFoot) {
-          drawFooter(ctx, area, area.y + stageH + 6, 36, P.primarySoft, P.primaryBorder, `AC = BD = ${diagCm} cm (OA = OB = OC = OD = ${halfCm} cm) — 두 대각선 길이 항상 동일!`, P.primaryDark, isPreview);
+          drawFooter(ctx, area, area.y + stageH + 8, 36, P.primarySoft, P.primaryBorder, `AC = BD = ${diagCm} cm (OA = OB = OC = OD = ${halfCm} cm) — 두 대각선 길이 항상 동일!`, P.primaryDark, isPreview);
         }
         return;
       }
@@ -4902,8 +5143,8 @@ async function sendRemoteHintToSelectedStudent() {
         ], st.pageIdx || 0, (i) => { st.pageIdx = i; }, isPreview);
         const availH = Math.max(72, area.y + area.h - cy);
         const showFoot = availH >= 155;
-        const stageH = Math.max(72, availH - (showFoot ? 40 : 0));
-        fillStrokeBox(ctx, area.x, cy, area.w, stageH, 12, '#ffffff', P.border, 1.3);
+        const stageH = Math.max(72, availH - (showFoot ? 42 : 0));
+        drawStage(ctx, area.x, cy, area.w, stageH, { dots: true });
 
         const O = { x: area.x + area.w * 0.50, y: cy + stageH * 0.50 };
         if (st.ax == null) { st.ax = 0.78; st.ay = 0.20; }
@@ -4916,10 +5157,11 @@ async function sendRemoteHintToSelectedStudent() {
         const B = { x: O.x - rx, y: O.y };
         const D = { x: O.x + rx, y: O.y };
 
-        ctx.fillStyle = isKite ? 'rgba(225, 29, 72, 0.08)' : 'rgba(5, 150, 105, 0.10)';
-        ctx.strokeStyle = isKite ? P.rose : P.ink; ctx.lineWidth = 2.3;
-        ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(B.x, B.y); ctx.lineTo(C.x, C.y); ctx.lineTo(D.x, D.y); ctx.closePath();
-        ctx.fill(); ctx.stroke();
+        drawPoly(ctx, [A, B, C, D], {
+          fillTop: isKite ? 'rgba(225, 29, 72, 0.12)' : 'rgba(5, 150, 105, 0.13)',
+          fillBot: isKite ? 'rgba(225, 29, 72, 0.03)' : 'rgba(5, 150, 105, 0.03)',
+          stroke: isKite ? P.rose : '#1e293b', lw: 2.3
+        });
 
         ctx.strokeStyle = P.primary; ctx.lineWidth = 1.9;
         ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(C.x, C.y); ctx.stroke();
@@ -4935,9 +5177,9 @@ async function sendRemoteHintToSelectedStudent() {
           QDraw.dimArc(ctx, A, D, `AD=${sAB}`, -12, P.rose);
           QDraw.dimArc(ctx, C, D, `CD=${sBC}`, 12, P.primaryDark);
         }
-        drawHaloStr(ctx, B.x - 14, B.y, 'B'); drawHaloStr(ctx, C.x, C.y + 14, 'C'); drawHaloStr(ctx, O.x - 12, O.y + 13, 'O');
-        QDraw.dragVertex(ctx, A.x, A.y, 'A', P.primary, '#ffffff');
-        QDraw.dragVertex(ctx, D.x, D.y, 'D', P.emerald, '#ffffff');
+        drawHaloStr(ctx, B.x - 14, B.y, 'B', 12.6); drawHaloStr(ctx, C.x, C.y + 15, 'C', 12.6); drawHaloStr(ctx, O.x - 12, O.y + 13, 'O', 12);
+        QDraw.dragVertex(ctx, A.x, A.y, 'A', P.primary, '#ffffff', 'drag_A', isPreview);
+        QDraw.dragVertex(ctx, D.x, D.y, 'D', P.emerald, '#ffffff', 'drag_D', isPreview);
 
         if (!isPreview) {
           this.addHit({
@@ -4958,7 +5200,7 @@ async function sendRemoteHintToSelectedStudent() {
           });
         }
         if (showFoot) {
-          drawFooter(ctx, area, cy + stageH + 6, 34, isKite ? P.roseSoft : P.emeraldSoft, isKite ? P.roseBorder : P.emeraldBorder, isKite ? `반례(연 모양): AC ⊥ BD이지만 AD=${sAB} ≠ CD=${sBC} → 마름모가 아님!` : `마름모: 네 변 모두 ${sAB}, 대각선 교각 ∠AOB = 90° (수직이등분)!`, isKite ? P.rose : '#065f46', isPreview);
+          drawFooter(ctx, area, cy + stageH + 8, 34, isKite ? P.roseSoft : P.emeraldSoft, isKite ? P.roseBorder : P.emeraldBorder, isKite ? `반례(연 모양): AC ⊥ BD이지만 AD=${sAB} ≠ CD=${sBC} → 마름모가 아님!` : `마름모: 네 변 모두 ${sAB}, 대각선 교각 ∠AOB = 90° (수직이등분)!`, isKite ? P.rose : '#065f46', isPreview);
         }
         return;
       }
@@ -4966,8 +5208,8 @@ async function sendRemoteHintToSelectedStudent() {
       // --- 3-5: Dynamic Square Diagonal Lab (Drag Corner D radially) ---
       if (v === 'square_diag_lab') {
         const showFoot = area.h >= 165;
-        const stageH = Math.max(72, area.h - (showFoot ? 42 : 0));
-        fillStrokeBox(ctx, area.x, area.y, area.w, stageH, 12, '#ffffff', P.border, 1.3);
+        const stageH = Math.max(72, area.h - (showFoot ? 44 : 0));
+        drawStage(ctx, area.x, area.y, area.w, stageH, { dots: true });
 
         const O = { x: area.x + area.w * 0.50, y: area.y + stageH * 0.50 };
         const maxHalf = Math.min(area.w, stageH) * 0.36;
@@ -4978,20 +5220,18 @@ async function sendRemoteHintToSelectedStudent() {
         const C = { x: O.x + half, y: O.y + half };
         const D = { x: O.x + half, y: O.y - half };
 
-        ctx.fillStyle = 'rgba(37, 99, 235, 0.09)'; ctx.strokeStyle = P.ink; ctx.lineWidth = 2.3;
-        ctx.strokeRect(A.x, A.y, half * 2, half * 2);
-        ctx.fillRect(A.x, A.y, half * 2, half * 2);
+        drawPoly(ctx, [A, B, C, D], { fillTop: 'rgba(37, 99, 235, 0.12)', fillBot: 'rgba(37, 99, 235, 0.03)', stroke: '#1e293b', lw: 2.3 });
         [[A, B], [B, C], [C, D], [D, A]].forEach(([p1, p2]) => QDraw.tickMarks(ctx, p1, p2, 1, P.emerald));
         ctx.strokeStyle = P.primary; ctx.lineWidth = 2;
         ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(C.x, C.y); ctx.moveTo(B.x, B.y); ctx.lineTo(D.x, D.y); ctx.stroke();
         QDraw.rightAngle(ctx, O, B, C, 9, P.rose);
-        QDraw.rightAngle(ctx, B, A, C, 9, P.ink);
+        QDraw.rightAngle(ctx, B, A, C, 9, '#1e293b');
 
         const oaCm = (QMath.dist(O, A) / 28).toFixed(1);
         QDraw.dimArc(ctx, A, O, `OA=${oaCm}`, -12, P.primaryDark);
-        drawHaloStr(ctx, A.x - 13, A.y - 8, 'A'); drawHaloStr(ctx, B.x - 13, B.y + 8, 'B');
-        drawHaloStr(ctx, C.x + 13, C.y + 8, 'C'); drawHaloStr(ctx, O.x, O.y - 14, 'O');
-        QDraw.dragVertex(ctx, D.x, D.y, 'D', P.primary, '#ffffff');
+        drawHaloStr(ctx, A.x - 14, A.y - 8, 'A', 12.6); drawHaloStr(ctx, B.x - 14, B.y + 8, 'B', 12.6);
+        drawHaloStr(ctx, C.x + 14, C.y + 8, 'C', 12.6); drawHaloStr(ctx, O.x, O.y - 14, 'O', 12.2);
+        QDraw.dragVertex(ctx, D.x, D.y, 'D', P.primary, '#ffffff', 'drag_D', isPreview);
 
         if (!isPreview) {
           this.addHit({
@@ -5005,7 +5245,7 @@ async function sendRemoteHintToSelectedStudent() {
           });
         }
         if (showFoot) {
-          drawFooter(ctx, area, area.y + stageH + 6, 36, P.emeraldSoft, P.emeraldBorder, `정사각형: 두 대각선 길이 같고(AC=BD=${(oaCm * 2).toFixed(1)}) 서로 수직이등분!`, '#065f46', isPreview);
+          drawFooter(ctx, area, area.y + stageH + 8, 36, P.emeraldSoft, P.emeraldBorder, `정사각형: 두 대각선 길이 같고(AC=BD=${(oaCm * 2).toFixed(1)}) 서로 수직이등분!`, '#065f46', isPreview);
         }
         return;
       }
@@ -5018,8 +5258,8 @@ async function sendRemoteHintToSelectedStudent() {
         ], isPreview);
         const availH = Math.max(72, area.y + area.h - cy);
         const showFoot = availH >= 155;
-        const stageH = Math.max(72, availH - (showFoot ? 40 : 0));
-        fillStrokeBox(ctx, area.x, cy, area.w, stageH, 12, '#ffffff', P.border, 1.3);
+        const stageH = Math.max(72, availH - (showFoot ? 42 : 0));
+        drawStage(ctx, area.x, cy, area.w, stageH, { dots: true });
 
         const midX = area.x + area.w * 0.50;
         const baseY = cy + stageH * 0.78;
@@ -5033,9 +5273,7 @@ async function sendRemoteHintToSelectedStudent() {
         const D = { x: midX + topHalf, y: topY };
         const E = { x: B.x + (D.x - A.x), y: baseY };
 
-        ctx.fillStyle = 'rgba(37, 99, 235, 0.08)'; ctx.strokeStyle = P.ink; ctx.lineWidth = 2.3;
-        ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(B.x, B.y); ctx.lineTo(C.x, C.y); ctx.lineTo(D.x, D.y); ctx.closePath();
-        ctx.fill(); ctx.stroke();
+        drawPoly(ctx, [A, B, C, D], { fillTop: 'rgba(37, 99, 235, 0.11)', fillBot: 'rgba(37, 99, 235, 0.03)', stroke: '#1e293b', lw: 2.3 });
         QDraw.parallelArrows(ctx, A, D, 1, P.primary); QDraw.parallelArrows(ctx, B, C, 1, P.primary);
         QDraw.tickMarks(ctx, A, B, 2, P.rose); QDraw.tickMarks(ctx, D, C, 2, P.rose);
 
@@ -5047,15 +5285,15 @@ async function sendRemoteHintToSelectedStudent() {
           ctx.strokeStyle = P.amber; ctx.lineWidth = 2.2;
           ctx.beginPath(); ctx.moveTo(D.x, D.y); ctx.lineTo(E.x, E.y); ctx.stroke();
           QDraw.tickMarks(ctx, D, E, 2, P.amber);
-          drawHaloStr(ctx, E.x, E.y + 14, 'E', 12, P.amber);
+          drawHaloStr(ctx, E.x, E.y + 14, 'E', 12.2, P.amber);
         }
         if (st.showDiag) {
           ctx.strokeStyle = P.emerald; ctx.lineWidth = 1.9;
           ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(C.x, C.y); ctx.moveTo(D.x, D.y); ctx.lineTo(B.x, B.y); ctx.stroke();
         }
         const legL = (QMath.dist(A, B) / 20).toFixed(1), diagL = (QMath.dist(A, C) / 20).toFixed(1);
-        drawHaloStr(ctx, A.x - 13, A.y - 8, 'A'); drawHaloStr(ctx, B.x - 13, B.y + 8, 'B'); drawHaloStr(ctx, C.x + 13, C.y + 8, 'C');
-        QDraw.dragVertex(ctx, D.x, D.y, 'D', P.primary, '#ffffff');
+        drawHaloStr(ctx, A.x - 14, A.y - 8, 'A', 12.6); drawHaloStr(ctx, B.x - 14, B.y + 8, 'B', 12.6); drawHaloStr(ctx, C.x + 14, C.y + 8, 'C', 12.6);
+        QDraw.dragVertex(ctx, D.x, D.y, 'D', P.primary, '#ffffff', 'drag_D', isPreview);
 
         if (!isPreview) {
           this.addHit({
@@ -5071,7 +5309,7 @@ async function sendRemoteHintToSelectedStudent() {
           });
         }
         if (showFoot) {
-          drawFooter(ctx, area, cy + stageH + 6, 34, P.emeraldSoft, P.emeraldBorder, `항상 AB = DC = ${legL}, 두 대각선 AC = DB = ${diagL} (∠B = ∠C = ${angB}°)!`, '#065f46', isPreview);
+          drawFooter(ctx, area, cy + stageH + 8, 34, P.emeraldSoft, P.emeraldBorder, `항상 AB = DC = ${legL}, 두 대각선 AC = DB = ${diagL} (∠B = ∠C = ${angB}°)!`, '#065f46', isPreview);
         }
         return;
       }
@@ -5079,31 +5317,27 @@ async function sendRemoteHintToSelectedStudent() {
       // --- 4-7: Internal Point P in Parallelogram ABCD (교과서 p.192 단원 마무리 06) ---
       if (v === 'internal_point_area_lab') {
         const showFoot = area.h >= 165;
-        const stageH = Math.max(72, area.h - (showFoot ? 42 : 0));
-        fillStrokeBox(ctx, area.x, area.y, area.w, stageH, 12, '#ffffff', P.border, 1.3);
+        const stageH = Math.max(72, area.h - (showFoot ? 44 : 0));
+        drawStage(ctx, area.x, area.y, area.w, stageH, { dots: true });
 
         const A = { x: area.x + area.w * 0.28, y: area.y + stageH * 0.18 };
         const B = { x: area.x + area.w * 0.14, y: area.y + stageH * 0.80 };
         const C = { x: area.x + area.w * 0.74, y: area.y + stageH * 0.80 };
         const D = { x: area.x + area.w * 0.88, y: area.y + stageH * 0.18 };
-        if (st.ax == null) { st.ax = 0.44; st.ay = 0.33; } // initial: △PDA ≈ 8, △PBC ≈ 16 (total 24!)
+        if (st.ax == null) { st.ax = 0.44; st.ay = 0.33; }
         const tY = Math.max(0.12, Math.min(0.88, Number(st.ay)));
         const tX = Math.max(0.14, Math.min(0.86, Number(st.ax)));
         const E = QMath.lerp(A, B, tY);
         const F = QMath.lerp(D, C, tY);
         const Pt = QMath.lerp(E, F, tX);
 
-        // Shaded △PDA and △PBC
-        ctx.fillStyle = 'rgba(56, 189, 248, 0.26)';
-        ctx.beginPath(); ctx.moveTo(Pt.x, Pt.y); ctx.lineTo(D.x, D.y); ctx.lineTo(A.x, A.y); ctx.closePath(); ctx.fill();
-        ctx.fillStyle = 'rgba(139, 92, 246, 0.24)';
-        ctx.beginPath(); ctx.moveTo(Pt.x, Pt.y); ctx.lineTo(B.x, B.y); ctx.lineTo(C.x, C.y); ctx.closePath(); ctx.fill();
+        drawPoly(ctx, [Pt, D, A], { fillTop: 'rgba(14, 165, 233, 0.24)', fillBot: 'rgba(14, 165, 233, 0.08)', stroke: 'transparent', lw: 0 });
+        drawPoly(ctx, [Pt, B, C], { fillTop: 'rgba(124, 58, 237, 0.22)', fillBot: 'rgba(124, 58, 237, 0.06)', stroke: 'transparent', lw: 0 });
 
-        ctx.strokeStyle = P.ink; ctx.lineWidth = 2.2;
+        ctx.strokeStyle = '#1e293b'; ctx.lineWidth = 2.2;
         ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(B.x, B.y); ctx.lineTo(C.x, C.y); ctx.lineTo(D.x, D.y); ctx.closePath(); ctx.stroke();
         [A, B, C, D].forEach((V) => { ctx.beginPath(); ctx.moveTo(Pt.x, Pt.y); ctx.lineTo(V.x, V.y); ctx.stroke(); });
 
-        // Parallel helper EF through P
         ctx.save(); ctx.setLineDash([4, 3]); ctx.strokeStyle = P.primary; ctx.lineWidth = 1.6;
         ctx.beginPath(); ctx.moveTo(E.x, E.y); ctx.lineTo(F.x, F.y); ctx.stroke(); ctx.restore();
 
@@ -5111,10 +5345,10 @@ async function sendRemoteHintToSelectedStudent() {
         const pctPBC = 50 - pctPDA;
         drawHaloStr(ctx, (Pt.x + A.x + D.x) / 3, (Pt.y + A.y + D.y) / 3, `△PDA (${pctPDA}%)`, 10.4, '#0369a1');
         drawHaloStr(ctx, (Pt.x + B.x + C.x) / 3, (Pt.y + B.y + C.y) / 3, `△PBC (${pctPBC}%)`, 10.4, '#6d28d9');
-        drawHaloStr(ctx, A.x - 12, A.y - 8, 'A'); drawHaloStr(ctx, B.x - 12, B.y + 8, 'B');
-        drawHaloStr(ctx, C.x + 12, C.y + 8, 'C'); drawHaloStr(ctx, D.x + 12, D.y - 8, 'D');
-        drawHaloStr(ctx, E.x - 12, E.y, 'E', 11, P.primaryDark); drawHaloStr(ctx, F.x + 12, F.y, 'F', 11, P.primaryDark);
-        QDraw.dragVertex(ctx, Pt.x, Pt.y, 'P', P.rose, '#ffffff');
+        drawHaloStr(ctx, A.x - 13, A.y - 8, 'A', 12.6); drawHaloStr(ctx, B.x - 13, B.y + 8, 'B', 12.6);
+        drawHaloStr(ctx, C.x + 13, C.y + 8, 'C', 12.6); drawHaloStr(ctx, D.x + 13, D.y - 8, 'D', 12.6);
+        drawHaloStr(ctx, E.x - 13, E.y, 'E', 11.4, P.primaryDark); drawHaloStr(ctx, F.x + 13, F.y, 'F', 11.4, P.primaryDark);
+        QDraw.dragVertex(ctx, Pt.x, Pt.y, 'P', P.rose, '#ffffff', 'drag_P', isPreview);
 
         if (!isPreview) {
           this.addHit({
@@ -5130,15 +5364,15 @@ async function sendRemoteHintToSelectedStudent() {
           });
         }
         if (showFoot) {
-          drawFooter(ctx, area, area.y + stageH + 6, 36, P.purpleSoft, P.purpleBorder, `△PDA(${pctPDA}%) + △PBC(${pctPBC}%) = 전체의 50% (½□ABCD 항상 일정!)`, P.purple, isPreview);
+          drawFooter(ctx, area, area.y + stageH + 8, 36, P.purpleSoft, P.purpleBorder, `△PDA(${pctPDA}%) + △PBC(${pctPBC}%) = 전체의 50% (½□ABCD 항상 일정!)`, P.purple, isPreview);
         }
         return;
       }
 
       // --- 4-12: Rhombus Midpoints Form a Rectangle □EFGH (교과서 p.192 단원 마무리 11) ---
       const showFoot = area.h >= 165;
-      const stageH = Math.max(72, area.h - (showFoot ? 42 : 0));
-      fillStrokeBox(ctx, area.x, area.y, area.w, stageH, 12, '#ffffff', P.border, 1.3);
+      const stageH = Math.max(72, area.h - (showFoot ? 44 : 0));
+      drawStage(ctx, area.x, area.y, area.w, stageH, { dots: true });
       const O = { x: area.x + area.w * 0.50, y: area.y + stageH * 0.50 };
       if (st.ax == null) { st.ax = 0.80; st.ay = 0.16; }
       const rx = Math.max(54, Math.min(area.w * 0.39, area.x + st.ax * area.w - O.x));
@@ -5147,20 +5381,18 @@ async function sendRemoteHintToSelectedStudent() {
       const B = { x: O.x - rx, y: O.y }, D = { x: O.x + rx, y: O.y };
       const E = QMath.mid(A, B), F = QMath.mid(B, C), G = QMath.mid(C, D), H = QMath.mid(D, A);
 
-      ctx.strokeStyle = P.ink; ctx.lineWidth = 2.1;
-      ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(B.x, B.y); ctx.lineTo(C.x, C.y); ctx.lineTo(D.x, D.y); ctx.closePath(); ctx.stroke();
-      ctx.fillStyle = 'rgba(37, 99, 235, 0.14)'; ctx.strokeStyle = P.primary; ctx.lineWidth = 2.4;
-      ctx.beginPath(); ctx.moveTo(E.x, E.y); ctx.lineTo(F.x, F.y); ctx.lineTo(G.x, G.y); ctx.lineTo(H.x, H.y); ctx.closePath(); ctx.fill(); ctx.stroke();
+      drawPoly(ctx, [A, B, C, D], { fillTop: 'rgba(148, 163, 184, 0.08)', fillBot: 'rgba(148, 163, 184, 0.02)', stroke: '#1e293b', lw: 2.1 });
+      drawPoly(ctx, [E, F, G, H], { fillTop: 'rgba(37, 99, 235, 0.16)', fillBot: 'rgba(37, 99, 235, 0.04)', stroke: P.primary, lw: 2.3 });
       ctx.save(); ctx.setLineDash([4, 3]); ctx.strokeStyle = P.emerald; ctx.lineWidth = 1.7;
       ctx.beginPath(); ctx.moveTo(E.x, E.y); ctx.lineTo(G.x, G.y); ctx.moveTo(F.x, F.y); ctx.lineTo(H.x, H.y); ctx.stroke(); ctx.restore();
       const efLen = (QMath.dist(E, F) / 20).toFixed(1), fgLen = (QMath.dist(F, G) / 20).toFixed(1);
       const egLen = (QMath.dist(E, G) / 20).toFixed(1), fhLen = (QMath.dist(F, H) / 20).toFixed(1);
 
-      [['A', A, 0, -14], ['B', B, -13, 0], ['C', C, 0, 14], ['D', D, 13, 0], ['E', E, -12, -8], ['F', F, -12, 8], ['G', G, 12, 8], ['H', H, 12, -8]].forEach(([l, pt, ox, oy]) => {
-        drawHaloStr(ctx, pt.x + ox, pt.y + oy, l, 11.5, l >= 'E' ? P.primaryDark : P.ink);
+      [['A', A, 0, -16], ['B', B, -14, 0], ['C', C, 0, 15], ['D', D, 15, 0], ['E', E, -13, -8], ['F', F, -13, 8], ['G', G, 13, 8], ['H', H, 13, -8]].forEach(([l, pt, ox, oy]) => {
+        drawHaloStr(ctx, pt.x + ox, pt.y + oy, l, 12.2, l >= 'E' ? P.primaryDark : P.ink);
       });
-      QDraw.dragVertex(ctx, A.x, A.y, 'A', P.rose, '#ffffff');
-      QDraw.dragVertex(ctx, D.x, D.y, 'D', P.emerald, '#ffffff');
+      QDraw.dragVertex(ctx, A.x, A.y, 'A', P.rose, '#ffffff', 'drag_A', isPreview);
+      QDraw.dragVertex(ctx, D.x, D.y, 'D', P.emerald, '#ffffff', 'drag_D', isPreview);
 
       if (!isPreview) {
         this.addHit({
@@ -5179,7 +5411,7 @@ async function sendRemoteHintToSelectedStudent() {
         });
       }
       if (showFoot) {
-        drawFooter(ctx, area, area.y + stageH + 6, 36, P.primarySoft, P.primaryBorder, `관찰: EF=${efLen}, FG=${fgLen} | 대각선 EG=${egLen}, FH=${fhLen} (꼭짓점 A·D 끌기)`, P.primaryDark, isPreview);
+        drawFooter(ctx, area, area.y + stageH + 8, 36, P.primarySoft, P.primaryBorder, `관찰: EF=${efLen}, FG=${fgLen} | 대각선 EG=${egLen}, FH=${fhLen} (꼭짓점 A·D 끌기)`, P.primaryDark, isPreview);
       }
     },
 
@@ -5201,7 +5433,7 @@ async function sendRemoteHintToSelectedStudent() {
         const stageH = Math.max(72, availH - (showFoot ? 40 : 0));
 
         if ((st.pageIdx || 0) === 0) {
-          fillStrokeBox(ctx, area.x, cy, area.w, stageH, 12, '#f8fafc', P.border, 1.3);
+          drawStage(ctx, area.x, cy, area.w, stageH, { dots: true });
           const sz = Math.min(area.w - 40, stageH - 24);
           const ox = area.x + (area.w - sz) / 2, oy = cy + (stageH - sz) / 2;
           const rects = [
@@ -5227,13 +5459,13 @@ async function sendRemoteHintToSelectedStudent() {
             }
           });
           if (showFoot) {
-            drawFooter(ctx, area, cy + stageH + 6, 34, P.amberSoft, P.amberBorder, `선택한 조각: ${rects[pick].name} (다른 색면도 클릭해 보세요!)`, '#92400e', isPreview);
+            drawFooter(ctx, area, cy + stageH + 8, 34, P.amberSoft, P.amberBorder, `선택한 조각: ${rects[pick].name} (다른 색면도 클릭해 보세요!)`, '#92400e', isPreview);
           }
           return;
         }
 
         // Tab 2: Interactive Vasarely Op-Art Bulging Square Grid!
-        fillStrokeBox(ctx, area.x, cy, area.w, stageH, 12, '#0f172a', P.border, 1.3);
+        drawStage(ctx, area.x, cy, area.w, stageH, { dots: false, bg: '#1e293b', border: 'rgba(148,163,184,0.45)' });
         const sz = Math.min(area.w - 36, stageH - 22);
         const ox = area.x + (area.w - sz) / 2, oy = cy + (stageH - sz) / 2;
         if (st.ax == null) { st.ax = 0.5; st.ay = 0.5; }
@@ -5260,7 +5492,7 @@ async function sendRemoteHintToSelectedStudent() {
             ctx.fill(); ctx.stroke();
           }
         }
-        QDraw.dragVertex(ctx, bCx, bCy, '구', '#fde047', '#0f172a');
+        QDraw.dragVertex(ctx, bCx, bCy, '구', P.primary, '#ffffff', 'drag_opart', isPreview);
         if (!isPreview) {
           this.addHit({
             shape: 'circle', cx: bCx, cy: bCy, r: 34, draggable: true, role: 'drag_opart',
@@ -5272,7 +5504,7 @@ async function sendRemoteHintToSelectedStudent() {
           });
         }
         if (showFoot) {
-          drawFooter(ctx, area, cy + stageH + 6, 34, P.purpleSoft, P.purpleBorder, '노란 손잡이(구)를 끌어 평면 사각형이 3D 입체처럼 보이는 바자렐리 옵아트를 체험하세요!', P.purple, isPreview);
+          drawFooter(ctx, area, cy + stageH + 8, 34, P.purpleSoft, P.purpleBorder, '파란 손잡이(구)를 끌어 평면 사각형이 3D 입체처럼 보이는 바자렐리 옵아트를 체험하세요!', P.purple, isPreview);
         }
         return;
       }
@@ -5280,15 +5512,17 @@ async function sendRemoteHintToSelectedStudent() {
       // --- 2-7 (p.181 생각 넓히기): Amusement Park Parallelogram Ride ---
       if (v === 'amusement_ride_lab') {
         const showFoot = area.h >= 165;
-        const stageH = Math.max(72, area.h - (showFoot ? 42 : 0));
-        ctx.save(); rrect(ctx, area.x, area.y, area.w, stageH, 12); ctx.clip();
+        const stageH = Math.max(72, area.h - (showFoot ? 44 : 0));
+        ctx.save(); rrect(ctx, area.x, area.y, area.w, stageH, 14); ctx.clip();
         const sky = ctx.createLinearGradient(0, area.y, 0, area.y + stageH);
-        sky.addColorStop(0, '#e0f2fe'); sky.addColorStop(1, '#f0fdf4');
+        sky.addColorStop(0, '#dbeafe'); sky.addColorStop(0.68, '#eff6ff'); sky.addColorStop(1, '#f0fdf4');
         ctx.fillStyle = sky; ctx.fillRect(area.x, area.y, area.w, stageH);
 
-        // Ground & bushes
+        // Ground & meadow
         const gndY = area.y + stageH * 0.84;
-        ctx.fillStyle = '#86efac'; ctx.fillRect(area.x, gndY, area.w, stageH - (gndY - area.y));
+        const meadowG = ctx.createLinearGradient(0, gndY, 0, area.y + stageH);
+        meadowG.addColorStop(0, '#86c5a3'); meadowG.addColorStop(1, '#5ca17e');
+        ctx.fillStyle = meadowG; ctx.fillRect(area.x, gndY, area.w, stageH - (gndY - area.y));
 
         const baseW = Math.min(area.w * 0.42, 180);
         const armL = Math.min(stageH * 0.50, 118);
@@ -5308,7 +5542,6 @@ async function sendRemoteHintToSelectedStudent() {
         ctx.beginPath(); ctx.moveTo(B.x, B.y); ctx.lineTo(A.x, A.y); ctx.moveTo(C.x, C.y); ctx.lineTo(D.x, D.y); ctx.stroke();
         // Horizontal passenger deck (AD // BC!)
         fillStrokeBox(ctx, A.x - 14, A.y - 16, (D.x - A.x) + 28, 18, 6, '#38bdf8', '#0284c7', 2);
-        // Cute passengers seated level on deck!
         for (let k = 0; k < 4; k++) {
           const px = A.x + 12 + k * ((D.x - A.x - 24) / 3);
           ctx.fillStyle = '#fde68a'; ctx.strokeStyle = '#92400e'; ctx.lineWidth = 1.2;
@@ -5318,9 +5551,10 @@ async function sendRemoteHintToSelectedStudent() {
         QDraw.parallelArrows(ctx, A, D, 2, '#0369a1'); QDraw.parallelArrows(ctx, B, C, 2, '#0369a1');
 
         const midDeck = QMath.mid(A, D);
-        QDraw.dragVertex(ctx, midDeck.x, midDeck.y, '↔', P.primary, '#ffffff');
+        QDraw.dragVertex(ctx, midDeck.x, midDeck.y, '↔', P.primary, '#ffffff', 'drag_ride', isPreview);
         ctx.restore();
-        fillStrokeBox(ctx, area.x, area.y, area.w, stageH, 12, null, P.border, 1.3);
+        rrect(ctx, area.x, area.y, area.w, stageH, 14);
+        ctx.strokeStyle = 'rgba(148,163,184,0.45)'; ctx.lineWidth = 1.15; ctx.stroke();
 
         if (!isPreview) {
           this.addHit({
@@ -5335,7 +5569,7 @@ async function sendRemoteHintToSelectedStudent() {
           });
         }
         if (showFoot) {
-          drawFooter(ctx, area, area.y + stageH + 6, 36, P.emeraldSoft, P.emeraldBorder, `좌석 손잡이(↔)를 좌우로 끌어 보세요! 기울기 0.0° 수평 유지 (평행사변형 원리)!`, '#065f46', isPreview);
+          drawFooter(ctx, area, area.y + stageH + 8, 36, P.emeraldSoft, P.emeraldBorder, `좌석 손잡이(↔)를 좌우로 끌어 보세요! 기울기 0.0° 수평 유지 (평행사변형 원리)!`, '#065f46', isPreview);
         }
         return;
       }
@@ -5343,14 +5577,14 @@ async function sendRemoteHintToSelectedStudent() {
       // --- 3-3 (p.186 문제 2): Red Car & Rhombus Scissor Car Jack ---
       if (v === 'car_jack_lab') {
         const showFoot = area.h >= 165;
-        const stageH = Math.max(72, area.h - (showFoot ? 42 : 0));
-        fillStrokeBox(ctx, area.x, area.y, area.w, stageH, 12, '#f8fafc', P.border, 1.3);
+        const stageH = Math.max(72, area.h - (showFoot ? 44 : 0));
+        drawStage(ctx, area.x, area.y, area.w, stageH, { dots: true });
 
         const gndY = area.y + stageH * 0.86;
-        ctx.fillStyle = '#cbd5e1'; ctx.fillRect(area.x + 2, gndY, area.w - 4, stageH - (gndY - area.y) - 2);
+        ctx.fillStyle = '#e2e8f0'; ctx.fillRect(area.x + 2, gndY, area.w - 4, stageH - (gndY - area.y) - 2);
 
         const arm = Math.min(area.w * 0.24, stageH * 0.28, 76);
-        if (st.val == null) st.val = 37; // ∠OBC = 37° (textbook angle!)
+        if (st.val == null) st.val = 37;
         const deg = Math.max(20, Math.min(68, Number(st.val)));
         const rad = deg * Math.PI / 180;
         const jCx = area.x + area.w * 0.50;
@@ -5364,21 +5598,21 @@ async function sendRemoteHintToSelectedStudent() {
         // Red sedan car chassis resting on top vertex A!
         const carW = Math.min(area.w * 0.64, 240);
         const carY = A.y - 42;
-        fillStrokeBox(ctx, jCx - carW / 2, carY + 14, carW, 28, 8, '#ef4444', '#991b1b', 1.8);
-        ctx.fillStyle = '#bae6fd'; ctx.strokeStyle = '#991b1b'; ctx.lineWidth = 1.6;
+        const carG = ctx.createLinearGradient(0, carY + 14, 0, carY + 42);
+        carG.addColorStop(0, '#f43f5e'); carG.addColorStop(1, '#be123c');
+        fillStrokeBox(ctx, jCx - carW / 2, carY + 14, carW, 28, 9, carG, '#881337', 1.6);
+        ctx.fillStyle = '#dbeafe'; ctx.strokeStyle = '#881337'; ctx.lineWidth = 1.5;
         ctx.beginPath();
         ctx.moveTo(jCx - carW * 0.30, carY + 14); ctx.lineTo(jCx - carW * 0.16, carY - 10);
         ctx.lineTo(jCx + carW * 0.20, carY - 10); ctx.lineTo(jCx + carW * 0.34, carY + 14);
         ctx.closePath(); ctx.fill(); ctx.stroke();
-        // Car wheels
         [jCx - carW * 0.30, jCx + carW * 0.30].forEach((wx) => {
           ctx.fillStyle = '#1e293b'; ctx.beginPath(); ctx.arc(wx, carY + 42, 13, 0, Math.PI * 2); ctx.fill();
           ctx.fillStyle = '#cbd5e1'; ctx.beginPath(); ctx.arc(wx, carY + 42, 5.5, 0, Math.PI * 2); ctx.fill();
         });
 
         // Rhombus scissor jack steel links + central threaded screw rod BD
-        ctx.strokeStyle = '#475569'; ctx.lineWidth = 4.2; ctx.lineJoin = 'round';
-        ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(B.x, B.y); ctx.lineTo(C.x, C.y); ctx.lineTo(D.x, D.y); ctx.closePath(); ctx.stroke();
+        drawPoly(ctx, [A, B, C, D], { fillTop: 'rgba(100,116,139,0.10)', fillBot: 'rgba(100,116,139,0.03)', stroke: '#475569', lw: 4 });
         ctx.strokeStyle = '#d97706'; ctx.lineWidth = 2.6;
         ctx.beginPath(); ctx.moveTo(B.x - 14, O.y); ctx.lineTo(D.x + 28, O.y); ctx.stroke();
         ctx.save(); ctx.setLineDash([3, 3]); ctx.strokeStyle = P.primary; ctx.lineWidth = 1.6;
@@ -5387,9 +5621,9 @@ async function sendRemoteHintToSelectedStudent() {
         QDraw.rightAngle(ctx, O, A, D, 8, P.rose);
         QDraw.angleArc(ctx, B, D, C, 18, { color: P.primary, label: `${Math.round(deg)}°`, labelOff: 15 });
         QDraw.angleArc(ctx, A, O, D, 18, { color: P.rose, label: isTextAngle ? '?' : `${Math.round(90 - deg)}°`, labelOff: 14 });
-        drawHaloStr(ctx, B.x - 14, B.y, 'B'); drawHaloStr(ctx, O.x - 10, O.y + 11, 'O', 11);
-        drawHaloStr(ctx, C.x, C.y + 11, 'C', 11); drawHaloStr(ctx, A.x, A.y - 11, 'A', 11);
-        QDraw.dragVertex(ctx, D.x, D.y, '↔', P.amber, '#ffffff');
+        drawHaloStr(ctx, B.x - 14, B.y, 'B', 12.4); drawHaloStr(ctx, O.x - 10, O.y + 11, 'O', 11.4);
+        drawHaloStr(ctx, C.x, C.y + 11, 'C', 11.8); drawHaloStr(ctx, A.x, A.y - 11, 'A', 11.8);
+        QDraw.dragVertex(ctx, D.x, D.y, '↔', P.amber, '#ffffff', 'drag_jack', isPreview);
 
         if (!isPreview) {
           this.addHit({
@@ -5405,7 +5639,7 @@ async function sendRemoteHintToSelectedStudent() {
           });
         }
         if (showFoot) {
-          drawFooter(ctx, area, area.y + stageH + 6, 36, P.amberSoft, P.amberBorder,
+          drawFooter(ctx, area, area.y + stageH + 8, 36, P.amberSoft, P.amberBorder,
             isTextAngle ? '잭 손잡이(↔)를 좌우로 끌어 차를 올려 보세요! (∠OBC=37°, AC ⊥ BD)' : `잭 손잡이(↔) 이동 중: ∠OBC=${Math.round(deg)}°, ∠OAD=${Math.round(90 - deg)}°`, '#92400e', isPreview);
         }
         return;
@@ -5424,30 +5658,30 @@ async function sendRemoteHintToSelectedStudent() {
           return;
         }
         const showFoot = subArea.h >= 155;
-        const stageH = Math.max(72, subArea.h - (showFoot ? 40 : 0));
-        fillStrokeBox(ctx, subArea.x, subArea.y, subArea.w, stageH, 12, '#fffbeb', '#fde68a', 1.3);
+        const stageH = Math.max(72, subArea.h - (showFoot ? 42 : 0));
+        drawStage(ctx, subArea.x, subArea.y, subArea.w, stageH, { dots: true, bg: '#fffdf7' });
 
         const O = { x: subArea.x + subArea.w * 0.50, y: subArea.y + stageH * 0.50 };
         const rx = Math.min(subArea.w * 0.34, 120), ry = Math.min(stageH * 0.36, 78);
-        const fold = Math.max(0, Math.min(1, Number(st.fold || 0))); // 0 = folded 1 quadrant, 1 = unfolded full rhombus!
-        const yFactor = -Math.cos(Math.min(1, fold * 2) * Math.PI); // -1 -> +1 (top-right unfolds down to bottom-right)
+        const fold = Math.max(0, Math.min(1, Number(st.fold || 0)));
+        const yFactor = -Math.cos(Math.min(1, fold * 2) * Math.PI);
         const tH = Math.max(0, Math.min(1, (fold - 0.35) / 0.65));
-        const xFactor = Math.cos(tH * Math.PI); // +1 -> -1 (right half unfolds left to full rhombus)
+        const xFactor = Math.cos(tH * Math.PI);
 
         const drawQuadTri = (sx, sy, fill) => {
           ctx.fillStyle = fill; ctx.strokeStyle = '#b45309'; ctx.lineWidth = 2;
           ctx.beginPath(); ctx.moveTo(O.x, O.y); ctx.lineTo(O.x + sx * rx, O.y); ctx.lineTo(O.x, O.y + sy * ry); ctx.closePath();
           ctx.fill(); ctx.stroke();
         };
-        drawQuadTri(1, -1, '#fde68a');
-        if (fold > 0.05) drawQuadTri(1, yFactor, '#fcd34d');
+        drawQuadTri(1, -1, '#fef3c7');
+        if (fold > 0.05) drawQuadTri(1, yFactor, '#fde68a');
         if (fold > 0.35) {
-          drawQuadTri(xFactor, -1, '#fbbf24');
-          drawQuadTri(xFactor, 1, '#f59e0b');
+          drawQuadTri(xFactor, -1, '#fcd34d');
+          drawQuadTri(xFactor, 1, '#fbbf24');
         }
         QDraw.rightAngle(ctx, O, { x: O.x + rx, y: O.y }, { x: O.x, y: O.y - ry }, 9, P.rose);
         const hPt = { x: Math.max(O.x - rx, Math.min(O.x + rx, O.x + rx * (1 - 2 * fold))), y: O.y };
-        QDraw.dragVertex(ctx, hPt.x, hPt.y, '펼', P.rose, '#ffffff');
+        QDraw.dragVertex(ctx, hPt.x, hPt.y, '펼', P.rose, '#ffffff', 'drag_unfold', isPreview);
         if (fold > 0.9) {
           drawHaloStr(ctx, O.x, O.y - ry - 12, 'A'); drawHaloStr(ctx, O.x - rx - 13, O.y, 'B');
           drawHaloStr(ctx, O.x, O.y + ry + 13, 'C'); drawHaloStr(ctx, O.x + rx + 13, O.y, 'D');
@@ -5461,12 +5695,12 @@ async function sendRemoteHintToSelectedStudent() {
               if (t > 0.92) t = 1;
               if (t < 0.06) t = 0;
               st.fold = t;
-              this.setReadout(t > 0.9 ? '★ 종이 펼치기 완료! 4개의 합동 직각삼각형 → 네 변이 모두 같은 마름모!' : `종이 펼치기: ${Math.round(t * 100)}%`);
+              this.setReadout(t > 0.9 ? '종이 펼치기 완료! 4개의 합동 직각삼각형 → 네 변이 모두 같은 마름모!' : `종이 펼치기: ${Math.round(t * 100)}%`);
             }
           });
         }
         if (showFoot) {
-          drawFooter(ctx, subArea, subArea.y + stageH + 6, 34, fold > 0.9 ? P.emeraldSoft : P.amberSoft, fold > 0.9 ? P.emeraldBorder : P.amberBorder, fold > 0.9 ? '★ 완전히 펼치니 네 변이 모두 같고 대각선이 수직이등분하는 마름모!' : '빨간 손잡이(펼)를 왼쪽으로 끌어 잘라 낸 종이를 펼쳐 보세요!', fold > 0.9 ? '#065f46' : '#92400e', isPreview);
+          drawFooter(ctx, subArea, subArea.y + stageH + 8, 34, fold > 0.9 ? P.emeraldSoft : P.amberSoft, fold > 0.9 ? P.emeraldBorder : P.amberBorder, fold > 0.9 ? '완전히 펼치니 네 변이 모두 같고 대각선이 수직이등분하는 마름모!' : '빨간 손잡이(펼)를 왼쪽으로 끌어 잘라 낸 종이를 펼쳐 보세요!', fold > 0.9 ? '#065f46' : '#92400e', isPreview);
         }
         return;
       }
@@ -5474,26 +5708,23 @@ async function sendRemoteHintToSelectedStudent() {
       // --- 3-14 (p.190 수학 실험실): Space Origami Solar Panel Array ---
       if (v === 'space_origami_solar_lab') {
         const showFoot = area.h >= 165;
-        const stageH = Math.max(72, area.h - (showFoot ? 42 : 0));
-        ctx.save(); rrect(ctx, area.x, area.y, area.w, stageH, 12); ctx.clip();
+        const stageH = Math.max(72, area.h - (showFoot ? 44 : 0));
+        ctx.save(); rrect(ctx, area.x, area.y, area.w, stageH, 14); ctx.clip();
         const bg = ctx.createLinearGradient(0, area.y, 0, area.y + stageH);
         bg.addColorStop(0, '#0f172a'); bg.addColorStop(1, '#1e1b4b');
         ctx.fillStyle = bg; ctx.fillRect(area.x, area.y, area.w, stageH);
 
-        // Starry space backdrop
         ctx.fillStyle = 'rgba(255,255,255,0.8)';
         [[0.12, 0.18], [0.24, 0.34], [0.36, 0.14], [0.68, 0.16], [0.84, 0.28], [0.90, 0.62], [0.16, 0.78], [0.76, 0.80]].forEach(([sx, sy]) => {
           ctx.beginPath(); ctx.arc(area.x + sx * area.w, area.y + sy * stageH, 1.8, 0, Math.PI * 2); ctx.fill();
         });
 
-        // Mini Rocket Silhouette on left
         const rx = area.x + 34, ry = area.y + stageH * 0.52;
         ctx.fillStyle = '#e2e8f0'; ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = 1.4;
         ctx.beginPath(); ctx.moveTo(rx, ry - 48); ctx.quadraticCurveTo(rx + 14, ry - 20, rx + 12, ry + 34); ctx.lineTo(rx - 12, ry + 34); ctx.quadraticCurveTo(rx - 14, ry - 20, rx, ry - 48); ctx.closePath(); ctx.fill(); ctx.stroke();
         ctx.fillStyle = '#f97316';
         ctx.beginPath(); ctx.moveTo(rx - 8, ry + 34); ctx.lineTo(rx, ry + 54); ctx.lineTo(rx + 8, ry + 34); ctx.closePath(); ctx.fill();
 
-        // Miura-ori Parallelogram Solar Panel Array (deploy 0..1)
         const dep = Math.max(0.08, Math.min(1, Number(st.fold || 0.25)));
         const cx = area.x + area.w * 0.56, cy0 = area.y + stageH * 0.50;
         const maxW = Math.min(area.w * 0.58, 250), maxH = Math.min(stageH * 0.64, 150);
@@ -5513,19 +5744,19 @@ async function sendRemoteHintToSelectedStudent() {
             const p2 = { x: x0 + (c + 1) * cw, y: y0 + (r + 1) * ch + z1 };
             const p3 = { x: x0 + c * cw, y: y0 + (r + 1) * ch + z0 };
             ctx.fillStyle = (r + c) % 2 === 0 ? '#1d4ed8' : '#2563eb';
-            ctx.strokeStyle = '#fde047'; ctx.lineWidth = 1.4;
+            ctx.strokeStyle = '#fcd34d'; ctx.lineWidth = 1.3;
             ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.lineTo(p3.x, p3.y); ctx.closePath();
             ctx.fill(); ctx.stroke();
           }
         }
-        // Central satellite core
         ctx.fillStyle = '#facc15'; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.8;
         ctx.beginPath(); ctx.arc(cx, cy0, 8, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
 
         const handle = { x: x0 + curW, y: cy0 };
-        QDraw.dragVertex(ctx, handle.x, handle.y, '↔', '#f59e0b', '#ffffff');
+        QDraw.dragVertex(ctx, handle.x, handle.y, '↔', '#d97706', '#ffffff', 'drag_solar', isPreview);
         ctx.restore();
-        fillStrokeBox(ctx, area.x, area.y, area.w, stageH, 12, null, P.border, 1.3);
+        rrect(ctx, area.x, area.y, area.w, stageH, 14);
+        ctx.strokeStyle = 'rgba(148,163,184,0.45)'; ctx.lineWidth = 1.15; ctx.stroke();
 
         if (!isPreview) {
           this.addHit({
@@ -5539,7 +5770,7 @@ async function sendRemoteHintToSelectedStudent() {
           });
         }
         if (showFoot) {
-          drawFooter(ctx, area, area.y + stageH + 6, 36, dep > 0.85 ? P.emeraldSoft : P.primarySoft, dep > 0.85 ? P.emeraldBorder : P.primaryBorder, dep > 0.85 ? '★ 우주 궤도 태양 전지 100% 전개 완료! (평행사변형 종이접기 원리)' : `오른쪽 노란 손잡이(↔)를 끌어 태양 전지를 접고 펼쳐 보세요! (전개율 ${Math.round(dep * 100)}%)`, dep > 0.85 ? '#065f46' : P.primaryDark, isPreview);
+          drawFooter(ctx, area, area.y + stageH + 8, 36, dep > 0.85 ? P.emeraldSoft : P.primarySoft, dep > 0.85 ? P.emeraldBorder : P.primaryBorder, dep > 0.85 ? '우주 궤도 태양 전지 100% 전개 완료! (평행사변형 종이접기 원리)' : `오른쪽 손잡이(↔)를 끌어 태양 전지를 접고 펼쳐 보세요! (전개율 ${Math.round(dep * 100)}%)`, dep > 0.85 ? '#065f46' : P.primaryDark, isPreview);
         }
         return;
       }
@@ -5547,11 +5778,11 @@ async function sendRemoteHintToSelectedStudent() {
       // --- 4-14 (p.193 서·논술형 13): Expandable Rhombus Accordion Iron Gate ---
       if (v === 'iron_gate_lab') {
         const showFoot = area.h >= 165;
-        const stageH = Math.max(72, area.h - (showFoot ? 42 : 0));
-        fillStrokeBox(ctx, area.x, area.y, area.w, stageH, 12, '#f8fafc', P.border, 1.3);
+        const stageH = Math.max(72, area.h - (showFoot ? 44 : 0));
+        drawStage(ctx, area.x, area.y, area.w, stageH, { dots: true });
 
         const gndY = area.y + stageH * 0.84;
-        ctx.fillStyle = '#cbd5e1'; ctx.fillRect(area.x + 2, gndY, area.w - 4, stageH - (gndY - area.y) - 2);
+        ctx.fillStyle = '#e2e8f0'; ctx.fillRect(area.x + 2, gndY, area.w - 4, stageH - (gndY - area.y) - 2);
         const leftWallX = area.x + 30;
         fillStrokeBox(ctx, area.x + 8, area.y + 20, 22, gndY - area.y - 20, 4, '#94a3b8', '#475569', 1.4);
 
@@ -5564,7 +5795,6 @@ async function sendRemoteHintToSelectedStudent() {
         const cellH = Math.sqrt(Math.max(250, barLen * barLen - (cellW / 2) * (cellW / 2))) * 2;
         const midY = gndY - cellH / 2 - 14;
 
-        // Draw 3 linked rhombuses
         for (let i = 0; i < cells; i++) {
           const xL = leftWallX + i * cellW;
           const xM = xL + cellW / 2;
@@ -5574,7 +5804,6 @@ async function sendRemoteHintToSelectedStudent() {
           ctx.beginPath();
           ctx.moveTo(xL, midY); ctx.lineTo(xM, yT); ctx.lineTo(xR, midY); ctx.lineTo(xM, yB); ctx.closePath();
           ctx.stroke();
-          // Highlight perpendicular diagonals on center rhombus!
           if (i === 1) {
             ctx.save(); ctx.setLineDash([4, 3]);
             ctx.strokeStyle = P.primary; ctx.lineWidth = 1.9;
@@ -5585,11 +5814,10 @@ async function sendRemoteHintToSelectedStudent() {
             QDraw.rightAngle(ctx, { x: xM, y: midY }, { x: xR, y: midY }, { x: xM, y: yT }, 8, P.rose);
           }
         }
-        // Moving right gate post + wheel
         const postX = leftWallX + totalW;
         fillStrokeBox(ctx, postX - 5, midY - cellH / 2 - 8, 10, gndY - (midY - cellH / 2 - 8) - 8, 4, '#f59e0b', '#b45309', 1.6);
         ctx.fillStyle = '#1e293b'; ctx.beginPath(); ctx.arc(postX, gndY - 5, 6, 0, Math.PI * 2); ctx.fill();
-        QDraw.dragVertex(ctx, postX, midY, '↔', P.amber, '#ffffff');
+        QDraw.dragVertex(ctx, postX, midY, '↔', P.amber, '#ffffff', 'drag_gate', isPreview);
 
         if (!isPreview) {
           this.addHit({
@@ -5602,7 +5830,7 @@ async function sendRemoteHintToSelectedStudent() {
           });
         }
         if (showFoot) {
-          drawFooter(ctx, area, area.y + stageH + 6, 36, P.amberSoft, P.amberBorder, '노란 기둥(↔)을 좌우로 끌어 폭을 조절해도 마름모 대각선이 항상 수직·평행임을 확인하세요!', '#92400e', isPreview);
+          drawFooter(ctx, area, area.y + stageH + 8, 36, P.amberSoft, P.amberBorder, '노란 기둥(↔)을 좌우로 끌어 폭을 조절해도 마름모 대각선이 항상 수직·평행임을 확인하세요!', '#92400e', isPreview);
         }
         return;
       }
@@ -5622,35 +5850,30 @@ async function sendRemoteHintToSelectedStudent() {
         ], isPreview);
         const availH = Math.max(72, area.y + area.h - cy);
         const showFoot = availH >= 155;
-        const stageH = Math.max(72, availH - (showFoot ? 38 : 0));
-        fillStrokeBox(ctx, area.x, cy, area.w, stageH, 12, '#ffffff', P.border, 1.3);
+        const stageH = Math.max(72, availH - (showFoot ? 40 : 0));
+        drawStage(ctx, area.x, cy, area.w, stageH, { dots: true });
 
         const idx = st.pageIdx || 0;
         const cx = area.x + area.w / 2, my = cy + stageH / 2;
         if (idx === 0) {
-          // Textbook p.194 "마름모" lettering illustration!
-          // "마" with diamond ㅁ + vertical ㅏ
           const dX = cx - 86, dY = my, r = 28;
           ctx.strokeStyle = '#312e81'; ctx.lineWidth = 4;
           ctx.beginPath(); ctx.moveTo(dX, dY - r); ctx.lineTo(dX + r * 0.85, dY); ctx.lineTo(dX, dY + r); ctx.lineTo(dX - r * 0.85, dY); ctx.closePath(); ctx.stroke();
           ctx.beginPath(); ctx.moveTo(dX + r + 10, dY - r); ctx.lineTo(dX + r + 10, dY + r); ctx.moveTo(dX + r + 10, dY); ctx.lineTo(dX + r + 22, dY); ctx.stroke();
-          // "름" stylized colorful
           drawStr(ctx, cx, my, '름', 44, '#d97706', 'center', '800');
-          // "모" as green rhombus kite with cross diagonals + base ㅗ!
           const kX = cx + 82, kY = my - 12;
-          ctx.fillStyle = '#22c55e'; ctx.strokeStyle = '#15803d'; ctx.lineWidth = 2.4;
+          ctx.fillStyle = '#10b981'; ctx.strokeStyle = '#047857'; ctx.lineWidth = 2.4;
           ctx.beginPath(); ctx.moveTo(kX, kY - 24); ctx.lineTo(kX + 32, kY); ctx.lineTo(kX, kY + 24); ctx.lineTo(kX - 32, kY); ctx.closePath(); ctx.fill(); ctx.stroke();
           ctx.fillStyle = '#0284c7'; ctx.fillRect(kX - 7, kY + 26, 14, 10);
-          ctx.fillStyle = '#4ade80'; ctx.fillRect(kX - 28, kY + 38, 56, 8);
+          ctx.fillStyle = '#34d399'; ctx.fillRect(kX - 28, kY + 38, 56, 8);
           if (st.showDiag) {
             ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2;
             ctx.beginPath(); ctx.moveTo(kX, kY - 24); ctx.lineTo(kX, kY + 24); ctx.moveTo(kX - 32, kY); ctx.lineTo(kX + 32, kY); ctx.stroke();
-            QDraw.rightAngle(ctx, { x: kX, y: kY }, { x: kX + 32, y: kY }, { x: kX, y: kY - 24 }, 7, '#fde047');
+            QDraw.rightAngle(ctx, { x: kX, y: kY }, { x: kX + 32, y: kY }, { x: kX, y: kY - 24 }, 7, '#ffffff');
             QDraw.tickMarks(ctx, { x: dX, y: dY - r }, { x: dX + r * 0.85, y: dY }, 1, P.rose);
             QDraw.tickMarks(ctx, { x: dX, y: dY - r }, { x: dX - r * 0.85, y: dY }, 1, P.rose);
           }
         } else {
-          // Styled typographic frames matching each quadrilateral property!
           const chars = themes[idx].name.split('');
           const fw = Math.min(58, (area.w - 48) / chars.length);
           const fh = Math.min(72, stageH * 0.56);
@@ -5665,10 +5888,7 @@ async function sendRemoteHintToSelectedStudent() {
             const pD = { x: x0 + fw + skew - trapIn, y: y0 };
             const pC = { x: x0 + fw, y: y0 + boxH };
             const pB = { x: x0, y: y0 + boxH };
-            ctx.fillStyle = `${cols[ci % cols.length]}14`;
-            ctx.strokeStyle = cols[ci % cols.length]; ctx.lineWidth = 2.4;
-            ctx.beginPath(); ctx.moveTo(pA.x, pA.y); ctx.lineTo(pD.x, pD.y); ctx.lineTo(pC.x, pC.y); ctx.lineTo(pB.x, pB.y); ctx.closePath();
-            ctx.fill(); ctx.stroke();
+            drawPoly(ctx, [pA, pD, pC, pB], { fillTop: `${cols[ci % cols.length]}20`, fillBot: `${cols[ci % cols.length]}08`, stroke: cols[ci % cols.length], lw: 2.3 });
             drawStr(ctx, (pA.x + pC.x) / 2, my + 1, ch, Math.min(30, fw * 0.58), cols[ci % cols.length], 'center', '800');
             if (st.showDiag && ci === 0) {
               ctx.save(); ctx.setLineDash([3, 3]); ctx.strokeStyle = P.rose; ctx.lineWidth = 1.6;
@@ -5683,50 +5903,58 @@ async function sendRemoteHintToSelectedStudent() {
           this.addHit({ x: area.x, y: cy, w: area.w, h: stageH, role: 'letter_click', onClick: () => { st.showDiag = !st.showDiag; this.setReadout('레터링 속 수학 성질 기호 표시 전환됨'); } });
         }
         if (showFoot) {
-          drawFooter(ctx, area, cy + stageH + 6, 32, P.primarySoft, P.primaryBorder, `${themes[idx].name}: ${themes[idx].desc}`, P.primaryDark, isPreview);
+          drawFooter(ctx, area, cy + stageH + 8, 32, P.primarySoft, P.primaryBorder, `${themes[idx].name}: ${themes[idx].desc}`, P.primaryDark, isPreview);
         }
         return;
       }
 
       // --- 4-16 (p.196 수학 놀이터): Playable Quadrilateral Card Bell-Slap Mini-Game ---
+      const g = GFX();
       const showFoot = area.h >= 165;
-      const stageH = Math.max(72, area.h - (showFoot ? 42 : 0));
-      fillStrokeBox(ctx, area.x, area.y, area.w, stageH, 12, '#faf5ff', '#ddd6fe', 1.4);
+      const stageH = Math.max(72, area.h - (showFoot ? 44 : 0));
+      drawStage(ctx, area.x, area.y, area.w, stageH, { dots: true, bg: '#faf8ff' });
 
       const qCard = PLAYGROUND_QUADS[st.gameQuadIdx % PLAYGROUND_QUADS.length];
       const pCard = PLAYGROUND_PROPS[st.gamePropIdx % PLAYGROUND_PROPS.length];
       const isMatch = qCard.props.includes(pCard.id);
 
-      const cardW = Math.min(148, area.w * 0.34);
-      const cardH = Math.min(130, stageH * 0.56);
+      const cardW = Math.min(156, area.w * 0.35);
+      const cardH = Math.min(138, stageH * 0.56);
       const cardY = area.y + 18;
       const lx = area.x + area.w * 0.22 - cardW / 2;
       const rx = area.x + area.w * 0.78 - cardW / 2;
 
-      // Left Quadrilateral Card
-      fillStrokeBox(ctx, lx, cardY, cardW, cardH, 12, '#ffffff', P.primary, 2);
+      drawStage(ctx, lx, cardY, cardW, cardH, { r: 12, bg: '#ffffff', border: P.primary, lw: 1.8 });
       drawStr(ctx, lx + cardW / 2, cardY + 18, '사각형 카드', 10.2, P.primary, 'center', '700');
       this.drawMiniQuadIcon(ctx, lx + cardW / 2, cardY + cardH * 0.52, Math.min(cardW, cardH) * 0.28, qCard.id);
       drawStr(ctx, lx + cardW / 2, cardY + cardH - 16, qCard.name, 13, P.ink, 'center', '800');
 
-      // Right Property Card
-      fillStrokeBox(ctx, rx, cardY, cardW, cardH, 12, '#ffffff', P.amber, 2);
+      drawStage(ctx, rx, cardY, cardW, cardH, { r: 12, bg: '#ffffff', border: P.amber, lw: 1.8 });
       drawStr(ctx, rx + cardW / 2, cardY + 18, '성질 카드', 10.2, P.amber, 'center', '700');
       const pLines = wrapLines(ctx, pCard.text, cardW - 18, `700 11.8px ${FONT}`);
       const pSy = cardY + cardH * 0.56 - ((pLines.length - 1) * 16) / 2;
       pLines.forEach((ln, li) => drawStr(ctx, rx + cardW / 2, pSy + li * 16, ln, 11.8, P.ink, 'center', '800'));
 
-      // Center Red Bell!
+      // Center Red Bell with tactile press & radial gloss!
       const bellX = area.x + area.w * 0.50, bellY = cardY + cardH * 0.52;
-      ctx.fillStyle = '#dc2626'; ctx.strokeStyle = '#991b1b'; ctx.lineWidth = 2.4;
+      const bellHov = !isPreview && g && g.isHovered && g.isHovered(this, 'bell_slap');
+      const bellPrs = !isPreview && g && g.isPressed && g.isPressed(this, 'bell_slap');
+      ctx.save();
+      if (bellPrs) { ctx.translate(bellX, bellY); ctx.scale(0.93, 0.93); ctx.translate(-bellX, -bellY); }
+      ctx.shadowColor = 'rgba(225,29,72,0.28)'; ctx.shadowBlur = bellHov ? 14 : 8; ctx.shadowOffsetY = 3;
+      const bellG = ctx.createRadialGradient(bellX - 7, bellY - 7, 3, bellX, bellY, 24);
+      bellG.addColorStop(0, '#fb7185'); bellG.addColorStop(0.55, '#e11d48'); bellG.addColorStop(1, '#9f1239');
+      ctx.fillStyle = bellG; ctx.strokeStyle = '#881337'; ctx.lineWidth = 2;
       ctx.beginPath(); ctx.arc(bellX, bellY, 24, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-      ctx.fillStyle = '#fecaca'; ctx.beginPath(); ctx.arc(bellX - 6, bellY - 6, 6, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#0f172a'; ctx.beginPath(); ctx.arc(bellX, bellY, 6, 0, Math.PI * 2); ctx.fill();
+      ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
+      ctx.fillStyle = 'rgba(255,255,255,0.45)'; ctx.beginPath(); ctx.arc(bellX - 7, bellY - 7, 5.5, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#1e293b'; ctx.beginPath(); ctx.arc(bellX, bellY, 5.5, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
       drawHaloStr(ctx, bellX, bellY + 34, '종 치기!', 10.8, P.rose);
 
-      // Action Buttons row at bottom of stage
-      const btnY = cardY + cardH + 16;
-      const bw = Math.min(110, (area.w - 44) / 3);
+      // Action Buttons row at bottom of stage (tactile RB_GFX.UI.drawBtn)
+      const btnY = cardY + cardH + 18;
+      const bw = Math.min(116, (area.w - 44) / 3);
       const bx1 = area.x + area.w / 2 - bw * 1.5 - 8;
       const bx2 = area.x + area.w / 2 - bw / 2;
       const bx3 = area.x + area.w / 2 + bw * 0.5 + 8;
@@ -5742,7 +5970,7 @@ async function sendRemoteHintToSelectedStudent() {
         st.gameLocked = true;
         if (isMatch) {
           st.gameScore += 1;
-          st.gameMsg = `★ 딩동! 정답! [${qCard.name}]은(는) "${pCard.text}" 성질이 맞습니다! (획득 ${st.gameScore}장)`;
+          st.gameMsg = `딩동! 정답! [${qCard.name}]은(는) "${pCard.text}" 성질이 맞습니다! (획득 ${st.gameScore}장)`;
         } else {
           st.gameMsg = `앗! [${qCard.name}]은(는) "${pCard.text}" 성질이 항상 성립하지 않아요!`;
         }
@@ -5753,36 +5981,46 @@ async function sendRemoteHintToSelectedStudent() {
         st.gameLocked = true;
         if (!isMatch) {
           st.gameScore += 1;
-          st.gameMsg = `★ 정확한 패스! [${qCard.name}]과(와) 맞지 않는 카드였습니다! (점수 ${st.gameScore})`;
+          st.gameMsg = `정확한 패스! [${qCard.name}]과(와) 맞지 않는 카드였습니다! (점수 ${st.gameScore})`;
         } else {
           st.gameMsg = `아쉬워요! [${qCard.name}]과(와) 올바른 짝이었으므로 종을 쳐야 했어요!`;
         }
         this.setReadout(st.gameMsg);
       };
 
-      fillStrokeBox(ctx, bx1, btnY, bw, 30, 8, P.rose, '#9f1239', 1.4);
-      drawStr(ctx, bx1 + bw / 2, btnY + 15, '종 치기 (맞음)', 10.8, '#ffffff', 'center', '800');
-      fillStrokeBox(ctx, bx2, btnY, bw, 30, 8, P.white, P.border, 1.3);
-      drawStr(ctx, bx2 + bw / 2, btnY + 15, '넘기기 (틀림)', 10.8, P.sub, 'center', '700');
-      fillStrokeBox(ctx, bx3, btnY, bw, 30, 8, P.primary, P.primaryDark, 1.3);
-      drawStr(ctx, bx3 + bw / 2, btnY + 15, '새 카드 뽑기', 10.8, '#ffffff', 'center', '800');
-
-      if (!isPreview) {
-        this.addHit({ shape: 'circle', cx: bellX, cy: bellY, r: 30, role: 'bell_slap', onClick: slapBell });
-        this.addHit({ x: bx1, y: btnY, w: bw, h: 30, role: 'btn_slap', onClick: slapBell });
-        this.addHit({ x: bx2, y: btnY, w: bw, h: 30, role: 'btn_pass', onClick: passTurn });
-        this.addHit({ x: bx3, y: btnY, w: bw, h: 30, role: 'btn_next', onClick: drawNextPair });
+      if (g && g.UI && g.UI.drawBtn) {
+        g.UI.drawBtn(this, ctx, bx1, btnY, bw, 32, '종 치기 (맞음)', { active: true, bg: P.rose, border: '#be123c', color: '#ffffff', role: 'btn_slap', size: 10.6, onClick: slapBell }, isPreview);
+        g.UI.drawBtn(this, ctx, bx2, btnY, bw, 32, '넘기기 (틀림)', { active: false, role: 'btn_pass', size: 10.6, onClick: passTurn }, isPreview);
+        g.UI.drawBtn(this, ctx, bx3, btnY, bw, 32, '새 카드 뽑기', { active: true, role: 'btn_next', size: 10.6, onClick: drawNextPair }, isPreview);
+        if (!isPreview) this.addHit({ shape: 'circle', cx: bellX, cy: bellY, r: 30, role: 'bell_slap', onClick: slapBell });
+      } else {
+        fillStrokeBox(ctx, bx1, btnY, bw, 30, 8, P.rose, '#9f1239', 1.4);
+        drawStr(ctx, bx1 + bw / 2, btnY + 15, '종 치기 (맞음)', 10.8, '#ffffff', 'center', '800');
+        fillStrokeBox(ctx, bx2, btnY, bw, 30, 8, P.white, P.border, 1.3);
+        drawStr(ctx, bx2 + bw / 2, btnY + 15, '넘기기 (틀림)', 10.8, P.sub, 'center', '700');
+        fillStrokeBox(ctx, bx3, btnY, bw, 30, 8, P.primary, P.primaryDark, 1.3);
+        drawStr(ctx, bx3 + bw / 2, btnY + 15, '새 카드 뽑기', 10.8, '#ffffff', 'center', '800');
+        if (!isPreview) {
+          this.addHit({ shape: 'circle', cx: bellX, cy: bellY, r: 30, role: 'bell_slap', onClick: slapBell });
+          this.addHit({ x: bx1, y: btnY, w: bw, h: 30, role: 'btn_slap', onClick: slapBell });
+          this.addHit({ x: bx2, y: btnY, w: bw, h: 30, role: 'btn_pass', onClick: passTurn });
+          this.addHit({ x: bx3, y: btnY, w: bw, h: 30, role: 'btn_next', onClick: drawNextPair });
+        }
       }
       if (showFoot) {
-        drawFooter(ctx, area, area.y + stageH + 6, 36, P.emeraldSoft, P.emeraldBorder, st.gameMsg, '#065f46', isPreview);
+        drawFooter(ctx, area, area.y + stageH + 8, 36, P.emeraldSoft, P.emeraldBorder, st.gameMsg, '#065f46', isPreview);
       }
     },
 
-    drawMiniQuadIcon(ctx, cx, cy, r, kind) {
+    drawMiniQuadIcon(ctx, cx, cy, r, kind, color) {
+      const col = color || P.primaryDark;
       ctx.save();
-      ctx.fillStyle = 'rgba(37, 99, 235, 0.14)'; ctx.strokeStyle = P.primaryDark; ctx.lineWidth = 2;
+      ctx.fillStyle = color ? `${color}24` : 'rgba(37, 99, 235, 0.14)';
+      ctx.strokeStyle = col; ctx.lineWidth = 1.8; ctx.lineJoin = 'round';
       ctx.beginPath();
-      if (kind === 'trap') {
+      if (kind === 'quad') {
+        ctx.moveTo(cx - r * 0.72, cy - r * 0.55); ctx.lineTo(cx + r * 0.55, cy - r * 0.72); ctx.lineTo(cx + r * 0.92, cy + r * 0.55); ctx.lineTo(cx - r * 0.85, cy + r * 0.65);
+      } else if (kind === 'trap') {
         ctx.moveTo(cx - r * 0.5, cy - r * 0.6); ctx.lineTo(cx + r * 0.7, cy - r * 0.6); ctx.lineTo(cx + r, cy + r * 0.6); ctx.lineTo(cx - r, cy + r * 0.6);
       } else if (kind === 'iso_trap') {
         ctx.moveTo(cx - r * 0.55, cy - r * 0.6); ctx.lineTo(cx + r * 0.55, cy - r * 0.6); ctx.lineTo(cx + r, cy + r * 0.6); ctx.lineTo(cx - r, cy + r * 0.6);
@@ -5803,79 +6041,132 @@ async function sendRemoteHintToSelectedStudent() {
     // MODE 3: Quadrilateral Hierarchy Map & Binary Decision Tree (3-7, 4-9)
     // =========================================================================
     drawHierarchyTreeLab(ctx, area, lab, st, isPreview) {
+      const g = GFX();
       let cy = this.drawTabChips(ctx, area.x, area.y, area.w, [
         { chipLabel: '① 사각형 진화 계층도 (클릭 탐구)' },
         { chipLabel: '② [문제 5] 예/아니요 분류 트리' }
       ], st.pageIdx || 0, (i) => { st.pageIdx = i; }, isPreview);
       const availH = Math.max(72, area.y + area.h - cy);
       const showFoot = availH >= 155;
-      const stageH = Math.max(72, availH - (showFoot ? 40 : 0));
-      fillStrokeBox(ctx, area.x, cy, area.w, stageH, 12, '#ffffff', P.border, 1.3);
+      const stageH = Math.max(72, availH - (showFoot ? 42 : 0));
+      drawStage(ctx, area.x, cy, area.w, stageH, { dots: true });
 
       if ((st.pageIdx || 0) === 0) {
         const nodes = [
-          { id: 'quad', name: '사각형', x: 0.50, y: 0.10, col: '#64748b', info: '사각형: 4개의 선분으로 둘러싸인 도형' },
-          { id: 'trap', name: '사다리꼴', x: 0.50, y: 0.30, col: P.amber, info: '사다리꼴: 한 쌍의 대변이 평행한 사각형' },
-          { id: 'para', name: '평행사변형', x: 0.50, y: 0.50, col: P.rose, info: '평행사변형: 두 쌍 대변 평행·길이 같음, 대각 같음, 대각선 이등분' },
-          { id: 'rect', name: '직사각형', x: 0.25, y: 0.71, col: P.primary, info: '직사각형: 평행사변형 + 한 내각 90° (또는 두 대각선 길이 같음)' },
-          { id: 'rhom', name: '마름모', x: 0.75, y: 0.71, col: P.purple, info: '마름모: 평행사변형 + 이웃 변 같음 (또는 두 대각선 수직)' },
-          { id: 'sq', name: '정사각형', x: 0.50, y: 0.90, col: P.emerald, info: '정사각형: 직사각형 + 마름모 성질 모두 만족! (길이 같고 수직이등분)' }
+          { id: 'quad', name: '사각형', x: 0.50, y: 0.10, col: '#475569', soft: '#f1f5f9', info: '사각형: 4개의 선분으로 둘러싸인 도형' },
+          { id: 'trap', name: '사다리꼴', x: 0.50, y: 0.30, col: P.amber, soft: P.amberSoft, info: '사다리꼴: 한 쌍의 대변이 평행한 사각형' },
+          { id: 'para', name: '평행사변형', x: 0.50, y: 0.50, col: P.rose, soft: P.roseSoft, info: '평행사변형: 두 쌍 대변 평행·길이 같음, 대각 같음, 대각선 이등분' },
+          { id: 'rect', name: '직사각형', x: 0.23, y: 0.71, col: P.primary, soft: P.primarySoft, info: '직사각형: 평행사변형 + 한 내각 90° (또는 두 대각선 길이 같음)' },
+          { id: 'rhom', name: '마름모', x: 0.77, y: 0.71, col: P.purple, soft: P.purpleSoft, info: '마름모: 평행사변형 + 이웃 변 같음 (또는 두 대각선 수직)' },
+          { id: 'sq', name: '정사각형', x: 0.50, y: 0.90, col: P.emerald, soft: P.emeraldSoft, info: '정사각형: 직사각형 + 마름모 성질 모두 만족! (길이 같고 수직이등분)' }
         ];
         const edges = [
-          [0, 1, '한 쌍의 대변이 평행', 'right', 12, 0],
-          [1, 2, '다른 한 쌍도 평행', 'right', 12, 0],
-          [2, 3, '90° / AC=BD', 'right-align', -14, -5],
-          [2, 4, '변 같음 / ⊥', 'left-align', 14, -5],
-          [3, 5, '변 같음 / ⊥', 'right-align', -14, 7],
-          [4, 5, '90° / AC=BD', 'left-align', 14, 7]
+          [0, 1, '한 쌍의 대변 평행', 14, 0, 'left'],
+          [1, 2, '다른 한 쌍도 평행', 14, 0, 'left'],
+          [2, 3, '90° / AC=BD', -18, -6, 'right'],
+          [2, 4, '이웃 변 같음 / ⊥', 18, -6, 'left'],
+          [3, 5, '이웃 변 같음 / ⊥', -18, 8, 'right'],
+          [4, 5, '90° / AC=BD', 18, 8, 'left']
         ];
         const sel = st.highlightIdx >= 0 ? st.highlightIdx : 5;
-        const nw = Math.min(114, area.w * 0.26);
-        const nh = Math.min(34, Math.max(24, stageH * 0.11));
+        const nw = Math.min(134, area.w * 0.28);
+        const nh = Math.min(36, Math.max(26, stageH * 0.115));
 
-        // 1. Draw connecting lines first
+        // 1. Directional edges with exact box-boundary trimming & crisp arrowheads
         edges.forEach(([a, b]) => {
           const p1 = { x: area.x + nodes[a].x * area.w, y: cy + nodes[a].y * stageH };
           const p2 = { x: area.x + nodes[b].x * area.w, y: cy + nodes[b].y * stageH };
-          ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = 2;
-          ctx.beginPath(); ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.stroke();
+          const onPath = (a === sel || b === sel);
+          const col = onPath ? nodes[sel].col : '#94a3b8';
+          const ang = Math.atan2(p2.y - p1.y, p2.x - p1.x);
+          const cA = Math.abs(Math.cos(ang)), sA = Math.abs(Math.sin(ang));
+          const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y) || 1;
+          const tBox = Math.min(
+            cA > 1e-4 ? (nw / 2 + 2) / cA : 1e9,
+            sA > 1e-4 ? (nh / 2 + 2) / sA : 1e9
+          );
+          const trimStart = Math.min(dist * 0.4, tBox);
+          const trimEnd = Math.min(dist * 0.45, tBox + 2);
+          const sx = p1.x + Math.cos(ang) * trimStart;
+          const sy = p1.y + Math.sin(ang) * trimStart;
+          const ex = p2.x - Math.cos(ang) * trimEnd;
+          const ey = p2.y - Math.sin(ang) * trimEnd;
+          ctx.save();
+          ctx.strokeStyle = col;
+          ctx.lineWidth = onPath ? 2.2 : 1.55;
+          ctx.lineCap = 'round';
+          ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(ex - Math.cos(ang) * 3, ey - Math.sin(ang) * 3); ctx.stroke();
+          // Crisp tapered arrowhead landing cleanly at target card border
+          ctx.translate(ex, ey); ctx.rotate(ang);
+          ctx.fillStyle = col;
+          ctx.beginPath(); ctx.moveTo(1.5, 0); ctx.lineTo(-7.2, -3.8); ctx.lineTo(-5.2, 0); ctx.lineTo(-7.2, 3.8); ctx.closePath(); ctx.fill();
+          ctx.restore();
         });
 
-        // 2. Draw node boxes
+        // 2. Elevated tactile node cards with miniature shape icons + hover/press physics
         nodes.forEach((nd, i) => {
           const cx = area.x + nd.x * area.w, cyN = cy + nd.y * stageH;
           const active = sel === i;
-          fillStrokeBox(ctx, cx - nw / 2, cyN - nh / 2, nw, nh, 9, active ? `${nd.col}22` : '#ffffff', active ? nd.col : P.border, active ? 2.4 : 1.3);
-          drawStr(ctx, cx, cyN, nd.name, 12.2, active ? nd.col : P.ink, 'center', '800', nw - 10);
+          const role = `hier_${nd.id}`;
+          const hov = !isPreview && g && g.isHovered && g.isHovered(this, role);
+          const prs = !isPreview && g && g.isPressed && g.isPressed(this, role);
+          const bx = cx - nw / 2, by = cyN - nh / 2;
+
+          ctx.save();
+          if (prs) { ctx.translate(cx, cyN); ctx.scale(0.97, 0.96); ctx.translate(-cx, -cyN); }
+          ctx.shadowColor = active ? `${nd.col}2c` : 'rgba(15, 23, 42, 0.07)';
+          ctx.shadowBlur = active || hov ? 12 : 5;
+          ctx.shadowOffsetY = active || hov ? 3 : 1.5;
+          fillStrokeBox(ctx, bx, by, nw, nh, 10, active ? nd.soft : (hov ? '#f8fbff' : '#ffffff'), active || hov ? nd.col : 'rgba(203,213,225,0.88)', active ? 2.1 : 1.25);
+          ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
+          // Mini shape icon on left of card when width allows
+          if (nw >= 92) {
+            this.drawMiniQuadIcon(ctx, bx + 20, cyN, Math.min(8.5, nh * 0.27), nd.id, nd.col);
+            drawStr(ctx, bx + 34 + (nw - 40) / 2, cyN + 0.5, nd.name, 11.6, active ? nd.col : P.ink, 'center', active ? '800' : '700', nw - 40);
+          } else {
+            drawStr(ctx, cx, cyN + 0.5, nd.name, 11.4, active ? nd.col : P.ink, 'center', '800', nw - 10);
+          }
+          ctx.restore();
+
           if (!isPreview) {
-            this.addHit({ x: cx - nw / 2, y: cyN - nh / 2, w: nw, h: nh, role: `hier_${nd.id}`, onClick: () => { st.highlightIdx = i; this.setReadout(nd.info); } });
+            this.addHit({ x: bx, y: by, w: nw, h: nh, role, onClick: () => { st.highlightIdx = i; this.setReadout(nd.info); } });
           }
         });
 
-        // 3. Draw edge labels cleanly AFTER boxes so nothing is ever occluded
-        if (!isPreview) {
-          edges.forEach(([a, b, lbl, modeAlign, ox, oy]) => {
+        // 3. Clean frosted pill badges for condition labels along edges
+        if (!isPreview && area.w >= 340) {
+          edges.forEach(([a, b, lbl, ox, oy, al]) => {
             const p1 = { x: area.x + nodes[a].x * area.w, y: cy + nodes[a].y * stageH };
             const p2 = { x: area.x + nodes[b].x * area.w, y: cy + nodes[b].y * stageH };
             const mx = (p1.x + p2.x) / 2 + ox;
             const my = (p1.y + p2.y) / 2 + oy;
-            const al = modeAlign === 'right-align' ? 'right' : 'left';
-            drawHaloStr(ctx, mx, my, lbl, 11.2, P.sub, al, '700');
+            const onPath = (a === sel || b === sel);
+            if (g && g.MathText && g.MathText.drawPill) {
+              g.MathText.drawPill(ctx, mx, my, lbl, {
+                size: 9.6, weight: onPath ? '800' : '600',
+                color: onPath ? nodes[sel].col : P.sub,
+                bg: 'rgba(255, 255, 255, 0.94)',
+                border: onPath ? `${nodes[sel].col}66` : 'rgba(203, 213, 225, 0.72)',
+                align: al, padX: 7, h: 20, shadow: false
+              });
+            } else {
+              drawHaloStr(ctx, mx, my, lbl, 10.6, onPath ? nodes[sel].col : P.sub, al, '700');
+            }
           });
         }
         if (showFoot) {
-          drawFooter(ctx, area, cy + stageH + 6, 34, P.emeraldSoft, P.emeraldBorder, nodes[sel].info, '#065f46', isPreview);
+          drawFooter(ctx, area, cy + stageH + 8, 34, nodes[sel].soft, P.emeraldBorder, nodes[sel].info, nodes[sel].col, isPreview);
         }
         return;
       }
 
       // Tab 2: Textbook p.188 문제 5 Binary Decision Tree
       const qBoxes = [
-        { x: 0.14, y: 0.58, txt: '두 대각선이\n서로 이등분?', col: '#ea580c' },
+        { x: 0.14, y: 0.58, txt: '두 대각선이\n서로 이등분?', col: '#d97706' },
         { x: 0.42, y: 0.34, txt: '두 대각선이\n서로 수직?', col: '#0284c7' },
         { x: 0.68, y: 0.22, txt: '두 대각선\n길이 같음?', col: '#7c3aed' },
         { x: 0.68, y: 0.50, txt: '두 대각선\n길이 같음?', col: '#7c3aed' },
-        { x: 0.42, y: 0.80, txt: '한 쌍 대변\n평행?', col: '#16a34a' }
+        { x: 0.42, y: 0.80, txt: '한 쌍 대변\n평행?', col: '#059669' }
       ];
       const leaves = [
         { y: 0.14, lbl: '① 예', q: 2 }, { y: 0.29, lbl: '② 아니요', q: 2 },
@@ -5883,9 +6174,20 @@ async function sendRemoteHintToSelectedStudent() {
         { y: 0.74, lbl: '⑤ 예', q: 4 }, { y: 0.89, lbl: '그 외 사각형', q: 4 }
       ];
       const conn = (x1, y1, x2, y2, lbl) => {
-        ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = 1.6;
-        ctx.beginPath(); ctx.moveTo(area.x + x1 * area.w, cy + y1 * stageH); ctx.lineTo(area.x + x2 * area.w, cy + y2 * stageH); ctx.stroke();
-        if (lbl) drawHaloStr(ctx, area.x + ((x1 + x2) / 2) * area.w, cy + ((y1 + y2) / 2) * stageH, lbl, 9.2, lbl === '예' ? P.primary : P.rose);
+        const px1 = area.x + x1 * area.w, py1 = cy + y1 * stageH;
+        const px2 = area.x + x2 * area.w, py2 = cy + y2 * stageH;
+        ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = 1.65;
+        ctx.beginPath(); ctx.moveTo(px1, py1); ctx.lineTo(px2, py2); ctx.stroke();
+        if (lbl) {
+          if (g && g.MathText && g.MathText.drawPill) {
+            g.MathText.drawPill(ctx, (px1 + px2) / 2, (py1 + py2) / 2, lbl, {
+              size: 9.0, weight: '800', color: lbl === '예' ? P.primary : P.rose,
+              bg: '#ffffff', border: lbl === '예' ? P.primaryBorder : P.roseBorder, padX: 6, h: 18, shadow: false
+            });
+          } else {
+            drawHaloStr(ctx, (px1 + px2) / 2, (py1 + py2) / 2, lbl, 9.2, lbl === '예' ? P.primary : P.rose);
+          }
+        }
       };
       conn(0.14, 0.58, 0.42, 0.34, '예'); conn(0.14, 0.58, 0.42, 0.80, '아니요');
       conn(0.42, 0.34, 0.68, 0.22, '예'); conn(0.42, 0.34, 0.68, 0.50, '아니요');
@@ -5893,23 +6195,95 @@ async function sendRemoteHintToSelectedStudent() {
 
       qBoxes.forEach((qb) => {
         const bx = area.x + qb.x * area.w, by = cy + qb.y * stageH;
-        const bw = Math.min(92, area.w * 0.22), bh = 38;
-        fillStrokeBox(ctx, bx - bw / 2, by - bh / 2, bw, bh, 8, '#fff', qb.col, 1.8);
+        const bw = Math.min(96, area.w * 0.22), bh = 40;
+        drawStage(ctx, bx - bw / 2, by - bh / 2, bw, bh, { r: 9, bg: '#ffffff', border: qb.col, lw: 1.7 });
         const lns = qb.txt.split('\n');
-        lns.forEach((ln, li) => drawStr(ctx, bx, by + (li - 0.5) * 12, ln, 9.6, qb.col, 'center', '800'));
+        lns.forEach((ln, li) => drawStr(ctx, bx, by + (li - 0.5) * 12.5, ln, 9.6, qb.col, 'center', '800'));
       });
       leaves.forEach((lf, i) => {
         const bx = area.x + 0.89 * area.w, by = cy + lf.y * stageH;
-        const bw = Math.min(76, area.w * 0.18), bh = 24;
-        fillStrokeBox(ctx, bx - bw / 2, by - bh / 2, bw, bh, 7, i === 5 ? P.bgCard : P.primarySoft, i === 5 ? P.border : P.primary, 1.3);
+        const bw = Math.min(80, area.w * 0.19), bh = 25;
+        fillStrokeBox(ctx, bx - bw / 2, by - bh / 2, bw, bh, 8, i === 5 ? P.bgCard : P.primarySoft, i === 5 ? P.border : P.primary, 1.3);
         drawStr(ctx, bx, by, lf.lbl, 9.6, i === 5 ? P.sub : P.primaryDark, 'center', '800');
       });
       if (!isPreview) {
         this.addHit({ x: area.x, y: cy, w: area.w, h: stageH, role: 'tree_click', onClick: () => { this.setReadout('왼쪽 질문에서 예/아니요 길을 따라가며 ①~⑤ 사각형을 분류해 보세요!'); } });
       }
       if (showFoot) {
-        drawFooter(ctx, area, cy + stageH + 6, 34, P.amberSoft, P.amberBorder, '질문 트리의 예/아니요 분기를 따라 ①~⑤에 들어갈 사각형을 우측에서 선택하세요!', '#92400e', isPreview);
+        drawFooter(ctx, area, cy + stageH + 8, 34, P.amberSoft, P.amberBorder, '질문 트리의 예/아니요 분기를 따라 ①~⑤에 들어갈 사각형을 우측에서 선택하세요!', '#92400e', isPreview);
       }
+    },
+
+    // Helper: detect clean base polygons & connected-component centroids (zero spoilers!)
+    analyzeDiagramTopology(diag, ptMap) {
+      const adj = {};
+      const keys = Object.keys(ptMap);
+      keys.forEach((k) => { adj[k] = new Set(); });
+      (diag.segments || []).forEach((sg) => {
+        const a = sg[0], b = sg[1], opt = sg[2] || {};
+        if (!ptMap[a] || !ptMap[b] || opt.dashed) return;
+        adj[a].add(b);
+        adj[b].add(a);
+      });
+      const seen = new Set();
+      const comps = [];
+      const compCentroid = {};
+      keys.forEach((k) => {
+        if (seen.has(k)) return;
+        const q = [k], comp = [];
+        seen.add(k);
+        while (q.length) {
+          const cur = q.shift();
+          comp.push(cur);
+          adj[cur].forEach((nb) => { if (!seen.has(nb)) { seen.add(nb); q.push(nb); } });
+        }
+        comps.push(comp);
+        let sx = 0, sy = 0;
+        comp.forEach((vk) => { sx += ptMap[vk].x; sy += ptMap[vk].y; });
+        const ctr = { x: sx / comp.length, y: sy / comp.length };
+        comp.forEach((vk) => { compCentroid[vk] = ctr; });
+      });
+
+      const hasEdge = (a, b) => !!(adj[a] && adj[a].has(b));
+      const polyArea = (arr) => {
+        let s = 0;
+        for (let i = 0; i < arr.length; i++) {
+          const p1 = ptMap[arr[i]], p2 = ptMap[arr[(i + 1) % arr.length]];
+          s += p1.x * p2.y - p2.x * p1.y;
+        }
+        return Math.abs(s) / 2;
+      };
+      const autoPolys = [];
+      if (!(diag.fills && diag.fills.length)) {
+        comps.forEach((comp) => {
+          if (comp.length < 3) return;
+          const set = new Set(comp);
+          const quads = [['A', 'B', 'C', 'D'], ['E', 'F', 'G', 'H'], ['P', 'Q', 'R', 'S']];
+          for (let qi = 0; qi < quads.length; qi++) {
+            const q = quads[qi];
+            if (q.every((k) => set.has(k)) && hasEdge(q[0], q[1]) && hasEdge(q[1], q[2]) && hasEdge(q[2], q[3]) && hasEdge(q[3], q[0])) {
+              autoPolys.push(q);
+              return;
+            }
+          }
+          // Fallback: largest-area simple triangle in component
+          let bestTri = null, bestA = 0;
+          for (let i = 0; i < comp.length; i++) {
+            for (let j = i + 1; j < comp.length; j++) {
+              if (!hasEdge(comp[i], comp[j])) continue;
+              for (let k = j + 1; k < comp.length; k++) {
+                if (hasEdge(comp[i], comp[k]) && hasEdge(comp[j], comp[k])) {
+                  const tri = [comp[i], comp[j], comp[k]];
+                  const ar = polyArea(tri);
+                  if (ar > bestA) { bestA = ar; bestTri = tri; }
+                }
+              }
+            }
+          }
+          if (bestTri && bestA > 80) autoPolys.push(bestTri);
+        });
+      }
+      return { compCentroid, autoPolys };
     },
 
     // =========================================================================
@@ -5952,10 +6326,10 @@ async function sendRemoteHintToSelectedStudent() {
 
       const availH = Math.max(72, area.y + area.h - cy);
       const footerH = (diag.caption && availH >= 150) ? 36 : 0;
-      const stageH = Math.max(66, availH - (footerH ? footerH + 6 : 0));
-      if (!diag.noFrame) fillStrokeBox(ctx, area.x, cy, area.w, stageH, 12, '#ffffff', P.border, 1.3);
+      const stageH = Math.max(66, availH - (footerH ? footerH + 8 : 0));
+      if (!diag.noFrame) drawStage(ctx, area.x, cy, area.w, stageH, { dots: true });
 
-      const pad = stageH < 120 ? 10 : 22;
+      const pad = stageH < 120 ? 10 : 24;
       const boxW = area.w - pad * 2, boxH = stageH - pad * 2;
       const s = Math.min(boxW / (diag.vw || 100), boxH / (diag.vh || 100));
       const ox = area.x + (area.w - (diag.vw || 100) * s) / 2;
@@ -5965,25 +6339,37 @@ async function sendRemoteHintToSelectedStudent() {
         const [vx, vy] = diag.pts[k];
         ptMap[k] = { x: ox + vx * s, y: oy + vy * s };
       });
+      const topo = this.analyzeDiagramTopology(diag, ptMap);
 
-      // Fills & highlighted sub-regions
-      (diag.fills || []).forEach((fl) => {
-        const verts = fl.pts.map((k) => ptMap[k]).filter(Boolean);
-        if (verts.length < 3) return;
-        ctx.fillStyle = fl.color || 'rgba(37,99,235,0.08)';
-        ctx.beginPath(); verts.forEach((p, i) => i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y));
-        ctx.closePath(); ctx.fill();
-      });
+      // Subtle translucent base polygon fills (explicit OR auto-detected solid quad/triangle)
+      if (diag.fills && diag.fills.length) {
+        diag.fills.forEach((fl) => {
+          const verts = fl.pts.map((k) => ptMap[k]).filter(Boolean);
+          if (verts.length < 3) return;
+          drawPoly(ctx, verts, { fill: fl.color || 'rgba(37,99,235,0.08)', stroke: 'transparent', lw: 0 });
+        });
+      } else if (topo.autoPolys.length) {
+        topo.autoPolys.forEach((poly, pi) => {
+          const verts = poly.map((k) => ptMap[k]).filter(Boolean);
+          if (verts.length < 3) return;
+          drawPoly(ctx, verts, {
+            fillTop: pi === 0 ? 'rgba(37, 99, 235, 0.085)' : 'rgba(2, 132, 199, 0.085)',
+            fillBot: pi === 0 ? 'rgba(37, 99, 235, 0.025)' : 'rgba(2, 132, 199, 0.025)',
+            stroke: 'transparent', lw: 0
+          });
+        });
+      }
       if (diag.regions && st.highlightIdx >= 0 && diag.regions[st.highlightIdx]) {
         const rg = diag.regions[st.highlightIdx];
         const polys = rg.polys || [rg.pts];
         polys.forEach((poly, pi) => {
           const verts = (poly || []).map((k) => ptMap[k]).filter(Boolean);
           if (verts.length < 3) return;
-          ctx.fillStyle = pi === 0 ? 'rgba(37,99,235,0.18)' : 'rgba(5,150,105,0.18)';
-          ctx.strokeStyle = pi === 0 ? P.primary : P.emerald; ctx.lineWidth = 2.4;
-          ctx.beginPath(); verts.forEach((p, i) => i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y));
-          ctx.closePath(); ctx.fill(); ctx.stroke();
+          drawPoly(ctx, verts, {
+            fillTop: pi === 0 ? 'rgba(37,99,235,0.20)' : 'rgba(5,150,105,0.20)',
+            fillBot: pi === 0 ? 'rgba(37,99,235,0.05)' : 'rgba(5,150,105,0.05)',
+            stroke: pi === 0 ? P.primary : P.emerald, lw: 2.3
+          });
         });
       }
 
@@ -5994,9 +6380,10 @@ async function sendRemoteHintToSelectedStudent() {
         const opt = sg[2] || {};
         ctx.save();
         if (opt.dashed) ctx.setLineDash([4, 3]);
-        ctx.strokeStyle = opt.color || P.ink;
-        ctx.lineWidth = opt.lw || 2.1;
+        ctx.strokeStyle = opt.color || '#1e293b';
+        ctx.lineWidth = opt.lw || 2.15;
         ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
         ctx.beginPath(); ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.stroke();
         ctx.restore();
         if (opt.ticks) QDraw.tickMarks(ctx, p1, p2, opt.ticks, opt.tickColor || P.rose);
@@ -6020,7 +6407,7 @@ async function sendRemoteHintToSelectedStudent() {
 
       // Right angles & angle arcs
       (diag.rightAngles || []).forEach(([vK, p1K, p2K, sz]) => {
-        if (ptMap[vK] && ptMap[p1K] && ptMap[p2K]) QDraw.rightAngle(ctx, ptMap[vK], ptMap[p1K], ptMap[p2K], sz || 9, P.ink);
+        if (ptMap[vK] && ptMap[p1K] && ptMap[p2K]) QDraw.rightAngle(ctx, ptMap[vK], ptMap[p1K], ptMap[p2K], sz || 9.5, '#334155');
       });
       (diag.angles || []).forEach((ang) => {
         const V = ptMap[ang.v], P1 = ptMap[ang.p1], P2 = ptMap[ang.p2];
@@ -6031,9 +6418,9 @@ async function sendRemoteHintToSelectedStudent() {
         });
       });
 
-      // Vertex dots & labels
+      // Vertex dots & italic serif labels
       const allPts = Object.values(ptMap);
-      const centroid = allPts.length ? {
+      const fallbackCentroid = allPts.length ? {
         x: allPts.reduce((acc, p) => acc + p.x, 0) / allPts.length,
         y: allPts.reduce((acc, p) => acc + p.y, 0) / allPts.length
       } : { x: area.x + area.w / 2, y: cy + stageH / 2 };
@@ -6043,12 +6430,14 @@ async function sendRemoteHintToSelectedStudent() {
         if (!pt) return;
         if (lb.dot) {
           ctx.fillStyle = lb.dotColor || P.ink;
-          ctx.beginPath(); ctx.arc(pt.x, pt.y, 3.4, 0, Math.PI * 2); ctx.fill();
+          ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.4;
+          ctx.beginPath(); ctx.arc(pt.x, pt.y, 3.6, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
         }
         if (lb.dx != null || lb.dy != null) {
-          drawHaloStr(ctx, pt.x + (lb.dx || 0), pt.y + (lb.dy || 0), lb.text || lb.pt, 12, lb.color || P.ink, 'center', '800');
+          drawHaloStr(ctx, pt.x + (lb.dx || 0), pt.y + (lb.dy || 0), lb.text || lb.pt, 12.6, lb.color || P.ink, 'center', '700');
         } else {
-          QDraw.vertexLabel(ctx, pt, centroid, lb.text || lb.pt, lb.off || 14, lb.color || P.ink);
+          const ctr = topo.compCentroid[lb.pt] || fallbackCentroid;
+          QDraw.vertexLabel(ctx, pt, ctr, lb.text || lb.pt, lb.off || 15, lb.color || P.ink);
         }
       });
 
@@ -6071,7 +6460,7 @@ async function sendRemoteHintToSelectedStudent() {
       }
 
       if (footerH > 0) {
-        drawFooter(ctx, area, cy + stageH + 6, footerH, P.bgCard, '#e2e8f0', diag.caption, P.sub, isPreview);
+        drawFooter(ctx, area, cy + stageH + 8, footerH, 'rgba(248, 250, 252, 0.96)', P.primaryBorder, diag.caption, P.sub, isPreview);
       }
     },
 
@@ -6079,6 +6468,7 @@ async function sendRemoteHintToSelectedStudent() {
     // MODE 5: Interactive Card Boards (4-1 O/X, 2-11 Friend Conditions, 3-11 6-Quad Diags)
     // =========================================================================
     drawCardBoardLab(ctx, area, lab, st, isPreview) {
+      const g = GFX();
       const v = lab.variant || 'ox_cards';
 
       // --- 4-1: Interactive O/X Board with Two-Way Sync ---
@@ -6091,22 +6481,35 @@ async function sendRemoteHintToSelectedStudent() {
         items.forEach((it, idx) => {
           const y = area.y + idx * (rowH + gap);
           const curVal = this.readFieldChipValue(it.fieldId) || st.oxMap[it.fieldId] || '';
-          fillStrokeBox(ctx, area.x, y, area.w, rowH, 10, '#ffffff', curVal ? P.primaryBorder : P.border, curVal ? 1.6 : 1.1);
-          const lines = wrapLines(ctx, it.text, area.w - 110, `600 11.4px ${FONT}`);
-          ctx.fillStyle = P.ink; ctx.font = `600 ${rbFontPx(ctx, 11.4)}px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+          drawStage(ctx, area.x, y, area.w, rowH, {
+            r: 10, shadow: false, bg: '#ffffff',
+            border: curVal ? P.primaryBorder : 'rgba(203,213,225,0.75)', lw: curVal ? 1.5 : 1.1
+          });
+          const lines = wrapLines(ctx, it.text, area.w - 112, `600 11.4px ${FONT}`);
           const sy = y + rowH / 2 - ((lines.length - 1) * 14) / 2;
-          lines.forEach((ln, li) => ctx.fillText(ln, area.x + 12, sy + li * 14));
+          lines.forEach((ln, li) => drawStr(ctx, area.x + 12, sy + li * 14, ln, 11.2, P.ink, 'left', '600', area.w - 112));
 
-          const bw = 36, bh = 28, by = y + (rowH - bh) / 2;
-          const ox = area.x + area.w - 86, xx = area.x + area.w - 44;
-          fillStrokeBox(ctx, ox, by, bw, bh, 8, curVal === 'O' ? P.primary : P.bgCard, curVal === 'O' ? P.primaryDark : P.border, 1.3);
-          drawStr(ctx, ox + bw / 2, by + bh / 2, 'O', 12, curVal === 'O' ? '#ffffff' : P.sub, 'center', '800');
-          fillStrokeBox(ctx, xx, by, bw, bh, 8, curVal === 'X' ? P.rose : P.bgCard, curVal === 'X' ? P.rose : P.border, 1.3);
-          drawStr(ctx, xx + bw / 2, by + bh / 2, 'X', 12, curVal === 'X' ? '#ffffff' : P.sub, 'center', '800');
-
-          if (!isPreview) {
-            this.addHit({ x: ox, y: by, w: bw, h: bh, role: 'ox_o', onClick: () => { st.oxMap[it.fieldId] = 'O'; this.syncChip(it.fieldId, 'O'); this.setReadout(`${idx + 1}번 → O 선택됨`); } });
-            this.addHit({ x: xx, y: by, w: bw, h: bh, role: 'ox_x', onClick: () => { st.oxMap[it.fieldId] = 'X'; this.syncChip(it.fieldId, 'X'); this.setReadout(`${idx + 1}번 → X 선택됨`); } });
+          const bw = 38, bh = 28, by = y + (rowH - bh) / 2;
+          const ox = area.x + area.w - 88, xx = area.x + area.w - 44;
+          if (g && g.UI && g.UI.drawBtn) {
+            g.UI.drawBtn(this, ctx, ox, by, bw, bh, 'O', {
+              active: curVal === 'O', role: `ox_o_${idx}`, r: 8, size: 12, weight: '800',
+              onClick: () => { st.oxMap[it.fieldId] = 'O'; this.syncChip(it.fieldId, 'O'); this.setReadout(`${idx + 1}번 → O 선택됨`); }
+            }, isPreview);
+            g.UI.drawBtn(this, ctx, xx, by, bw, bh, 'X', {
+              active: curVal === 'X', role: `ox_x_${idx}`, r: 8, size: 12, weight: '800',
+              bg: curVal === 'X' ? P.rose : undefined, border: curVal === 'X' ? '#be123c' : undefined, color: curVal === 'X' ? '#ffffff' : undefined,
+              onClick: () => { st.oxMap[it.fieldId] = 'X'; this.syncChip(it.fieldId, 'X'); this.setReadout(`${idx + 1}번 → X 선택됨`); }
+            }, isPreview);
+          } else {
+            fillStrokeBox(ctx, ox, by, bw, bh, 8, curVal === 'O' ? P.primary : P.bgCard, curVal === 'O' ? P.primaryDark : P.border, 1.3);
+            drawStr(ctx, ox + bw / 2, by + bh / 2, 'O', 12, curVal === 'O' ? '#ffffff' : P.sub, 'center', '800');
+            fillStrokeBox(ctx, xx, by, bw, bh, 8, curVal === 'X' ? P.rose : P.bgCard, curVal === 'X' ? P.rose : P.border, 1.3);
+            drawStr(ctx, xx + bw / 2, by + bh / 2, 'X', 12, curVal === 'X' ? '#ffffff' : P.sub, 'center', '800');
+            if (!isPreview) {
+              this.addHit({ x: ox, y: by, w: bw, h: bh, role: `ox_o_${idx}`, onClick: () => { st.oxMap[it.fieldId] = 'O'; this.syncChip(it.fieldId, 'O'); this.setReadout(`${idx + 1}번 → O 선택됨`); } });
+              this.addHit({ x: xx, y: by, w: bw, h: bh, role: `ox_x_${idx}`, onClick: () => { st.oxMap[it.fieldId] = 'X'; this.syncChip(it.fieldId, 'X'); this.setReadout(`${idx + 1}번 → X 선택됨`); } });
+            }
           }
         });
         return;
@@ -6123,7 +6526,7 @@ async function sendRemoteHintToSelectedStudent() {
           { k: 'ㅂ', name: '정사각형', id: 'sq', note: '네 변·네 각이 모두 같은 사각형 — 두 대각선 길이를 비교해 보세요.' }
         ];
         const showFoot = area.h >= 165;
-        const gridH = Math.max(72, area.h - (showFoot ? 40 : 0));
+        const gridH = Math.max(72, area.h - (showFoot ? 42 : 0));
         const cols = 3, rows = 2, gap = 8;
         const cw = (area.w - gap * (cols - 1)) / cols;
         const ch = (gridH - gap * (rows - 1)) / rows;
@@ -6133,15 +6536,21 @@ async function sendRemoteHintToSelectedStudent() {
           const c = i % cols, r = Math.floor(i / cols);
           const x = area.x + c * (cw + gap), y = area.y + r * (ch + gap);
           const active = sel === i;
-          fillStrokeBox(ctx, x, y, cw, ch, 10, active ? P.primarySoft : '#ffffff', active ? P.primary : P.border, active ? 2 : 1.2);
-          drawStr(ctx, x + 12, y + 14, `${it.k}. ${it.name}`, 10.8, active ? P.primaryDark : P.ink, 'left', '800');
+          const role = `quad_diag_${i}`;
+          const hov = !isPreview && g && g.isHovered && g.isHovered(this, role);
+          drawStage(ctx, x, y, cw, ch, {
+            r: 11, shadow: active || hov,
+            bg: active ? P.primarySoft : (hov ? '#f8fbff' : '#ffffff'),
+            border: active ? P.primary : (hov ? '#93c5fd' : 'rgba(148,163,184,0.38)'), lw: active ? 1.8 : 1.15
+          });
+          drawStr(ctx, x + 12, y + 15, `${it.k}. ${it.name}`, 10.8, active ? P.primaryDark : P.ink, 'left', '800');
           this.drawMiniQuadWithDiags(ctx, x + cw / 2, y + ch * 0.60, Math.min(cw, ch) * 0.28, it.id);
           if (!isPreview) {
-            this.addHit({ x, y, w: cw, h: ch, role: `quad_diag_${i}`, onClick: () => { st.highlightIdx = i; this.setReadout(`${it.k}. ${it.name}: ${it.note}`); } });
+            this.addHit({ x, y, w: cw, h: ch, role, onClick: () => { st.highlightIdx = i; this.setReadout(`${it.k}. ${it.name}: ${it.note}`); } });
           }
         });
         if (showFoot) {
-          drawFooter(ctx, area, area.y + gridH + 6, 34, P.primarySoft, P.primaryBorder, `${items[sel].k}. ${items[sel].name} — ${items[sel].note}`, P.primaryDark, isPreview);
+          drawFooter(ctx, area, area.y + gridH + 8, 34, P.primarySoft, P.primaryBorder, `${items[sel].k}. ${items[sel].name} — ${items[sel].note}`, P.primaryDark, isPreview);
         }
         return;
       }
@@ -6149,7 +6558,7 @@ async function sendRemoteHintToSelectedStudent() {
       // --- 2-11: 4 Friend Condition Verification Cards (가영, 준서, 제니, 유민) ---
       const cards = lab.cards || [];
       const showFoot = area.h >= 165;
-      const gridH = Math.max(72, area.h - (showFoot ? 40 : 0));
+      const gridH = Math.max(72, area.h - (showFoot ? 42 : 0));
       const cols = 2, rows = Math.ceil(cards.length / 2), gap = 8;
       const cw = (area.w - gap) / cols;
       const ch = (gridH - gap * (rows - 1)) / Math.max(1, rows);
@@ -6159,17 +6568,23 @@ async function sendRemoteHintToSelectedStudent() {
         const c = i % 2, r = Math.floor(i / 2);
         const x = area.x + c * (cw + gap), y = area.y + r * (ch + gap);
         const active = sel === i;
-        fillStrokeBox(ctx, x, y, cw, ch, 11, active ? P.primarySoft : '#ffffff', active ? P.primary : P.border, active ? 2 : 1.2);
+        const role = `friend_${cd.id}`;
+        const hov = !isPreview && g && g.isHovered && g.isHovered(this, role);
+        drawStage(ctx, x, y, cw, ch, {
+          r: 12, dots: true, shadow: active || hov,
+          bg: active ? P.primarySoft : (hov ? '#f8fbff' : '#ffffff'),
+          border: active ? P.primary : (hov ? '#93c5fd' : 'rgba(148,163,184,0.38)'), lw: active ? 1.8 : 1.15
+        });
         drawStr(ctx, x + 12, y + 15, `${cd.name}: ${cd.cond}`, 11.4, active ? P.primaryDark : P.ink, 'left', '800');
         if (cd.diagram) {
           this.drawSingleDiagram(ctx, { x: x + 4, y: y + 22, w: cw - 8, h: ch - 26 }, Object.assign({ noFrame: true }, cd.diagram), {}, true);
         }
         if (!isPreview) {
-          this.addHit({ x, y, w: cw, h: ch, role: `friend_${cd.id}`, onClick: () => { st.highlightIdx = i; this.setReadout(`${cd.name}(${cd.cond}): ${cd.note}`); } });
+          this.addHit({ x, y, w: cw, h: ch, role, onClick: () => { st.highlightIdx = i; this.setReadout(`${cd.name}(${cd.cond}): ${cd.note}`); } });
         }
       });
       if (showFoot && cards[sel]) {
-        drawFooter(ctx, area, area.y + gridH + 6, 34, P.amberSoft, P.amberBorder, `${cards[sel].name} — ${cards[sel].note}`, '#92400e', isPreview);
+        drawFooter(ctx, area, area.y + gridH + 8, 34, P.amberSoft, P.amberBorder, `${cards[sel].name} — ${cards[sel].note}`, '#92400e', isPreview);
       }
     },
 

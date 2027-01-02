@@ -8,6 +8,7 @@
   <!-- 영서중 수학 통합 LMS SDK (Firebase v5.0 All-Grade Custom Claims) & 태블릿 필기장 -->
   <script src="js/lms-integration-g1.js"></script>
   <script src="js/canvas-scratchpad.js"></script>
+  <script src="js/redbook-gfx.js"></script>
 
   <!-- Pretendard Variable Webfont (Korean + Editorial UI Typography) -->
   <link rel="stylesheet" as="style" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
@@ -3264,41 +3265,68 @@ async function sendRemoteHintToSelectedStudent() {
 // Zero HTML range sliders — pure Canvas Pointer Events + Drag
 // =========================================================================
 (function () {
-  const FONT = "'Pretendard Variable', 'Pretendard', -apple-system, BlinkMacSystemFont, sans-serif";
-  const P = {
+  const FONT = (window.RB_GFX && window.RB_GFX.FONT_SANS) || "'Pretendard Variable', 'Pretendard', -apple-system, BlinkMacSystemFont, sans-serif";
+  const GP = (window.RB_GFX && window.RB_GFX.P) || {};
+  const P = Object.assign({
     bg: '#ffffff',
+    labBg: '#fafbfc',
     surface: '#f8fafc',
-    surfaceWarm: '#fffbeb',
-    surfaceMint: '#ecfdf5',
-    surfaceSky: '#f0f9ff',
+    surfaceWarm: '#fdfbf7',
+    surfaceMint: '#f2fbf7',
+    surfaceSky: '#f4f9fe',
     ink: '#0f172a',
     sub: '#334155',
     muted: '#64748b',
     border: '#cbd5e1',
     borderLight: '#e2e8f0',
     primary: '#2563eb',
-    primaryDark: '#1d4ed8',
+    primaryDark: '#1e40af',
     primarySoft: '#eff6ff',
     primaryBorder: '#bfdbfe',
     emerald: '#059669',
     emeraldDark: '#047857',
     emeraldSoft: '#ecfdf5',
-    emeraldBorder: '#6ee7b7',
+    emeraldBorder: '#a7f3d0',
     amber: '#d97706',
     amberDark: '#b45309',
     amberSoft: '#fffbeb',
-    amberBorder: '#fcd34d',
+    amberBorder: '#fde68a',
     rose: '#e11d48',
     roseDark: '#be123c',
     roseSoft: '#fff1f2',
-    roseBorder: '#fda4af',
-    purple: '#7c3aed',
+    roseBorder: '#fecdd3',
+    purple: '#6d28d9',
     purpleSoft: '#f5f3ff',
-    purpleBorder: '#c4b5fd',
+    purpleBorder: '#ddd6fe',
     sky: '#0284c7',
     skySoft: '#f0f9ff',
     skyBorder: '#bae6fd'
-  };
+  }, GP, {
+    surfaceMint: '#f2fbf7',
+    surfaceSky: '#f4f9fe',
+    surfaceWarm: '#fdfbf7'
+  });
+
+  function hexToRgba(col, alpha) {
+    if (!col || typeof col !== 'string') return `rgba(37,99,235,${alpha})`;
+    if (col.startsWith('#') && col.length === 7) {
+      const r = parseInt(col.slice(1, 3), 16);
+      const g = parseInt(col.slice(3, 5), 16);
+      const b = parseInt(col.slice(5, 7), 16);
+      return `rgba(${r},${g},${b},${alpha})`;
+    }
+    return col;
+  }
+
+  function drawStage(ctx, x, y, w, h, opts) {
+    const g = window.RB_GFX;
+    const o = Object.assign({ dots: true, r: 14, bg: '#ffffff', border: 'rgba(148,163,184,0.34)', lw: 1.15 }, opts || {});
+    if (g && g.UI && g.UI.drawStage) {
+      g.UI.drawStage(ctx, x, y, w, h, o);
+    } else {
+      fillStrokeBox(ctx, x, y, w, h, o.r, o.bg, o.border, o.lw);
+    }
+  }
 
   function rrect(ctx, x, y, w, h, r) {
     const rad = Math.max(0, Math.min(r || 0, Math.min(w, h) / 2));
@@ -3317,49 +3345,106 @@ async function sendRemoteHintToSelectedStudent() {
     if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw || 1.25; ctx.stroke(); }
   }
 
-  function drawStr(ctx, x, y, text, size, color, align, weight, maxW) {
-    const raw = String(text == null ? '' : text);
-    const ff = typeof FONT !== 'undefined' ? FONT : "'Pretendard Variable', Pretendard, 'Malgun Gothic', sans-serif";
-    const wt = weight || '700';
+  function drawMathSingle(ctx, x, y, line, size, color, align, weight, halo, haloColor, maxW) {
+    const g = window.RB_GFX;
+    const trimmed = line.trim();
+    if (g && (trimmed === 'm' || trimmed === 'L') && line === trimmed) {
+      const fz = rbFontPx(ctx, size || 12.5);
+      ctx.save();
+      ctx.font = `italic ${weight || '700'} ${(fz * 1.07).toFixed(1)}px ${g.FONT_MATH}`;
+      ctx.textAlign = align || 'center';
+      ctx.textBaseline = 'middle';
+      if (halo) {
+        ctx.lineJoin = 'round';
+        ctx.lineWidth = 4;
+        ctx.strokeStyle = haloColor || 'rgba(255,255,255,0.95)';
+        ctx.strokeText(line, x, y - 0.3);
+      }
+      ctx.fillStyle = color || P.ink;
+      ctx.fillText(line, x, y - 0.3);
+      ctx.restore();
+      return;
+    }
+    if (g && g.MathText && g.MathText.draw) {
+      g.MathText.draw(ctx, x, y, line, {
+        size: size || 12.5,
+        weight: weight || (halo ? '800' : '700'),
+        color: color || P.ink,
+        align: align || 'center',
+        maxW: maxW || undefined,
+        halo: !!halo,
+        haloColor: haloColor || 'rgba(255,255,255,0.95)',
+        haloWidth: 4
+      });
+      return;
+    }
     const fz = rbFontPx(ctx, size || 12.5);
     ctx.save();
-    ctx.font = `${wt} ${fz}px ${ff}`; /*rb*/
-    const lines = (maxW && maxW > 85) ? rbSplitBalancedLines(ctx, raw, maxW) : raw.split('\n');
+    ctx.font = `${weight || '700'} ${fz}px ${FONT}`; /*rb*/
     ctx.fillStyle = color || P.ink;
     ctx.textAlign = align || 'center';
     ctx.textBaseline = 'middle';
+    if (halo) {
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = haloColor || 'rgba(255,255,255,0.94)';
+      ctx.lineJoin = 'round';
+      ctx.strokeText(line, x, y);
+    }
+    rbFillTextSafe(ctx, line, x, y, maxW);
+    ctx.restore();
+  }
+
+  function drawStr(ctx, x, y, text, size, color, align, weight, maxW) {
+    const raw = String(text == null ? '' : text);
+    const sz = size || 12.5;
+    const wt = weight || '700';
+    const fz = rbFontPx(ctx, sz);
+    ctx.save();
+    ctx.font = `${wt} ${fz}px ${FONT}`; /*rb*/
+    const lines = (maxW && maxW > 85) ? rbSplitBalancedLines(ctx, raw, maxW) : raw.split('\n');
+    ctx.restore();
     const lh = fz * 1.26;
     const startY = y - ((lines.length - 1) * lh) / 2;
     for (let i = 0; i < lines.length; i++) {
-      rbFillTextSafe(ctx, lines[i], x, startY + i * lh, maxW);
+      drawMathSingle(ctx, x, startY + i * lh, lines[i], sz, color || P.ink, align || 'center', wt, false, null, maxW);
     }
-    ctx.restore();
   }
 
   function drawHaloStr(ctx, x, y, text, size, color, align, weight, haloColor) {
     const raw = String(text == null ? '' : text);
+    const sz = size || 12.5;
+    const wt = weight || '800';
     const lines = raw.split('\n');
-    const ff = typeof FONT !== 'undefined' ? FONT : "'Pretendard Variable', Pretendard, 'Malgun Gothic', sans-serif";
-    const fz = rbFontPx(ctx, size || 12.5);
+    const fz = rbFontPx(ctx, sz);
     const lh = fz * 1.24;
     const startY = y - ((lines.length - 1) * lh) / 2;
-    ctx.save();
-    ctx.font = `${weight || '800'} ${fz}px ${ff}`; /*rb*/
-    ctx.textAlign = align || 'center';
-    ctx.textBaseline = 'middle';
-    ctx.lineWidth = 4;
-    ctx.strokeStyle = haloColor || 'rgba(255,255,255,0.94)';
-    ctx.lineJoin = 'round';
-    ctx.fillStyle = color || P.ink;
     for (let i = 0; i < lines.length; i++) {
-      ctx.strokeText(lines[i], x, startY + i * lh);
-      ctx.fillText(lines[i], x, startY + i * lh);
+      drawMathSingle(ctx, x, startY + i * lh, lines[i], sz, color || P.ink, align || 'center', wt, true, haloColor, null);
     }
-    ctx.restore();
   }
 
   function drawBtn(eng, ctx, x, y, w, h, label, opts, isPreview) {
     const o = opts || {};
+    const g = window.RB_GFX;
+    if (g && g.UI && g.UI.drawBtn) {
+      const active = !!o.active;
+      const mapped = {
+        role: o.role,
+        active,
+        disabled: !!o.disabled,
+        bg: o.bg || (active ? o.activeFill : o.fill),
+        border: o.border || (active ? o.activeStroke : o.stroke),
+        color: o.color,
+        r: o.r != null ? o.r : (o.radius != null ? o.radius : 8.5),
+        size: o.size || o.fontSize || (h < 25 ? 10.4 : 11.4),
+        weight: o.weight,
+        onClick: o.onClick
+      };
+      if (active && mapped.bg && !mapped.border) mapped.border = mapped.bg;
+      if (active && mapped.bg && !mapped.color) mapped.color = '#ffffff';
+      g.UI.drawBtn(eng, ctx, x, y, w, h, label, mapped, isPreview);
+      return;
+    }
     const active = !!o.active;
     const fill = active ? (o.activeFill || P.primary) : (o.fill || '#ffffff');
     const stroke = active ? (o.activeStroke || P.primaryDark) : (o.stroke || P.border);
@@ -3373,6 +3458,10 @@ async function sendRemoteHintToSelectedStudent() {
   }
 
   function drawTabBar(eng, ctx, area, labels, activeIdx, onSelect, isPreview) {
+    const g = window.RB_GFX;
+    if (g && g.UI && g.UI.drawSegTabs) {
+      return g.UI.drawSegTabs(eng, ctx, area, labels, activeIdx, onSelect, isPreview);
+    }
     const compact = area.h < 190;
     const h = compact ? 24 : 30;
     const gap = 6;
@@ -3390,68 +3479,51 @@ async function sendRemoteHintToSelectedStudent() {
   }
 
   function drawFooter(ctx, area, y, h, bg, border, text, color, isPreview) {
+    const g = window.RB_GFX;
+    if (g && g.UI && g.UI.drawSlimCaption) {
+      const isOk = bg === P.emeraldSoft;
+      g.UI.drawSlimCaption(ctx, area, y, h, {
+        text,
+        accent: color || border || P.primary,
+        bg: isOk ? 'rgba(240, 253, 244, 0.96)' : 'rgba(248, 250, 252, 0.96)',
+        color: P.sub
+      }, isPreview);
+      return;
+    }
     const ff = typeof FONT !== 'undefined' ? FONT : "'Pretendard Variable', Pretendard, 'Malgun Gothic', sans-serif";
     rbDrawFooterBox(ctx, fillStrokeBox, area, y, h, bg, border, text, color, isPreview, ff);
   }
 
   function drawTrackHandle(eng, ctx, x0, x1, y, minV, maxV, val, opts, isPreview) {
     const o = opts || {};
+    const g = window.RB_GFX;
+    if (g && g.UI && g.UI.drawTrackSlider) {
+      const showLabels = o.showLabels !== false;
+      return g.UI.drawTrackSlider(eng, ctx, x0, x1, y, minV, maxV, val, {
+        step: o.step,
+        color: o.color || P.primary,
+        ticks: o.ticks,
+        showTickLabels: o.showTickLabels,
+        tickFmt: o.tickFmt || o.tickFormatter,
+        leftLabel: showLabels ? o.leftLabel : '',
+        rightLabel: showLabels ? o.rightLabel : '',
+        role: o.role || 'track_handle',
+        onChange: o.onChange
+      }, isPreview);
+    }
     const span = Math.max(1, x1 - x0);
     const t = Math.max(0, Math.min(1, (val - minV) / Math.max(1e-9, maxV - minV)));
     const hx = x0 + t * span;
     const col = o.color || P.primary;
-    const showLabels = o.showLabels !== false;
-
     ctx.save();
     ctx.strokeStyle = '#e2e8f0';
     ctx.lineWidth = 7;
     ctx.lineCap = 'round';
     ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(x1, y); ctx.stroke();
-
     ctx.strokeStyle = col;
     ctx.lineWidth = 7;
     ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(hx, y); ctx.stroke();
-
-    if (o.ticks) {
-      o.ticks.forEach((tv) => {
-        const tx = x0 + ((tv - minV) / Math.max(1e-9, maxV - minV)) * span;
-        ctx.fillStyle = '#cbd5e1';
-        ctx.beginPath(); ctx.arc(tx, y, 2.4, 0, Math.PI * 2); ctx.fill();
-        if (o.showTickLabels) drawStr(ctx, tx, y + 16, o.tickFmt ? o.tickFmt(tv) : String(tv), 9.4, P.muted, 'center', '600');
-      });
-    }
-
-    if (showLabels && o.leftLabel) drawStr(ctx, x0, y - 16, o.leftLabel, 10.5, P.sub, 'left', '700');
-    if (showLabels && o.rightLabel) drawStr(ctx, x1, y - 16, o.rightLabel, 10.5, col, 'right', '800');
-
-    ctx.fillStyle = '#ffffff';
-    ctx.strokeStyle = col;
-    ctx.lineWidth = 2.6;
-    ctx.beginPath(); ctx.arc(hx, y, 10.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = col;
-    ctx.beginPath(); ctx.arc(hx, y, 7.6, 0, Math.PI * 2); ctx.fill();
-    drawStr(ctx, hx, y, '↔', 10.5, '#ffffff', 'center', '800');
     ctx.restore();
-
-    if (!isPreview && o.onChange) {
-      const snap = (px) => {
-        const raw = minV + Math.max(0, Math.min(1, (px - x0) / span)) * (maxV - minV);
-        const step = o.step || 1;
-        const snapped = Math.round((raw - minV) / step) * step + minV;
-        return Math.max(minV, Math.min(maxV, Number(snapped.toFixed(4))));
-      };
-      eng.addHit({
-        x: Math.max(2, x0 - 12), y: Math.max(2, y - 13),
-        w: Math.min(eng.width - Math.max(2, x0 - 12) - 2, span + 24), h: 26,
-        role: `${o.role || 'track'}_bar`,
-        onClick: (px) => o.onChange(snap(px))
-      });
-      eng.addHit({
-        shape: 'circle', cx: hx, cy: y, r: 16,
-        draggable: true, role: o.role || 'track',
-        onDrag: (px) => o.onChange(snap(px))
-      });
-    }
   }
 
   // =========================================================================
@@ -3469,13 +3541,35 @@ async function sendRemoteHintToSelectedStudent() {
     },
 
     drawPoly(ctx, pts, fill, stroke, lw, labels, offsets) {
-      ctx.save();
-      ctx.beginPath();
-      pts.forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
-      ctx.closePath();
-      if (fill) { ctx.fillStyle = fill; ctx.fill(); }
-      if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw || 2.2; ctx.lineJoin = 'round'; ctx.stroke(); }
-      ctx.restore();
+      const g = window.RB_GFX;
+      const strokeCol = stroke === P.ink ? '#1e293b' : stroke;
+      if (strokeCol && g && g.Geom && g.Geom.drawPolygon) {
+        const ptsObj = pts.map(([x, y]) => ({ x, y }));
+        const opts = { stroke: strokeCol, lw: lw || 2.1 };
+        if (!fill) {
+          opts.fill = false;
+        } else if (typeof fill === 'string' && fill.startsWith('rgba(')) {
+          const m = fill.match(/rgba\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*\)/);
+          if (m) {
+            const a = parseFloat(m[4]);
+            opts.fillTop = `rgba(${m[1]},${m[2]},${m[3]},${Math.min(0.32, a * 1.35).toFixed(3)})`;
+            opts.fillBot = `rgba(${m[1]},${m[2]},${m[3]},${Math.max(0.03, a * 0.45).toFixed(3)})`;
+          } else {
+            opts.fill = fill;
+          }
+        } else {
+          opts.fill = fill;
+        }
+        g.Geom.drawPolygon(ctx, ptsObj, opts);
+      } else {
+        ctx.save();
+        ctx.beginPath();
+        pts.forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
+        ctx.closePath();
+        if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+        if (strokeCol) { ctx.strokeStyle = strokeCol; ctx.lineWidth = lw || 2.1; ctx.lineJoin = 'round'; ctx.lineCap = 'round'; ctx.stroke(); }
+        ctx.restore();
+      }
       if (labels) {
         pts.forEach(([x, y], i) => {
           const off = (offsets && offsets[i]) || [0, -13];
@@ -3487,9 +3581,10 @@ async function sendRemoteHintToSelectedStudent() {
     drawSeg(ctx, x1, y1, x2, y2, opts) {
       const o = opts || {};
       ctx.save();
-      ctx.strokeStyle = o.color || P.ink;
-      ctx.lineWidth = o.lw || 2.2;
+      ctx.strokeStyle = o.color === P.ink ? '#1e293b' : (o.color || '#1e293b');
+      ctx.lineWidth = o.lw || 2.1;
       ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
       if (o.dash) ctx.setLineDash(o.dash);
       ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
       ctx.setLineDash([]);
@@ -3499,7 +3594,7 @@ async function sendRemoteHintToSelectedStudent() {
         const nx = -Math.sin(ang), ny = Math.cos(ang);
         const tx = Math.cos(ang), ty = Math.sin(ang);
         ctx.strokeStyle = o.tickColor || o.color || P.rose;
-        ctx.lineWidth = 1.8;
+        ctx.lineWidth = 1.85;
         for (let i = 0; i < o.ticks; i++) {
           const off = (i - (o.ticks - 1) / 2) * 5;
           ctx.beginPath();
@@ -3516,12 +3611,23 @@ async function sendRemoteHintToSelectedStudent() {
 
     drawPoint(ctx, x, y, lbl, opts) {
       const o = opts || {};
-      const r = o.r || 4.5;
+      const col = o.color === P.ink ? '#1e293b' : (o.color || '#1e293b');
+      const r = o.r || 4.6;
       ctx.save();
-      ctx.fillStyle = o.color || P.ink;
+      if (r >= 6 || o.glow) {
+        ctx.fillStyle = col;
+        ctx.globalAlpha = 0.14;
+        ctx.beginPath(); ctx.arc(x, y, r + 4.5, 0, Math.PI * 2); ctx.fill();
+        ctx.globalAlpha = 1;
+      }
+      ctx.shadowColor = 'rgba(15, 23, 42, 0.18)';
+      ctx.shadowBlur = 4;
+      ctx.shadowOffsetY = 1.2;
+      ctx.fillStyle = col;
       ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 2.1;
       ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
       if (lbl) drawHaloStr(ctx, x + (o.dx || 0), y + (o.dy != null ? o.dy : -14), lbl, o.fontSize || 11.6, o.lblColor || o.color || P.ink);
       ctx.restore();
     },
@@ -3532,11 +3638,19 @@ async function sendRemoteHintToSelectedStudent() {
       const ccw = !!o.ccw;
       ctx.save();
       if (o.fill !== false) {
-        ctx.fillStyle = o.fillColor || `${col}26`;
+        if (o.fillColor) {
+          ctx.fillStyle = o.fillColor;
+        } else {
+          const rg = ctx.createRadialGradient(cx, cy, r * 0.12, cx, cy, r);
+          rg.addColorStop(0, hexToRgba(col, 0.22));
+          rg.addColorStop(1, hexToRgba(col, 0.08));
+          ctx.fillStyle = rg;
+        }
         ctx.beginPath(); ctx.moveTo(cx, cy); ctx.arc(cx, cy, r, a1, a2, ccw); ctx.closePath(); ctx.fill();
       }
       ctx.strokeStyle = col;
-      ctx.lineWidth = o.lw || 2;
+      ctx.lineWidth = o.lw || 1.95;
+      ctx.lineCap = 'round';
       ctx.beginPath(); ctx.arc(cx, cy, r, a1, a2, ccw); ctx.stroke();
       if (o.label) {
         let diff = a2 - a1;
@@ -3550,7 +3664,15 @@ async function sendRemoteHintToSelectedStudent() {
     },
 
     drawRightAngle(ctx, cx, cy, a1, a2, size, color) {
-      const s = size || 10;
+      const g = window.RB_GFX;
+      const s = size || 10.5;
+      if (g && g.Geom && g.Geom.drawRightAngle) {
+        const V = { x: cx, y: cy };
+        const P1 = { x: cx + Math.cos(a1) * 24, y: cy + Math.sin(a1) * 24 };
+        const P2 = { x: cx + Math.cos(a2) * 24, y: cy + Math.sin(a2) * 24 };
+        g.Geom.drawRightAngle(ctx, V, P1, P2, s, color === P.ink ? '#334155' : (color || '#334155'));
+        return;
+      }
       const u1x = Math.cos(a1) * s, u1y = Math.sin(a1) * s;
       const u2x = Math.cos(a2) * s, u2y = Math.sin(a2) * s;
       ctx.save();
@@ -3567,10 +3689,31 @@ async function sendRemoteHintToSelectedStudent() {
     drawSector(ctx, cx, cy, r, a1, a2, opts) {
       const o = opts || {};
       const col = o.color || P.primary;
+      const strokeCol = o.stroke === P.ink ? '#1e293b' : (o.stroke || col);
       ctx.save();
-      ctx.fillStyle = o.fill || `${col}24`;
-      ctx.strokeStyle = o.stroke || col;
-      ctx.lineWidth = o.lw || 2.2;
+      if (typeof o.fill === 'string' && o.fill.startsWith('rgba(')) {
+        const m = o.fill.match(/rgba\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*\)/);
+        if (m) {
+          const a = parseFloat(m[4]);
+          const rg = ctx.createRadialGradient(cx, cy, r * 0.08, cx, cy, r);
+          rg.addColorStop(0, `rgba(${m[1]},${m[2]},${m[3]},${Math.min(0.36, a * 1.25).toFixed(3)})`);
+          rg.addColorStop(1, `rgba(${m[1]},${m[2]},${m[3]},${Math.max(0.06, a * 0.58).toFixed(3)})`);
+          ctx.fillStyle = rg;
+        } else {
+          ctx.fillStyle = o.fill;
+        }
+      } else if (o.fill) {
+        ctx.fillStyle = o.fill;
+      } else {
+        const rg = ctx.createRadialGradient(cx, cy, r * 0.08, cx, cy, r);
+        rg.addColorStop(0, hexToRgba(col, 0.24));
+        rg.addColorStop(1, hexToRgba(col, 0.08));
+        ctx.fillStyle = rg;
+      }
+      ctx.strokeStyle = strokeCol;
+      ctx.lineWidth = o.lw || 2.1;
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
       ctx.beginPath();
       ctx.moveTo(cx, cy);
       ctx.arc(cx, cy, r, a1, a2, !!o.ccw);
@@ -3585,7 +3728,11 @@ async function sendRemoteHintToSelectedStudent() {
       ctx.beginPath();
       ctx.arc(cx, cy, r, 0, Math.PI * 2);
       if (fill) { ctx.fillStyle = fill; ctx.fill(); }
-      if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw || 2.1; ctx.stroke(); }
+      if (stroke) {
+        ctx.strokeStyle = stroke === P.ink ? '#1e293b' : stroke;
+        ctx.lineWidth = lw || 2.1;
+        ctx.stroke();
+      }
       ctx.restore();
     },
 
@@ -3609,7 +3756,7 @@ async function sendRemoteHintToSelectedStudent() {
     activeDrag: null,
     resizeObserver: null,
     MODES,
-    H: { P, FONT, rrect, fillStrokeBox, drawStr, drawHaloStr, drawBtn, drawTabBar, drawFooter, drawTrackHandle, PG },
+    H: { P, FONT, rrect, fillStrokeBox, drawStage, hexToRgba, drawStr, drawHaloStr, drawBtn, drawTabBar, drawFooter, drawTrackHandle, PG },
 
     ensureMounted() {
       const host = document.getElementById('two-container');
@@ -3624,6 +3771,7 @@ async function sendRemoteHintToSelectedStudent() {
       this.canvas = c;
       this.ctx = c.getContext('2d');
       this.bindEvents(c);
+      if (window.RB_GFX && window.RB_GFX.trackEngine) window.RB_GFX.trackEngine(this);
       if (typeof ResizeObserver !== 'undefined') {
         if (this.resizeObserver) this.resizeObserver.disconnect();
         this.resizeObserver = new ResizeObserver(() => this.resize());
@@ -3737,8 +3885,12 @@ async function sendRemoteHintToSelectedStudent() {
       const w = this.width, h = this.height;
       ctx.save();
       ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-      ctx.fillStyle = P.bg;
-      ctx.fillRect(0, 0, w, h);
+      if (window.RB_GFX && window.RB_GFX.UI && window.RB_GFX.UI.drawPaperBg) {
+        window.RB_GFX.UI.drawPaperBg(ctx, w, h);
+      } else {
+        ctx.fillStyle = P.bg;
+        ctx.fillRect(0, 0, w, h);
+      }
 
       const stepDef = SUBSTEPS_DATA[this.currentStep];
       const modeName = stepDef && stepDef.lab && stepDef.lab.mode;
@@ -3749,7 +3901,7 @@ async function sendRemoteHintToSelectedStudent() {
       if (fn) {
         fn(this, ctx, area, st, false);
       } else {
-        fillStrokeBox(ctx, area.x, area.y, area.w, area.h, 12, P.surface, P.borderLight, 1.3);
+        drawStage(ctx, area.x, area.y, area.w, area.h, { dots: true });
         drawStr(ctx, w / 2, h / 2, `6단원 평면도형 실험실 (${this.currentStep})`, 14, P.muted);
       }
       ctx.restore();
@@ -3769,8 +3921,12 @@ async function sendRemoteHintToSelectedStudent() {
       const ctx = c.getContext('2d');
       ctx.save();
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.fillStyle = P.bg;
-      ctx.fillRect(0, 0, w, h);
+      if (window.RB_GFX && window.RB_GFX.UI && window.RB_GFX.UI.drawPaperBg) {
+        window.RB_GFX.UI.drawPaperBg(ctx, w, h);
+      } else {
+        ctx.fillStyle = P.bg;
+        ctx.fillRect(0, 0, w, h);
+      }
       const stepDef = SUBSTEPS_DATA[stepCode];
       const modeName = stepDef && stepDef.lab && stepDef.lab.mode;
       const fn = modeName && MODES[modeName];
@@ -3800,7 +3956,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = area.h < 190;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(82, area.h - footH - (footH ? 8 : 0));
-      fillStrokeBox(ctx, area.x, area.y, area.w, bodyH, 12, P.surfaceSky, P.skyBorder, 1.3);
+      drawStage(ctx, area.x, area.y, area.w, bodyH, { dots: true, bg: P.surfaceSky, border: P.skyBorder });
 
       const cur = stages[Math.max(0, Math.min(3, Math.round(st.stage)))];
       const cx = area.x + area.w / 2, cy = area.y + bodyH * (compact ? 0.42 : 0.42);
@@ -3834,7 +3990,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = area.h < 190;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(82, area.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, area.x, area.y, area.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, area.x, area.y, area.w, bodyH, { dots: true });
 
       const pad = compact ? 6 : 12;
       const cw = (area.w - pad * 3) / 2, ch = (bodyH - pad * 3) / 2;
@@ -3872,7 +4028,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
 
       const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.54;
       const s = Math.min(sub.w * 0.32, bodyH * 0.42);
@@ -3901,7 +4057,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = area.h < 190;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(82, area.h - footH - (footH ? 8 : 0));
-      fillStrokeBox(ctx, area.x, area.y, area.w, bodyH, 12, P.surfaceWarm, P.amberBorder, 1.3);
+      drawStage(ctx, area.x, area.y, area.w, bodyH, { dots: true, bg: P.surfaceWarm, border: P.amberBorder });
 
       const r = Math.min(area.w * 0.12, bodyH * 0.25);
       const xStart = area.x + 48, groundY = area.y + bodyH * (compact ? 0.62 : 0.62);
@@ -3941,7 +4097,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
 
       if (st.tabIdx === 0) {
         const yBase = sub.y + bodyH * 0.80;
@@ -3966,7 +4122,17 @@ async function sendRemoteHintToSelectedStudent() {
         PG.drawPoint(ctx, B[0], B[1], 'B', { dy: 14 });
         PG.drawPoint(ctx, C[0], C[1], 'C', { dy: 14 });
         PG.drawPoint(ctx, D[0], D[1], 'D', { dy: 14 });
-        PG.drawPoint(ctx, A[0], A[1], 'A (드래그)', { color: P.rose, r: 7.5, dy: -16 });
+        if (window.RB_GFX && window.RB_GFX.UI && window.RB_GFX.UI.drawDragHandle) {
+          window.RB_GFX.UI.drawDragHandle(eng, ctx, A[0], A[1], { color: P.rose, r: 8.5, role: 'drag_A_11' }, isPreview);
+          drawHaloStr(ctx, A[0] - 18, A[1] - 14, 'A', 12.2, P.roseDark);
+          if (!compact) {
+            window.RB_GFX.UI.drawDragPill(ctx, Math.min(sub.x + sub.w - 44, A[0] + 40), Math.max(sub.y + 18, A[1] - 14), '드래그', {
+              color: P.roseDark, border: 'rgba(225, 29, 72, 0.36)', size: 9.8, h: 22
+            });
+          }
+        } else {
+          PG.drawPoint(ctx, A[0], A[1], 'A (드래그)', { color: P.rose, r: 7.5, dy: -16 });
+        }
 
         if (!isPreview) {
           eng.addHit({
@@ -4000,7 +4166,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
 
       const cx = sub.x + sub.w / 2, yB = sub.y + bodyH * 0.78;
       const s = Math.min(sub.w * 0.3, bodyH * 0.44);
@@ -4043,7 +4209,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
 
       const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.52;
       const r = Math.min(sub.w * 0.3, bodyH * 0.42);
@@ -4066,7 +4232,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
 
       const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.54;
       const s = Math.min(sub.w * 0.32, bodyH * 0.42);
@@ -4100,7 +4266,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
 
       const cx = sub.x + sub.w / 2, yB = sub.y + bodyH * 0.8;
       const s = Math.min(sub.w * 0.34, bodyH * 0.44);
@@ -4128,7 +4294,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
 
       const yB = sub.y + bodyH * 0.78;
       const u = Math.min(sub.w * 0.22, bodyH * 0.42);
@@ -4161,7 +4327,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = area.h < 190;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(82, area.h - footH - (footH ? 8 : 0));
-      fillStrokeBox(ctx, area.x, area.y, area.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, area.x, area.y, area.w, bodyH, { dots: true });
 
       const yB = area.y + bodyH * (compact ? 0.68 : 0.68);
       const B = [area.x + area.w * 0.16, yB];
@@ -4211,7 +4377,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = area.h < 190;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(82, area.h - footH - (footH ? 8 : 0));
-      fillStrokeBox(ctx, area.x, area.y, area.w, bodyH, 12, P.surfaceWarm, P.amberBorder, 1.3);
+      drawStage(ctx, area.x, area.y, area.w, bodyH, { dots: true, bg: P.surfaceWarm, border: P.amberBorder });
 
       const yB = area.y + bodyH * 0.78;
       const B = [area.x + area.w * 0.2, yB], C = [area.x + area.w * 0.66, yB];
@@ -4235,7 +4401,17 @@ async function sendRemoteHintToSelectedStudent() {
       PG.drawPoint(ctx, A[0], A[1], `A (${aA}°)`, { dy: -13 });
       PG.drawPoint(ctx, B[0], yB, `B (${aB}°)`, { dy: 14 });
       PG.drawPoint(ctx, C[0], yB, 'C', { dy: 14 });
-      PG.drawPoint(ctx, D[0], D[1], `D (${aD}°·드래그)`, { color: P.rose, r: 7.5, dx: 24, dy: -14 });
+      if (window.RB_GFX && window.RB_GFX.UI && window.RB_GFX.UI.drawDragHandle) {
+        window.RB_GFX.UI.drawDragHandle(eng, ctx, D[0], D[1], { color: P.rose, r: 8.5, role: 'drag_D_18' }, isPreview);
+        drawHaloStr(ctx, D[0] + 22, D[1] - 14, `D (${aD}°)`, 11.4, P.roseDark);
+        if (!compact) {
+          window.RB_GFX.UI.drawDragPill(ctx, Math.min(area.x + area.w - 44, D[0] + 36), Math.max(area.y + 18, D[1] + 18), '드래그', {
+            color: P.roseDark, border: 'rgba(225, 29, 72, 0.36)', size: 9.8, h: 22
+          });
+        }
+      } else {
+        PG.drawPoint(ctx, D[0], D[1], `D (${aD}°·드래그)`, { color: P.rose, r: 7.5, dx: 24, dy: -14 });
+      }
 
       if (!isPreview) {
         eng.addHit({
@@ -4262,7 +4438,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
 
       const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * (st.tabIdx === 0 ? 0.42 : 0.5);
       const r = Math.min(sub.w * 0.3, bodyH * (st.tabIdx === 0 ? 0.34 : 0.4));
@@ -4305,7 +4481,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
 
       const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * (st.tabIdx === 0 ? 0.42 : 0.5);
       const r = Math.min(sub.w * 0.28, bodyH * 0.35);
@@ -4345,7 +4521,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
 
       const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.5;
       const r = Math.min(sub.w * 0.34, bodyH * 0.42);
@@ -4366,7 +4542,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
 
       const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.52;
       const s = Math.min(sub.w * 0.32, bodyH * 0.42);
@@ -4403,7 +4579,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
 
       const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.52;
       const r = Math.min(sub.w * 0.34, bodyH * 0.42);
@@ -4428,7 +4604,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
 
       const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.54;
       const s = Math.min(sub.w * 0.32, bodyH * 0.42);
@@ -4452,7 +4628,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = area.h < 190;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(82, area.h - footH - (footH ? 8 : 0));
-      fillStrokeBox(ctx, area.x, area.y, area.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, area.x, area.y, area.w, bodyH, { dots: true });
 
       const cx = area.x + area.w / 2, cy = area.y + bodyH * 0.4;
       const r = Math.min(area.w * 0.25, bodyH * 0.31);
@@ -4478,7 +4654,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surfaceWarm, P.amberBorder, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true, bg: P.surfaceWarm, border: P.amberBorder });
 
       const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.54;
       const n = st.tabIdx === 0 ? 5 : 6;
@@ -4515,7 +4691,7 @@ async function sendRemoteHintToSelectedStudent() {
 (function () {
   const E = window.PlaneGeomEngine;
   if (!E || !E.H) return;
-  const { P, fillStrokeBox, drawStr, drawHaloStr, drawBtn, drawTabBar, drawFooter, drawTrackHandle, PG } = E.H;
+  const { P, fillStrokeBox, drawStage, drawStr, drawHaloStr, drawBtn, drawTabBar, drawFooter, drawTrackHandle, PG } = E.H;
 
   Object.assign(E.MODES, {
 
@@ -4532,7 +4708,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
 
       const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * (st.tabIdx === 0 ? 0.42 : 0.52);
       if (st.tabIdx === 0) {
@@ -4602,7 +4778,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, st.tabIdx === 1 ? P.surfaceSky : P.surface, st.tabIdx === 1 ? P.skyBorder : P.borderLight, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true, bg: st.tabIdx === 1 ? P.surfaceSky : '#ffffff', border: st.tabIdx === 1 ? P.skyBorder : 'rgba(148,163,184,0.34)' });
 
       const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.42;
       const r = Math.min(sub.w * 0.24, bodyH * 0.31);
@@ -4654,7 +4830,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
 
       const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.54;
       const s = Math.min(sub.w * 0.28, bodyH * 0.36);
@@ -4702,7 +4878,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
 
       const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.52;
       const r = Math.min(sub.w * 0.25, bodyH * 0.34);
@@ -4726,7 +4902,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = area.h < 190;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(82, area.h - footH - (footH ? 8 : 0));
-      fillStrokeBox(ctx, area.x, area.y, area.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, area.x, area.y, area.w, bodyH, { dots: true });
 
       const cx = area.x + area.w / 2, cy = area.y + bodyH * 0.4;
       const r = Math.min(area.w * 0.24, bodyH * 0.31);
@@ -4752,7 +4928,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
 
       // Shared vertical edge from top (sx, yTop) to bottom (sx, yBot) of length L
       const L = Math.min(sub.w * 0.16, bodyH * 0.28);
@@ -4784,7 +4960,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = area.h < 190;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(82, area.h - footH - (footH ? 8 : 0));
-      fillStrokeBox(ctx, area.x, area.y, area.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, area.x, area.y, area.w, bodyH, { dots: true });
 
       const intA = 180 - st.ext, diff = intA - st.ext, hit = diff === 108;
       const cx = area.x + area.w * 0.5, cy = area.y + bodyH * 0.56, rad = Math.min(area.w * 0.34, bodyH * 0.42);
@@ -4809,7 +4985,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = area.h < 190;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(82, area.h - footH - (footH ? 8 : 0));
-      fillStrokeBox(ctx, area.x, area.y, area.w, bodyH, 12, P.surfaceSky, P.skyBorder, 1.3);
+      drawStage(ctx, area.x, area.y, area.w, bodyH, { dots: true, bg: P.surfaceSky, border: P.skyBorder });
 
       const stepPx = Math.min(area.w * 0.11, bodyH * 0.16);
       // Trace 12 steps starting from center-adjusted origin
@@ -4859,7 +5035,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
 
       const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.42;
       const r = Math.min(sub.w * 0.25, bodyH * 0.32);
@@ -4895,7 +5071,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
 
       const n = st.tabIdx === 0 ? 8 : 17;
       const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.5;
@@ -4921,7 +5097,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
 
       const cur = items[st.sel];
       const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.5;
@@ -4939,7 +5115,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = area.h < 190;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(82, area.h - footH - (footH ? 8 : 0));
-      fillStrokeBox(ctx, area.x, area.y, area.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, area.x, area.y, area.w, bodyH, { dots: true });
 
       const cx = area.x + area.w / 2, cy = area.y + bodyH * 0.42;
       const r = Math.min(area.w * 0.25, bodyH * 0.32);
@@ -4965,7 +5141,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = area.h < 190;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(82, area.h - footH - (footH ? 8 : 0));
-      fillStrokeBox(ctx, area.x, area.y, area.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, area.x, area.y, area.w, bodyH, { dots: true });
 
       const cx = area.x + area.w / 2, cy = area.y + bodyH * 0.42;
       const r = Math.min(area.w * 0.25, bodyH * 0.31);
@@ -4989,7 +5165,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = area.h < 190;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(82, area.h - footH - (footH ? 8 : 0));
-      fillStrokeBox(ctx, area.x, area.y, area.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, area.x, area.y, area.w, bodyH, { dots: true });
 
       const a = st.n - 3, b = st.n - 2, sum = a + b, hit = sum === 25;
       const cx = area.x + area.w / 2, cy = area.y + bodyH * 0.4;
@@ -5015,7 +5191,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surfaceSky, P.skyBorder, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true, bg: P.surfaceSky, border: P.skyBorder });
 
       const cities = [
         { k: '우루무치', fx: 0.22, fy: 0.34, dx: -26, dy: -10 },
@@ -5067,7 +5243,7 @@ async function sendRemoteHintToSelectedStudent() {
       const btnH = compact ? 24 : 28;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(66, sub.h - btnH - 8 - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
 
       const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.5;
       const r = Math.min(sub.w * 0.34, bodyH * 0.42);
@@ -5144,7 +5320,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
 
       const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * (st.tabIdx === 0 ? 0.42 : 0.5);
       const r = Math.min(sub.w * 0.24, bodyH * 0.34);
@@ -5218,7 +5394,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
 
       const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.5;
       const r = Math.min(sub.w * 0.3, bodyH * 0.4);
@@ -5247,7 +5423,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = area.h < 190;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(82, area.h - footH - (footH ? 8 : 0));
-      fillStrokeBox(ctx, area.x, area.y, area.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, area.x, area.y, area.w, bodyH, { dots: true });
 
       const cx = area.x + area.w / 2, cy = area.y + bodyH * 0.42;
       const r = Math.min(area.w * 0.25, bodyH * 0.32);
@@ -5279,7 +5455,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
 
       const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.5;
       const r = Math.min(sub.w * 0.28, bodyH * 0.38);
@@ -5311,7 +5487,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
 
       const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.78;
       const r = Math.min(sub.w * 0.36, bodyH * 0.62);
@@ -5345,7 +5521,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
 
       const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.78;
       const r = Math.min(sub.w * 0.36, bodyH * 0.62);
@@ -5374,7 +5550,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = area.h < 190;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(82, area.h - footH - (footH ? 8 : 0));
-      fillStrokeBox(ctx, area.x, area.y, area.w, bodyH, 12, P.surfaceMint, P.emeraldBorder, 1.3);
+      drawStage(ctx, area.x, area.y, area.w, bodyH, { dots: true, bg: P.surfaceMint, border: P.emeraldBorder });
 
       const ox = area.x + area.w / 2, oy = area.y + (compact ? 16 : 26);
       const r = Math.min(area.w * 0.36, bodyH * 0.56);
@@ -5419,7 +5595,7 @@ async function sendRemoteHintToSelectedStudent() {
 (function () {
   const E = window.PlaneGeomEngine;
   if (!E || !E.H) return;
-  const { P, fillStrokeBox, drawStr, drawHaloStr, drawBtn, drawTabBar, drawFooter, drawTrackHandle, PG } = E.H;
+  const { P, fillStrokeBox, drawStage, drawStr, drawHaloStr, drawBtn, drawTabBar, drawFooter, drawTrackHandle, PG } = E.H;
 
   Object.assign(E.MODES, {
 
@@ -5434,7 +5610,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
 
       const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.5;
       const r = Math.min(sub.w * 0.3, bodyH * 0.4);
@@ -5465,7 +5641,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
 
       const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * (st.tabIdx === 0 ? 0.42 : 0.62);
       const r = Math.min(sub.w * 0.28, bodyH * (st.tabIdx === 0 ? 0.32 : 0.48));
@@ -5503,7 +5679,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
 
       if (st.tabIdx === 0) {
         const N = 12; // 12 thin wedges (6 blue down, 6 emerald up — exact flush interlock!)
@@ -5584,7 +5760,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surfaceWarm, P.amberBorder, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true, bg: P.surfaceWarm, border: P.amberBorder });
 
       const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.5;
       const r = Math.min(sub.w * 0.3, bodyH * 0.4);
@@ -5604,7 +5780,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
 
       const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * (st.tabIdx === 0 ? 0.68 : 0.52);
       const r = Math.min(sub.w * 0.28, bodyH * 0.42);
@@ -5628,7 +5804,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = area.h < 190;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(82, area.h - footH - (footH ? 8 : 0));
-      fillStrokeBox(ctx, area.x, area.y, area.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, area.x, area.y, area.w, bodyH, { dots: true });
 
       const sPi = (st.r * 3) / 2; // S = ½ * r * 3π
       const hit = st.r === 12;
@@ -5655,7 +5831,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
 
       const cx = sub.x + sub.w * 0.34, cy = sub.y + bodyH * 0.72;
       const r = Math.min(sub.w * 0.42, bodyH * 0.56);
@@ -5682,7 +5858,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
 
       if (st.tabIdx === 0) {
         const cx = sub.x + sub.w * 0.34, cy = sub.y + bodyH * 0.78;
@@ -5721,7 +5897,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = area.h < 190;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(82, area.h - footH - (footH ? 8 : 0));
-      fillStrokeBox(ctx, area.x, area.y, area.w, bodyH, 12, P.surfaceSky, P.skyBorder, 1.3);
+      drawStage(ctx, area.x, area.y, area.w, bodyH, { dots: true, bg: P.surfaceSky, border: P.skyBorder });
 
       const R = Math.min(area.w * 0.36, bodyH * 0.56);
       const cx = area.x + area.w / 2, cy = area.y + bodyH * (compact ? 0.68 : 0.66);
@@ -5775,24 +5951,24 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
 
       const isTask2 = st.tabIdx === 2 || st.n === 20;
       const closed20 = isTask2 && st.turnDeg === 18;
-      const drawTopH = isTask2 ? Math.max(54, bodyH - (compact ? 32 : 52)) : bodyH;
+      const drawTopH = isTask2 ? Math.max(54, bodyH - (compact ? 32 : 58)) : bodyH;
 
-      // Left side: Block-coding card, Right side: Live Simulated Turtle Polygon Execution!
+      // Left side: Editorial Block-coding card, Right side: Live Simulated Turtle Polygon Execution!
       const splitX = sub.x + sub.w * 0.44;
-      fillStrokeBox(ctx, sub.x + 8, sub.y + 8, splitX - sub.x - 14, drawTopH - 14, 9, '#fefce8', '#fde047', 1.3);
-      drawStr(ctx, (sub.x + splitX) / 2, sub.y + 20, '알지오매스 블록 코드', compact ? 9.4 : 10.6, P.amberDark, 'center', '800');
+      fillStrokeBox(ctx, sub.x + 8, sub.y + 8, splitX - sub.x - 14, drawTopH - 14, 10, '#f8fafc', '#cbd5e1', 1.15);
+      drawStr(ctx, (sub.x + splitX) / 2, sub.y + 20, '알지오매스 블록 코드', compact ? 9.4 : 10.6, P.sub, 'center', '800');
       const bx = sub.x + 14, bw = splitX - sub.x - 26;
       const bh = compact ? 16 : 23;
       const gapY = compact ? 20 : 30;
-      fillStrokeBox(ctx, bx, sub.y + (compact ? 28 : 34), bw, bh, 6, '#f97316', '#ea580c', 1.2);
+      fillStrokeBox(ctx, bx, sub.y + (compact ? 28 : 34), bw, bh, 6.5, P.amber, P.amberDark, 1.15);
       drawStr(ctx, bx + bw / 2, sub.y + (compact ? 28 : 34) + bh / 2, `${st.n} 회 반복하기`, compact ? 9 : 10.5, '#ffffff', 'center', '800');
-      fillStrokeBox(ctx, bx + 6, sub.y + (compact ? 28 : 34) + gapY, bw - 6, bh, 6, '#10b981', '#059669', 1.2);
+      fillStrokeBox(ctx, bx + 6, sub.y + (compact ? 28 : 34) + gapY, bw - 6, bh, 6.5, P.emerald, P.emeraldDark, 1.15);
       drawStr(ctx, bx + 6 + (bw - 6) / 2, sub.y + (compact ? 28 : 34) + gapY + bh / 2, `"T" 앞으로 ${st.stepLen} 이동`, compact ? 8.8 : 10.2, '#ffffff', 'center', '800');
-      fillStrokeBox(ctx, bx + 6, sub.y + (compact ? 28 : 34) + gapY * 2, bw - 6, bh, 6, '#0ea5e9', '#0284c7', 1.2);
+      fillStrokeBox(ctx, bx + 6, sub.y + (compact ? 28 : 34) + gapY * 2, bw - 6, bh, 6.5, P.sky, P.skyDark || '#0369a1', 1.15);
       drawStr(ctx, bx + 6 + (bw - 6) / 2, sub.y + (compact ? 28 : 34) + gapY * 2 + bh / 2, `"T" ${st.turnDeg}° 회전하기`, compact ? 8.8 : 10.2, '#ffffff', 'center', '800');
 
       // Right side: Real step-by-step Turtle path simulation!
@@ -5833,7 +6009,7 @@ async function sendRemoteHintToSelectedStudent() {
       }
 
       if (isTask2) {
-        const ty = sub.y + bodyH - (compact ? 12 : 24);
+        const ty = sub.y + bodyH - (compact ? 12 : 30);
         drawTrackHandle(eng, ctx, sub.x + 28, sub.x + sub.w - 28, ty, 12, 36, st.turnDeg, {
           step: 2, color: closed20 ? P.emerald : P.primary, ticks: [12, 24, 36], showTickLabels: !compact,
           leftLabel: '거북이 회전각 조절 (20회)', rightLabel: closed20 ? `${st.turnDeg}° (총 360° 닫힘!)` : `${st.turnDeg}° (총 ${st.turnDeg * 20}°)`,
@@ -5862,7 +6038,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = area.h < 190;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(80, area.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, area.x, area.y, area.w, bodyH, 12, P.surfaceWarm, P.amberBorder, 1.3);
+      drawStage(ctx, area.x, area.y, area.w, bodyH, { dots: true, bg: P.surfaceWarm, border: P.amberBorder });
 
       const cx = area.x + area.w / 2;
       const cw = Math.min(126, (area.w - 32) / 3), ch = compact ? 30 : 44;
@@ -5923,7 +6099,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = area.h < 190;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(82, area.h - footH - (footH ? 8 : 0));
-      fillStrokeBox(ctx, area.x, area.y, area.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, area.x, area.y, area.w, bodyH, { dots: true });
 
       const cx = area.x + area.w * 0.45, yB = area.y + bodyH * 0.64;
       const s = Math.min(area.w * 0.26, bodyH * 0.38);
@@ -5951,7 +6127,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = area.h < 190;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(82, area.h - footH - (footH ? 8 : 0));
-      fillStrokeBox(ctx, area.x, area.y, area.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, area.x, area.y, area.w, bodyH, { dots: true });
       const sum = 180 * (st.n - 2), hit = sum === 1980;
       const cx = area.x + area.w / 2, cy = area.y + bodyH * 0.4, r = Math.min(area.w * 0.24, bodyH * 0.3);
       PG.drawPoly(ctx, PG.regPolyPts(cx, cy, r, st.n, -90), hit ? 'rgba(5,150,105,0.16)' : 'rgba(37,99,235,0.1)', hit ? P.emerald : P.primary, 2.2);
@@ -5973,7 +6149,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
 
       const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.52;
       const r = Math.min(sub.w * 0.27, bodyH * 0.36);
@@ -6005,7 +6181,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = area.h < 190;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(82, area.h - footH - (footH ? 8 : 0));
-      fillStrokeBox(ctx, area.x, area.y, area.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, area.x, area.y, area.w, bodyH, { dots: true });
       const sum = 180 * (st.n - 2), ratio = Math.round((sum / 360) * 10) / 10, hit = ratio === 6;
       const cx = area.x + area.w / 2, cy = area.y + bodyH * 0.4, r = Math.min(area.w * 0.24, bodyH * 0.3);
       PG.drawPoly(ctx, PG.regPolyPts(cx, cy, r, st.n, -90), hit ? 'rgba(5,150,105,0.16)' : 'rgba(37,99,235,0.1)', hit ? P.emerald : P.primary, 2.2);
@@ -6026,7 +6202,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = area.h < 190;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(82, area.h - footH - (footH ? 8 : 0));
-      fillStrokeBox(ctx, area.x, area.y, area.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, area.x, area.y, area.w, bodyH, { dots: true });
       const oneV = st.n - 3, hit = oneV === 7;
       const cx = area.x + area.w / 2, cy = area.y + bodyH * 0.42, r = Math.min(area.w * 0.24, bodyH * 0.31);
       const pts = PG.regPolyPts(cx, cy, r, st.n, -90);
@@ -6049,7 +6225,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
       const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.5, r = Math.min(sub.w * 0.28, bodyH * 0.38);
       const pts = PG.regPolyPts(cx, cy, r, 15, -90);
       PG.drawPoly(ctx, pts, 'rgba(37,99,235,0.1)', P.primary, 2.2);
@@ -6069,7 +6245,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
 
       const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.5, r = Math.min(sub.w * 0.28, bodyH * 0.38);
       PG.drawCircle(ctx, cx, cy, r, '#ffffff', P.ink, 2.2);
@@ -6110,7 +6286,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
 
       const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * 0.5, r = Math.min(sub.w * 0.29, bodyH * 0.39);
       PG.drawCircle(ctx, cx, cy, r, '#ffffff', P.ink, 2.2);
@@ -6136,7 +6312,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
 
       const yB = sub.y + bodyH * 0.68, r1 = Math.min(sub.w * 0.36, bodyH * 0.56), r2 = r1 * 0.6;
       const x1 = sub.x + sub.w * 0.12, x2 = sub.x + sub.w * 0.62;
@@ -6159,19 +6335,37 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surfaceWarm, P.amberBorder, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true, bg: P.surfaceWarm, border: P.amberBorder });
 
       const drawPizza = (cx, cy, r, slices, lbl, col) => {
-        PG.drawCircle(ctx, cx, cy, r, '#f59e0b', '#b45309', 2.4); // crust
-        PG.drawCircle(ctx, cx, cy, r * 0.87, '#fef08a', '#d97706', 1.2); // cheese
-        for (let i = 0; i < slices; i++) {
-          const a = (i * Math.PI * 2) / slices;
-          PG.drawSeg(ctx, cx, cy, cx + Math.cos(a) * r, cy + Math.sin(a) * r, { color: '#92400e', lw: 1.4 });
-          const am = a + Math.PI / slices;
-          PG.drawCircle(ctx, cx + Math.cos(am) * r * 0.56, cy + Math.sin(am) * r * 0.56, Math.max(3, r * 0.08), '#dc2626', '#991b1b', 0.8);
+        const g = window.RB_GFX;
+        if (g && g.Art && g.Art.groundShadow) {
+          g.Art.groundShadow(ctx, cx, cy + r * 0.88, r * 0.88, r * 0.22, 0.12);
         }
-        PG.drawSector(ctx, cx, cy, r, -Math.PI / slices, Math.PI / slices, { color: col, fill: `${col}33`, lw: 2.8 });
-        drawStr(ctx, cx, cy + r + 15, lbl, compact ? 9.6 : 11, col, 'center', '800');
+        // Base remaining pie (excluding the pulled-out highlighted slice [-π/slices, +π/slices])
+        const aCut = Math.PI / slices;
+        ctx.save();
+        ctx.fillStyle = '#d98a3b'; ctx.strokeStyle = '#8c4b14'; ctx.lineWidth = 1.6;
+        ctx.beginPath(); ctx.moveTo(cx, cy); ctx.arc(cx, cy, r, aCut, Math.PI * 2 - aCut); ctx.closePath(); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#fde68a';
+        ctx.beginPath(); ctx.moveTo(cx, cy); ctx.arc(cx, cy, r * 0.86, aCut, Math.PI * 2 - aCut); ctx.closePath(); ctx.fill();
+        for (let i = 1; i < slices; i++) {
+          const a = aCut + (i * Math.PI * 2) / slices;
+          if (i < slices - 1) {
+            PG.drawSeg(ctx, cx, cy, cx + Math.cos(a) * r, cy + Math.sin(a) * r, { color: 'rgba(140, 75, 20, 0.55)', lw: 1.3 });
+          }
+          const am = a - Math.PI / slices;
+          ctx.fillStyle = '#dc2626';
+          ctx.beginPath(); ctx.arc(cx + Math.cos(am) * r * 0.56, cy + Math.sin(am) * r * 0.56, Math.max(2.8, r * 0.08), 0, Math.PI * 2); ctx.fill();
+        }
+        ctx.restore();
+        // Pulled-out featured slice rendered with RB_GFX.Art.drawPizzaSector!
+        const ox = cx + 6, oy = cy;
+        if (g && g.Art && g.Art.drawPizzaSector) {
+          g.Art.drawPizzaSector(ctx, ox, oy, r, -aCut, aCut);
+        }
+        PG.drawSector(ctx, ox, oy, r, -aCut, aCut, { color: col, fill: 'rgba(255,255,255,0.01)', stroke: col, lw: 2.5 });
+        drawStr(ctx, cx, cy + r + 16, lbl, compact ? 9.6 : 11, col, 'center', '800');
       };
 
       const cy = sub.y + bodyH * 0.46;
@@ -6181,10 +6375,18 @@ async function sendRemoteHintToSelectedStudent() {
         drawPizza(sub.x + sub.w * 0.73, cy, baseR, 8, 'B 피자 (r=14 cm, 8등분)', P.roseDark);
       } else {
         const yB = sub.y + bodyH * 0.72, sr = Math.min(sub.w * 0.32, bodyH * 0.52);
-        PG.drawSector(ctx, sub.x + sub.w * 0.14, yB, sr * (12 / 14), PG.deg(-60), PG.deg(0), { color: P.primary, fill: 'rgba(254,240,138,0.85)', lw: 2.6 });
-        drawStr(ctx, sub.x + sub.w * 0.26, yB + 16, 'A (r=12, 60°)', 10.6, P.primaryDark, 'center', '800');
-        PG.drawSector(ctx, sub.x + sub.w * 0.56, yB, sr, PG.deg(-45), PG.deg(0), { color: P.rose, fill: 'rgba(254,240,138,0.85)', lw: 2.6 });
-        drawStr(ctx, sub.x + sub.w * 0.72, yB + 16, 'B (r=14, 45°)', 10.6, P.roseDark, 'center', '800');
+        const g = window.RB_GFX;
+        if (g && g.Art && g.Art.drawPizzaSector) {
+          g.Art.drawPizzaSector(ctx, sub.x + sub.w * 0.14, yB, sr * (12 / 14), PG.deg(-60), PG.deg(0));
+          PG.drawSector(ctx, sub.x + sub.w * 0.14, yB, sr * (12 / 14), PG.deg(-60), PG.deg(0), { color: P.primary, fill: 'rgba(255,255,255,0.01)', stroke: P.primary, lw: 2.4 });
+          g.Art.drawPizzaSector(ctx, sub.x + sub.w * 0.56, yB, sr, PG.deg(-45), PG.deg(0));
+          PG.drawSector(ctx, sub.x + sub.w * 0.56, yB, sr, PG.deg(-45), PG.deg(0), { color: P.rose, fill: 'rgba(255,255,255,0.01)', stroke: P.rose, lw: 2.4 });
+        } else {
+          PG.drawSector(ctx, sub.x + sub.w * 0.14, yB, sr * (12 / 14), PG.deg(-60), PG.deg(0), { color: P.primary, fill: 'rgba(253,230,138,0.85)', lw: 2.6 });
+          PG.drawSector(ctx, sub.x + sub.w * 0.56, yB, sr, PG.deg(-45), PG.deg(0), { color: P.rose, fill: 'rgba(253,230,138,0.85)', lw: 2.6 });
+        }
+        drawStr(ctx, sub.x + sub.w * 0.26, yB + 18, 'A (r=12, 60°)', 10.6, P.primaryDark, 'center', '800');
+        drawStr(ctx, sub.x + sub.w * 0.72, yB + 18, 'B (r=14, 45°)', 10.6, P.roseDark, 'center', '800');
       }
       if (footH > 0) drawFooter(ctx, sub, sub.y + bodyH + 6, footH, P.amberSoft, P.amberBorder,
         '상단 탭으로 전체 피자와 한 조각을 비교해 보고 A, B 피자 한 조각의 넓이를 계산해 보세요!', P.amberDark, isPreview);
@@ -6196,7 +6398,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = area.h < 190;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(82, area.h - footH - (footH ? 8 : 0));
-      fillStrokeBox(ctx, area.x, area.y, area.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, area.x, area.y, area.w, bodyH, { dots: true });
 
       const L = Math.min((area.w - 56) / 3.1, bodyH * 0.42);
       const x0 = area.x + (area.w - 3 * L) / 2, yL = area.y + bodyH * (compact ? 0.64 : 0.64);
@@ -6255,7 +6457,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = area.h < 190;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(82, area.h - footH - (footH ? 8 : 0));
-      fillStrokeBox(ctx, area.x, area.y, area.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, area.x, area.y, area.w, bodyH, { dots: true });
 
       const ext = Math.round((180 / (st.k + 1)) * 10) / 10;
       const intA = Math.round((180 - ext) * 10) / 10;
@@ -6283,7 +6485,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = area.h < 190;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(82, area.h - footH - (footH ? 8 : 0));
-      fillStrokeBox(ctx, area.x, area.y, area.w, bodyH, 12, P.surfaceMint, P.emeraldBorder, 1.3);
+      drawStage(ctx, area.x, area.y, area.w, bodyH, { dots: true, bg: P.surfaceMint, border: P.emeraldBorder });
 
       const u = Math.min(area.w * 0.088, bodyH * 0.082);
       // Anchor corner O at top-right of 2m × 3m flowerbed
@@ -6340,7 +6542,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
 
       // Shared vertex O at center, side length L
       const cx = sub.x + sub.w * 0.48, cy = sub.y + bodyH * 0.54;
@@ -6386,7 +6588,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true });
 
       const u = Math.min(sub.w * 0.056, bodyH * 0.092);
       const cx = sub.x + sub.w / 2, yBC = sub.y + bodyH * 0.72;
@@ -6435,7 +6637,7 @@ async function sendRemoteHintToSelectedStudent() {
       const btnH = compact ? 24 : 28;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(66, sub.h - btnH - 8 - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, '#ffffff', P.borderLight, 1.3);
+      drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: false, bg: '#ffffff' });
 
       ctx.save();
       ctx.beginPath(); ctx.rect(sub.x + 2, sub.y + 2, sub.w - 4, bodyH - 4); ctx.clip();
@@ -6471,7 +6673,7 @@ async function sendRemoteHintToSelectedStudent() {
               const a2 = a1 + Math.PI / 3;
               const t1 = [v[0] + Math.cos(a1) * s, v[1] + Math.sin(a1) * s];
               const t2 = [v[0] + Math.cos(a2) * s, v[1] + Math.sin(a2) * s];
-              PG.drawPoly(ctx, [v, t1, t2], '#facc15', '#ffffff', 1.1);
+              PG.drawPoly(ctx, [v, t1, t2], '#fbbf24', '#ffffff', 1.1);
             }
           }
         }

@@ -8,6 +8,7 @@
   <!-- 영서중 수학 통합 LMS SDK (Firebase v5.0 All-Grade Custom Claims) & 태블릿 필기장 -->
   <script src="js/lms-integration-g1.js"></script>
   <script src="js/canvas-scratchpad.js"></script>
+  <script src="js/redbook-gfx.js"></script>
 
   <!-- Pretendard Variable Webfont (Korean + Editorial UI Typography) -->
   <link rel="stylesheet" as="style" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
@@ -3312,21 +3313,47 @@ async function sendRemoteHintToSelectedStudent() {
     if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw || 1.4; ctx.stroke(); }
   }
 
+  function drawStageBox(ctx, x, y, w, h, opts) {
+    if (window.RB_GFX && window.RB_GFX.UI && window.RB_GFX.UI.drawStage) {
+      window.RB_GFX.UI.drawStage(ctx, x, y, w, h, opts);
+    } else {
+      const o = opts || {};
+      fillStrokeBox(ctx, x, y, w, h, o.r != null ? o.r : 12, o.bg || '#ffffff', o.border || P.borderLight, o.lw || 1.3);
+    }
+  }
+
+  function _hasMathExpr(str) {
+    return /(^|[^A-Za-z])([abchlmnrtxyz])(?![A-Za-z])|(\d|\)|[A-Za-z])\s*-\s*(\d|\(|[A-Za-z])|(^|\s|\()-\d/.test(str);
+  }
+
   function drawStr(ctx, x, y, text, size, color, align, weight, maxW) {
     const raw = String(text == null ? '' : text);
     const ff = typeof FONT !== 'undefined' ? FONT : "'Pretendard Variable', Pretendard, 'Malgun Gothic', sans-serif";
     const wt = weight || '600';
-    const fz = rbFontPx(ctx, size || 12.5);
+    const rawSz = size || 12.5;
+    const fz = rbFontPx(ctx, rawSz);
     ctx.save();
     ctx.font = `${wt} ${fz}px ${ff}`; /*rb*/
     const lines = (maxW && maxW > 85) ? rbSplitBalancedLines(ctx, raw, maxW) : raw.split('\n');
+    const lh = fz * 1.26;
+    const startY = y - ((lines.length - 1) * lh) / 2;
+    const mt = window.RB_GFX && window.RB_GFX.MathText;
     ctx.fillStyle = color || P.ink;
     ctx.textAlign = align || 'center';
     ctx.textBaseline = 'middle';
-    const lh = fz * 1.26;
-    const startY = y - ((lines.length - 1) * lh) / 2;
     for (let i = 0; i < lines.length; i++) {
-      rbFillTextSafe(ctx, lines[i], x, startY + i * lh, maxW);
+      const ln = lines[i];
+      if (mt && _hasMathExpr(ln)) {
+        mt.draw(ctx, x, startY + i * lh, ln, {
+          size: rawSz,
+          weight: wt,
+          color: color || P.ink,
+          align: align || 'center',
+          maxW
+        });
+      } else {
+        rbFillTextSafe(ctx, ln, x, startY + i * lh, maxW);
+      }
     }
     ctx.restore();
   }
@@ -3335,11 +3362,14 @@ async function sendRemoteHintToSelectedStudent() {
     const raw = String(text == null ? '' : text);
     const lines = raw.split('\n');
     const ff = typeof FONT !== 'undefined' ? FONT : "'Pretendard Variable', Pretendard, 'Malgun Gothic', sans-serif";
-    const fz = rbFontPx(ctx, size || 12.5);
+    const rawSz = size || 12.5;
+    const wt = weight || '800';
+    const fz = rbFontPx(ctx, rawSz);
     const lh = fz * 1.24;
     const startY = y - ((lines.length - 1) * lh) / 2;
+    const mt = window.RB_GFX && window.RB_GFX.MathText;
     ctx.save();
-    ctx.font = `${weight || '800'} ${fz}px ${ff}`; /*rb*/
+    ctx.font = `${wt} ${fz}px ${ff}`; /*rb*/
     ctx.textAlign = align || 'center';
     ctx.textBaseline = 'middle';
     ctx.lineWidth = 4;
@@ -3347,34 +3377,84 @@ async function sendRemoteHintToSelectedStudent() {
     ctx.lineJoin = 'round';
     ctx.fillStyle = color || P.ink;
     for (let i = 0; i < lines.length; i++) {
-      ctx.strokeText(lines[i], x, startY + i * lh);
-      ctx.fillText(lines[i], x, startY + i * lh);
+      const ln = lines[i];
+      if (mt && _hasMathExpr(ln)) {
+        mt.draw(ctx, x, startY + i * lh, ln, {
+          size: rawSz,
+          weight: wt,
+          color: color || P.ink,
+          align: align || 'center',
+          halo: true,
+          haloWidth: 4,
+          haloColor: haloColor || 'rgba(255,255,255,0.94)'
+        });
+      } else {
+        ctx.strokeText(ln, x, startY + i * lh);
+        ctx.fillText(ln, x, startY + i * lh);
+      }
     }
     ctx.restore();
   }
 
   function drawFooter(ctx, area, y, h, bg, border, text, color, isPreview) {
+    if (window.RB_GFX && window.RB_GFX.UI && window.RB_GFX.UI.drawSlimCaption) {
+      const accent = color || border || P.primary;
+      ctx.save();
+      if (isPreview) {
+        rrect(ctx, area.x, Math.max(0, y - 6), area.w, h + 12, 9);
+        ctx.clip();
+      }
+      window.RB_GFX.UI.drawSlimCaption(ctx, area, y, h, {
+        accent,
+        bg: bg || 'rgba(248, 250, 252, 0.96)',
+        color: color || P.sub,
+        text: String(text == null ? '' : text)
+      }, isPreview);
+      ctx.restore();
+      return;
+    }
     const ff = typeof FONT !== 'undefined' ? FONT : "'Pretendard Variable', Pretendard, 'Malgun Gothic', sans-serif";
     rbDrawFooterBox(ctx, fillStrokeBox, area, y, h, bg, border, text, color, isPreview, ff);
   }
 
   function drawBtn(engine, ctx, x, y, w, h, label, opts, isPreview) {
+    const raw = String(label == null ? '' : label);
     const o = opts || {};
+    if (!raw.includes('\n') && window.RB_GFX && window.RB_GFX.UI && window.RB_GFX.UI.drawBtn) {
+      window.RB_GFX.UI.drawBtn(engine, ctx, x, y, w, h, raw, o, isPreview);
+      return;
+    }
+    const role = o.role || `btn_${Math.round(x)}_${Math.round(y)}`;
     const active = !!o.active;
     const disabled = !!o.disabled;
-    const bg = o.bg || (disabled ? '#f1f5f9' : (active ? P.primary : '#ffffff'));
-    const border = o.border || (disabled ? '#e2e8f0' : (active ? P.primaryDark : P.border));
-    const col = o.color || (disabled ? '#94a3b8' : (active ? '#ffffff' : P.ink));
-    fillStrokeBox(ctx, x, y, w, h, o.r != null ? o.r : 8, bg, border, active ? 1.8 : 1.3);
-    const raw = String(label == null ? '' : label);
+    const hov = !isPreview && !disabled && window.RB_GFX && window.RB_GFX.isHovered && window.RB_GFX.isHovered(engine, role);
+    const prs = !isPreview && !disabled && window.RB_GFX && window.RB_GFX.isPressed && window.RB_GFX.isPressed(engine, role);
+    const bg = o.bg || (disabled ? '#f1f5f9' : (active ? P.primary : (hov ? '#f8fbff' : '#ffffff')));
+    const border = o.border || (disabled ? '#e2e8f0' : (active ? P.primaryDark : (hov ? '#93c5fd' : P.border)));
+    const col = o.color || (disabled ? '#94a3b8' : (active ? '#ffffff' : (hov ? P.primaryDark : P.ink)));
+    ctx.save();
+    if (prs) {
+      ctx.translate(x + w / 2, y + h / 2);
+      ctx.scale(0.98, 0.97);
+      ctx.translate(-(x + w / 2), -(y + h / 2));
+    }
+    if (!disabled && !prs) {
+      ctx.shadowColor = active ? 'rgba(37, 99, 235, 0.22)' : 'rgba(15, 23, 42, 0.06)';
+      ctx.shadowBlur = hov ? 9 : 4;
+      ctx.shadowOffsetY = hov ? 2.5 : 1.2;
+    }
+    fillStrokeBox(ctx, x, y, w, h, o.r != null ? o.r : 9, bg, border, active ? 1.5 : 1.15);
+    ctx.shadowBlur = 0;
+    ctx.shadowOffsetY = 0;
+    ctx.restore();
     const lines = raw.split('\n');
     let fz = o.size || (lines.length > 1 ? 10.4 : 11.2);
     ctx.save();
     while (fz > 8.0) {
       ctx.font = `${o.weight || '700'} ${rbFontPx(ctx, fz)}px ${FONT}`;
       const maxLineW = Math.max(...lines.map((ln) => ctx.measureText(ln).width));
-      const totalH = lines.length * fz * 1.18;
-      if (maxLineW <= w - 8 && totalH <= h - 4) break;
+      const totalH = lines.length * rbFontPx(ctx, fz) * 1.18;
+      if (maxLineW <= w - 12 && totalH <= h - 8) break;
       fz -= 0.4;
     }
     ctx.restore();
@@ -3385,12 +3465,15 @@ async function sendRemoteHintToSelectedStudent() {
       const cw = Math.max(4, Math.min(engine.width, x + w) - cx0);
       const ch = Math.max(4, Math.min(engine.height, y + h) - cy0);
       if (cw > 2 && ch > 2) {
-        engine.addHit({ x: cx0, y: cy0, w: cw, h: ch, role: o.role || 'btn', onClick: o.onClick });
+        engine.addHit({ x: cx0, y: cy0, w: cw, h: ch, role, onClick: o.onClick });
       }
     }
   }
 
   function drawTabBar(engine, ctx, area, tabs, activeIdx, onSelect, isPreview) {
+    if (window.RB_GFX && window.RB_GFX.UI && window.RB_GFX.UI.drawSegTabs) {
+      return window.RB_GFX.UI.drawSegTabs(engine, ctx, area, tabs, activeIdx, onSelect, isPreview);
+    }
     const compact = area.h < 195;
     const h = compact ? 25 : 30;
     const gap = 6;
@@ -3427,6 +3510,9 @@ async function sendRemoteHintToSelectedStudent() {
   }
 
   function drawTrackHandle(engine, ctx, x0, x1, y, minV, maxV, val, opts, isPreview) {
+    if (window.RB_GFX && window.RB_GFX.UI && window.RB_GFX.UI.drawTrackSlider) {
+      return window.RB_GFX.UI.drawTrackSlider(engine, ctx, x0, x1, y, minV, maxV, val, opts, isPreview);
+    }
     const o = opts || {};
     const col = o.color || P.primary;
     const span = Math.max(1e-6, maxV - minV);
@@ -3547,6 +3633,10 @@ async function sendRemoteHintToSelectedStudent() {
     },
 
     drawPiggyBank(ctx, cx, cy, r) {
+      if (window.RB_GFX && window.RB_GFX.Art && window.RB_GFX.Art.drawPiggyBank) {
+        window.RB_GFX.Art.drawPiggyBank(ctx, cx, cy, r);
+        return;
+      }
       ctx.save();
       // Ears
       ctx.fillStyle = '#f472b6'; ctx.strokeStyle = '#db2777'; ctx.lineWidth = 1.5;
@@ -3684,6 +3774,9 @@ async function sendRemoteHintToSelectedStudent() {
       }
       this.canvas = c;
       this.ctx = c.getContext('2d');
+      if (window.RB_GFX && typeof window.RB_GFX.trackEngine === 'function') {
+        window.RB_GFX.trackEngine(this);
+      }
       if (!this._bound) {
         this._bound = true;
         c.addEventListener('pointerdown', (e) => this.onPointerDown(e));
@@ -3796,8 +3889,12 @@ async function sendRemoteHintToSelectedStudent() {
       ctx.save();
       ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
       ctx.clearRect(0, 0, w, h);
-      ctx.fillStyle = P.bg;
-      ctx.fillRect(0, 0, w, h);
+      if (window.RB_GFX && window.RB_GFX.UI && window.RB_GFX.UI.drawPaperBg) {
+        window.RB_GFX.UI.drawPaperBg(ctx, w, h);
+      } else {
+        ctx.fillStyle = P.bg;
+        ctx.fillRect(0, 0, w, h);
+      }
       const pad = h < 190 ? 10 : 14;
       const area = { x: pad, y: pad, w: w - pad * 2, h: h - pad * 2 };
       const stepDef = SUBSTEPS_DATA[this.currentCode];
@@ -3834,8 +3931,12 @@ async function sendRemoteHintToSelectedStudent() {
       canvasEl.height = Math.round(h * dpr);
       ctx.save();
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.fillStyle = P.bg;
-      ctx.fillRect(0, 0, w, h);
+      if (window.RB_GFX && window.RB_GFX.UI && window.RB_GFX.UI.drawPaperBg) {
+        window.RB_GFX.UI.drawPaperBg(ctx, w, h, { dots: w >= 340 });
+      } else {
+        ctx.fillStyle = P.bg;
+        ctx.fillRect(0, 0, w, h);
+      }
       const area = { x: 10, y: 10, w: w - 20, h: h - 20 };
       const stepDef = SUBSTEPS_DATA[code];
       const fn = stepDef && stepDef.lab ? MODES[stepDef.lab.mode] : null;
@@ -3965,37 +4066,178 @@ async function sendRemoteHintToSelectedStudent() {
         '나눗셈 우선순위와 역수 곱셈은 3단원 식의 계산에 그대로 쓰입니다!', P.primaryDark, isPreview);
     },
 
-    // 1-1: Ice Cream & Piggy Bank Lab (p.71~72)
+    // 1-1: Ice Cream & Piggy Bank Lab (p.71~72) — Editorial Math v2 2-Column Stage
     u3_icecream_piggy_lab(eng, ctx, area, st, isPreview) {
       if (st.cnt == null) st.cnt = 3;
-      const compact = area.h < 190;
-      const footH = compact ? 0 : 28;
-      const bodyH = Math.max(82, area.h - footH - (footH ? 8 : 0));
-      fillStrokeBox(ctx, area.x, area.y, area.w, bodyH, 12, P.surfaceWarm, P.amberBorder, 1.3);
+      const gfx = window.RB_GFX;
+      const compact = area.h < 195;
+      const footH = compact ? 0 : 32;
+      const bodyH = Math.max(86, area.h - footH - (footH ? 10 : 0));
 
-      const leftW = area.w * 0.56;
-      drawStr(ctx, area.x + leftW / 2, area.y + 18, `아이스크림 ${st.cnt}개: 3500 × ${st.cnt} = ${3500 * st.cnt}원`, 12.2, P.amberDark, 'center', '800', leftW - 14);
-      // Draw ice cream cones
-      for (let i = 0; i < st.cnt; i++) {
-        const ix = area.x + leftW / 2 + (i - (st.cnt - 1) / 2) * (compact ? 22 : 28);
-        const iy = area.y + bodyH * 0.44;
-        ctx.fillStyle = '#f472b6'; ctx.beginPath(); ctx.arc(ix, iy - 8, 9, 0, Math.PI * 2); ctx.fill();
-        ctx.fillStyle = '#d97706';
-        ctx.beginPath(); ctx.moveTo(ix - 7, iy - 4); ctx.lineTo(ix + 7, iy - 4); ctx.lineTo(ix, iy + 14); ctx.closePath(); ctx.fill();
+      drawStageBox(ctx, area.x, area.y, area.w, bodyH, {
+        r: 14, bg: '#ffffff', border: 'rgba(148,163,184,0.38)', dots: !compact, dotStep: 20
+      });
+
+      const isDragging = !!(eng && eng.activeDrag);
+      let dispCnt = st.cnt;
+      if (window.rbMotion) {
+        if (isDragging) {
+          window.rbMotion.snap('u3_11_cnt', st.cnt);
+        } else {
+          dispCnt = window.rbMotion.follow('u3_11_cnt', st.cnt, 260, 'outBack', isPreview);
+        }
       }
-      // Piggy bank illustration on right
-      const px = area.x + leftW + (area.w - leftW) / 2;
-      if (!compact) {
-        VecArt.drawPiggyBank(ctx, px, area.y + bodyH * 0.36, 26);
-        drawStr(ctx, px, area.y + bodyH * 0.62, '500원 x개 + 100원\n→ (500×x + 100)원', 10.6, P.roseDark, 'center', '800', area.w - leftW - 12);
+      dispCnt = Math.max(1, Math.min(6, dispCnt));
+
+      const sliderBandH = compact ? 38 : 76;
+      const padX = compact ? 10 : 16;
+      const colTop = area.y + (compact ? 8 : 16);
+      const colH = Math.max(54, bodyH - sliderBandH - (compact ? 10 : 24));
+      const totalPrice = 3500 * st.cnt;
+
+      if (compact) {
+        const cx = area.x + area.w / 2;
+        drawStr(ctx, cx, colTop + 10, `아이스크림 ${st.cnt}개: 3,500 × ${st.cnt} = ${totalPrice.toLocaleString()}원`, 10.6, P.amberDark, 'center', '800', area.w - 24);
+        const coneY = colTop + colH * 0.62;
+        const stepX = Math.min(34, (area.w - 40) / Math.max(1, st.cnt));
+        for (let i = 0; i < st.cnt; i++) {
+          const ix = cx + (i - (st.cnt - 1) / 2) * stepX;
+          if (gfx && gfx.Art && gfx.Art.drawIceCreamCone) gfx.Art.drawIceCreamCone(ctx, ix, coneY, 0.82, i % 3);
+        }
+      } else {
+        const colGap = 14;
+        const innerW = area.w - padX * 2;
+        const leftW = Math.round((innerW - colGap) * 0.56);
+        const rightW = innerW - colGap - leftW;
+        const leftX = area.x + padX;
+        const rightX = leftX + leftW + colGap;
+
+        // Left Editorial Card: Ice Cream Waffle Cones (p.71 생각 열기)
+        drawStageBox(ctx, leftX, colTop, leftW, colH, {
+          r: 12, bg: '#fdfbf7', border: '#fde68a', lw: 1.25, shadow: false
+        });
+        const lCx = leftX + leftW / 2;
+        if (gfx && gfx.MathText) {
+          gfx.MathText.drawPill(ctx, lCx, colTop + 24, '생각 열기 · 1개 3,500원', {
+            size: 10.6, weight: '800', color: P.amberDark, bg: '#fffbeb', border: '#fcd34d', h: 26, padX: 12, shadow: false
+          });
+        } else {
+          drawStr(ctx, lCx, colTop + 24, '생각 열기 · 1개 3,500원', 10.8, P.amberDark, 'center', '800');
+        }
+
+        // Cones counter & waffle cones
+        const visN = Math.max(1, Math.min(6, Math.ceil(dispCnt - 0.02)));
+        const baseSc = Math.min(1.52, Math.max(0.98, Math.min(colH / 192, (leftW - 28) / (Math.max(4, visN) * 36))));
+        const coneY = colTop + Math.max(82, colH * 0.46);
+        const spacing = Math.min(52, (leftW - 34) / Math.max(1, Math.max(dispCnt, 1)));
+
+        // Grounded counter shelf line
+        const shelfY = coneY + 28 * baseSc + 6;
+        ctx.save();
+        ctx.strokeStyle = 'rgba(217, 119, 6, 0.22)';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(leftX + 18, shelfY);
+        ctx.lineTo(leftX + leftW - 18, shelfY);
+        ctx.stroke();
+        ctx.restore();
+
+        for (let i = 0; i < visN; i++) {
+          const alpha = Math.max(0, Math.min(1, dispCnt - i));
+          const ix = lCx + (i - (dispCnt - 1) / 2) * spacing;
+          const sc = baseSc * (0.62 + 0.38 * alpha);
+          ctx.save();
+          ctx.globalAlpha = alpha;
+          if (gfx && gfx.Art && gfx.Art.drawIceCreamCone) {
+            gfx.Art.drawIceCreamCone(ctx, ix, coneY + (1 - alpha) * 8, sc, i % 3);
+          }
+          ctx.restore();
+        }
+
+        // Clear Price Pill (concrete evaluation — zero spoiler of 3500x!)
+        const pillY = colTop + colH - 54;
+        const priceTxt = `3500 × ${st.cnt} = ${totalPrice.toLocaleString()}원`;
+        if (gfx && gfx.MathText) {
+          gfx.MathText.drawPill(ctx, lCx, pillY, priceTxt, {
+            size: 12.6, weight: '800', color: P.amberDark, bg: '#ffffff', border: '#f59e0b', lw: 1.5, h: 34, padX: 16, shadow: true
+          });
+          gfx.MathText.draw(ctx, lCx, colTop + colH - 18, `개수가 ${st.cnt}개일 때의 가격 (x개일 때는?)`, {
+            size: 10.2, weight: '600', color: P.muted, align: 'center', maxW: leftW - 18
+          });
+        } else {
+          drawStr(ctx, lCx, pillY, priceTxt, 12.6, P.amberDark, 'center', '800', leftW - 20);
+        }
+
+        // Right Editorial Card: Ceramic Piggy Bank + Crisp Italic Formula (500 × x + 100)
+        drawStageBox(ctx, rightX, colTop, rightW, colH, {
+          r: 12, bg: '#fffafb', border: '#fecdd3', lw: 1.25, shadow: false
+        });
+        const rCx = rightX + rightW / 2;
+        if (gfx && gfx.MathText) {
+          gfx.MathText.drawPill(ctx, rCx, colTop + 24, '교과서 예시 · 돼지저금통', {
+            size: 10.6, weight: '800', color: P.roseDark, bg: '#fff1f2', border: '#fda4af', h: 26, padX: 12, shadow: false
+          });
+        } else {
+          drawStr(ctx, rCx, colTop + 24, '교과서 예시 · 돼지저금통', 10.8, P.roseDark, 'center', '800');
+        }
+
+        const pigR = Math.min(42, Math.max(26, Math.min(colH * 0.155, rightW * 0.185)));
+        const pigY = colTop + Math.max(98, colH * 0.47);
+        const pigX = rCx - pigR * 0.56;
+        VecArt.drawPiggyBank(ctx, pigX, pigY, pigR);
+
+        // Plus badge + 100₩ silver coin beside piggy bank
+        const plusX = pigX + pigR * 1.28;
+        const coin100X = plusX + pigR * 0.68;
+        const coin100R = Math.max(12, pigR * 0.39);
+        if (gfx && gfx.MathText) {
+          gfx.MathText.draw(ctx, plusX, pigY + pigR * 0.08, '+', {
+            size: 14, weight: '800', color: P.muted, align: 'center'
+          });
+        }
+        if (gfx && gfx.Art && gfx.Art.drawEmbossedCoin) {
+          gfx.Art.drawEmbossedCoin(ctx, coin100X, pigY + pigR * 0.08, coin100R, false, '100');
+        }
+
+        // Caption + crisp italic math formula card (500 × x + 100)
+        const formBoxY = colTop + colH - 72;
+        const formBoxW = rightW - 24;
+        if (gfx && gfx.MathText) {
+          gfx.MathText.draw(ctx, rCx, formBoxY - 14, '500원 x개와 100원 1개', {
+            size: 10.4, weight: '700', color: P.sub, align: 'center', maxW: rightW - 18
+          });
+          fillStrokeBox(ctx, rightX + 12, formBoxY, formBoxW, 40, 10, '#ffffff', '#fda4af', 1.45);
+          gfx.MathText.draw(ctx, rCx, formBoxY + 20, '(500 × x + 100)원', {
+            size: 13.8, weight: '800', color: P.roseDark, align: 'center', maxW: formBoxW - 14
+          });
+          gfx.MathText.draw(ctx, rCx, colTop + colH - 16, '기호 ×와 문자 x를 구별해 보세요', {
+            size: 9.8, weight: '600', color: P.muted, align: 'center', maxW: rightW - 18
+          });
+        } else {
+          drawStr(ctx, rCx, formBoxY + 20, '(500 × x + 100)원', 13, P.roseDark, 'center', '800', formBoxW - 10);
+        }
+
+        // Subtle divider above slider dock
+        ctx.save();
+        ctx.strokeStyle = 'rgba(203, 213, 225, 0.55)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(area.x + 16, area.y + bodyH - sliderBandH);
+        ctx.lineTo(area.x + area.w - 16, area.y + bodyH - sliderBandH);
+        ctx.stroke();
+        ctx.restore();
       }
 
-      const ty = Math.min(area.y + bodyH - 16, area.y + bodyH * 0.84);
-      drawTrackHandle(eng, ctx, area.x + 26, area.x + area.w - 26, ty, 1, 6, st.cnt, {
-        step: 1, color: P.amber, leftLabel: '개수 x 조절', rightLabel: `${st.cnt}개`, role: 'ice_cnt',
-        onChange: (v) => { st.cnt = v; }
+      const ty = area.y + bodyH - (compact ? 16 : 34);
+      drawTrackHandle(eng, ctx, area.x + 30, area.x + area.w - 30, ty, 1, 6, st.cnt, {
+        step: 1, color: P.amber,
+        ticks: [1, 2, 3, 4, 5, 6], showTickLabels: !compact,
+        tickFormatter: (v) => `${v}개`,
+        leftLabel: '아이스크림 개수 x 조절', rightLabel: `x = ${st.cnt}개`,
+        role: 'ice_cnt', onChange: (v) => { st.cnt = v; }
       }, isPreview);
-      if (footH > 0) drawFooter(ctx, area, area.y + bodyH + 8, footH, P.amberSoft, P.amberBorder,
+
+      if (footH > 0) drawFooter(ctx, area, area.y + bodyH + 10, footH, P.amberSoft, P.amberBorder,
         '개수 1, 2, 3, 4 자리에 문자 x를 넣으면 모든 개수의 가격을 하나의 식으로 나타낼 수 있습니다!', P.amberDark, isPreview);
     },
 
@@ -4201,81 +4443,207 @@ async function sendRemoteHintToSelectedStudent() {
         '할인율 손잡이를 30%로 옮겨 정가 x원의 몇 %를 지불하게 되는지 확인해 보세요!', P.primaryDark, isPreview);
     },
 
-    // 1-10: Macaron Counter Lab (p.75 Think)
+    // 1-10: Macaron Counter Lab (p.75 Think) — Editorial Math v2 Stage
     u3_t31_macaron_lab(eng, ctx, area, st, isPreview) {
       if (st.x == null) st.x = 2;
       if (st.y == null) st.y = 1;
-      const compact = area.h < 190;
-      const footH = compact ? 0 : 28;
-      const bodyH = Math.max(84, area.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, area.x, area.y, area.w, bodyH, 12, P.roseSoft, P.roseBorder, 1.3);
+      const gfx = window.RB_GFX;
+      const compact = area.h < 195;
+      const footH = compact ? 0 : 30;
+      const bodyH = Math.max(88, area.h - footH - (footH ? 8 : 0));
 
-      drawStr(ctx, area.x + area.w / 2, area.y + (compact ? 14 : 22), `분홍(2000원) ${st.x}개 + 민트(1200원) ${st.y}개 = ${2000 * st.x + 1200 * st.y}원`, 12.2, P.roseDark, 'center', '800', area.w - 20);
+      drawStageBox(ctx, area.x, area.y, area.w, bodyH, {
+        r: 14, bg: '#ffffff', border: 'rgba(148,163,184,0.38)', dots: !compact, dotStep: 20
+      });
+
+      const totalWon = 2000 * st.x + 1200 * st.y;
+      const summaryTxt = `분홍(2000원) ${st.x}개 + 민트(1200원) ${st.y}개 = ${totalWon.toLocaleString()}원`;
+      if (!compact && gfx && gfx.MathText) {
+        gfx.MathText.drawPill(ctx, area.x + area.w / 2, area.y + 26, summaryTxt, {
+          size: 11.8, weight: '800', color: P.roseDark, bg: '#fff1f2', border: '#fda4af', h: 30, padX: 14, shadow: false
+        });
+      } else {
+        drawStr(ctx, area.x + area.w / 2, area.y + (compact ? 14 : 24), summaryTxt, 11.8, P.roseDark, 'center', '800', area.w - 20);
+      }
+
       if (!compact) {
         const trayY = area.y + 52;
-        const drawMac = (mx, my, shellCol, creamCol, bdCol) => {
-          fillStrokeBox(ctx, mx - 14, my - 9, 28, 8, 4, shellCol, bdCol, 1.2);
-          fillStrokeBox(ctx, mx - 13, my - 2, 26, 4, 2, creamCol, null);
-          fillStrokeBox(ctx, mx - 14, my + 2, 28, 7, 4, shellCol, bdCol, 1.2);
+        const trayH = Math.max(66, bodyH - 170);
+        const gap = 12;
+        const tw = (area.w - 32 - gap) / 2;
+        drawStageBox(ctx, area.x + 16, trayY, tw, trayH, { r: 11, bg: '#fff9fb', border: '#fecdd3', lw: 1.2, shadow: false });
+        drawStageBox(ctx, area.x + 16 + tw + gap, trayY, tw, trayH, { r: 11, bg: '#f4fdf9', border: '#a7f3d0', lw: 1.2, shadow: false });
+
+        const leftCx = area.x + 16 + tw / 2;
+        const rightCx = area.x + 16 + tw + gap + tw / 2;
+        if (gfx && gfx.MathText) {
+          gfx.MathText.drawPill(ctx, leftCx, trayY + 22, '분홍 · 개당 2,000원', {
+            size: 10.2, weight: '700', color: P.roseDark, bg: '#fff1f2', border: '#fecdd3', h: 24, padX: 10, shadow: false
+          });
+          gfx.MathText.drawPill(ctx, rightCx, trayY + 22, '민트 · 개당 1,200원', {
+            size: 10.2, weight: '700', color: P.emeraldDark, bg: '#ecfdf5', border: '#a7f3d0', h: 24, padX: 10, shadow: false
+          });
+        }
+
+        const drawMac = (mx, my, hiCol, shellCol, creamCol, bdCol) => {
+          ctx.save();
+          if (gfx && gfx.Art && gfx.Art.groundShadow) gfx.Art.groundShadow(ctx, mx, my + 16, 18, 4.2, 0.13);
+          const sg = ctx.createLinearGradient(mx, my - 14, mx, my + 12);
+          sg.addColorStop(0, hiCol); sg.addColorStop(1, shellCol);
+          fillStrokeBox(ctx, mx - 20, my - 13, 40, 11, 6, sg, bdCol, 1.3);
+          ctx.fillStyle = 'rgba(255,255,255,0.45)';
+          ctx.beginPath(); ctx.ellipse(mx - 6, my - 9.2, 8, 2.2, 0, 0, Math.PI * 2); ctx.fill();
+          fillStrokeBox(ctx, mx - 19, my - 2.6, 38, 5.4, 2.7, creamCol, 'rgba(15,23,42,0.10)', 0.8);
+          fillStrokeBox(ctx, mx - 20, my + 2.6, 40, 10, 5.5, shellCol, bdCol, 1.3);
+          ctx.restore();
         };
-        const gapM = 34;
+        const gapM = Math.min(48, (tw - 24) / Math.max(1, 5));
+        const macY = trayY + trayH * 0.54;
+        // Subtle tray shelves
+        ctx.save();
+        ctx.strokeStyle = 'rgba(225, 29, 72, 0.18)'; ctx.lineWidth = 1.2;
+        ctx.beginPath(); ctx.moveTo(area.x + 32, macY + 20); ctx.lineTo(area.x + 16 + tw - 16, macY + 20); ctx.stroke();
+        ctx.strokeStyle = 'rgba(5, 150, 105, 0.18)';
+        ctx.beginPath(); ctx.moveTo(area.x + 32 + tw + gap, macY + 20); ctx.lineTo(area.x + 16 + tw * 2 + gap - 16, macY + 20); ctx.stroke();
+        ctx.restore();
         for (let i = 0; i < st.x; i++) {
-          drawMac(area.x + area.w * 0.28 + (i - (st.x - 1) / 2) * gapM, trayY + 26, '#fda4af', '#fff1f2', '#e11d48');
+          drawMac(leftCx + (i - (st.x - 1) / 2) * gapM, macY, '#fecdd3', '#fb7185', '#fff1f2', '#be123c');
         }
         for (let j = 0; j < st.y; j++) {
-          drawMac(area.x + area.w * 0.72 + (j - (st.y - 1) / 2) * gapM, trayY + 26, '#6ee7b7', '#ecfdf5', '#059669');
+          drawMac(rightCx + (j - (st.y - 1) / 2) * gapM, macY, '#a7f3d0', '#34d399', '#ecfdf5', '#047857');
         }
-        drawStr(ctx, area.x + area.w * 0.28, trayY + 52, `분홍 x = ${st.x}개`, 10.6, P.roseDark, 'center', '800');
-        drawStr(ctx, area.x + area.w * 0.72, trayY + 52, `민트 y = ${st.y}개`, 10.6, P.emeraldDark, 'center', '800');
+        drawStr(ctx, leftCx, trayY + trayH - 18, `분홍 x = ${st.x}개  (${(2000 * st.x).toLocaleString()}원)`, 10.6, P.roseDark, 'center', '800');
+        drawStr(ctx, rightCx, trayY + trayH - 18, `민트 y = ${st.y}개  (${(1200 * st.y).toLocaleString()}원)`, 10.6, P.emeraldDark, 'center', '800');
       }
-      const y1 = Math.min(area.y + bodyH - (compact ? 36 : 70), area.y + (compact ? 42 : bodyH - 70));
-      const y2 = Math.min(area.y + bodyH - (compact ? 14 : 26), y1 + (compact ? 22 : 44));
-      drawTrackHandle(eng, ctx, area.x + 26, area.x + area.w - 26, y1, 0, 5, st.x, {
-        step: 1, color: P.rose, leftLabel: compact ? '' : '2000원 마카롱 x', rightLabel: compact ? '' : `${st.x}개`, role: 'mac_x',
+      const y1 = Math.min(area.y + bodyH - (compact ? 36 : 82), area.y + (compact ? 42 : bodyH - 82));
+      const y2 = Math.min(area.y + bodyH - (compact ? 14 : 30), y1 + (compact ? 22 : 52));
+      drawTrackHandle(eng, ctx, area.x + 28, area.x + area.w - 28, y1, 0, 5, st.x, {
+        step: 1, color: P.rose, ticks: [0, 1, 2, 3, 4, 5],
+        leftLabel: compact ? '' : '2000원 마카롱 x', rightLabel: compact ? '' : `x = ${st.x}개`, role: 'mac_x',
         onChange: (v) => { st.x = v; }
       }, isPreview);
-      drawTrackHandle(eng, ctx, area.x + 26, area.x + area.w - 26, y2, 0, 5, st.y, {
-        step: 1, color: P.emerald, leftLabel: compact ? '' : '1200원 마카롱 y', rightLabel: compact ? '' : `${st.y}개`, role: 'mac_y',
+      drawTrackHandle(eng, ctx, area.x + 28, area.x + area.w - 28, y2, 0, 5, st.y, {
+        step: 1, color: P.emerald, ticks: [0, 1, 2, 3, 4, 5], showTickLabels: !compact,
+        leftLabel: compact ? '' : '1200원 마카롱 y', rightLabel: compact ? '' : `y = ${st.y}개`, role: 'mac_y',
         onChange: (v) => { st.y = v; }
       }, isPreview);
-      if (footH > 0) drawFooter(ctx, area, area.y + bodyH + 6, footH, P.roseSoft, P.roseBorder,
+      if (footH > 0) drawFooter(ctx, area, area.y + bodyH + 8, footH, P.roseSoft, P.roseBorder,
         '2000x + 1200y 식 하나로 모든 마카롱 조합의 금액을 즉시 계산할 수 있습니다!', P.roseDark, isPreview);
     },
 
-    // 2-1: Hot Air Balloon Temperature & Term Dissection Lab (p.76~77)
+    // 2-1: Hot Air Balloon Temperature & Term Dissection Lab (p.76~77) — Editorial Math v2 Stage
     u3_poly_balloon_lab(eng, ctx, area, st, isPreview) {
       if (st.km == null) st.km = 2;
+      const gfx = window.RB_GFX;
       const sub = drawTabBar(eng, ctx, area, ['① 열기구 고도(x km) 기온', '② 다항식 항·계수·상수항 분해'], st.tabIdx || 0, (i) => { st.tabIdx = i; }, isPreview);
-      const footH = sub.compact ? 0 : 28;
-      const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.skySoft, P.skyBorder, 1.3);
+      const footH = sub.compact ? 0 : 30;
+      const bodyH = Math.max(76, sub.h - footH - (footH ? 8 : 0));
+
+      drawStageBox(ctx, sub.x, sub.y, sub.w, bodyH, {
+        r: 14, bg: '#ffffff', border: 'rgba(148,163,184,0.38)', dots: !sub.compact, dotStep: 20
+      });
 
       if ((st.tabIdx || 0) === 0) {
         const temp = 21 - 6 * st.km;
-        if (!sub.compact) VecArt.drawHotAirBalloon(ctx, sub.x + 48, sub.y + bodyH * 0.42 - st.km * 4, 22);
-        drawStr(ctx, sub.x + sub.w * (sub.compact ? 0.5 : 0.58), sub.y + bodyH * 0.34,
-          `고도 ${st.km} km 기온: ${temp}℃  (지면 21℃에서 ${st.km * 6}℃ 하강)`, 13.6, P.primaryDark, 'center', '800', sub.w * 0.72);
-        const ty = Math.min(sub.y + bodyH - 16, sub.y + bodyH * 0.76);
-        drawTrackHandle(eng, ctx, sub.x + 28, sub.x + sub.w - 28, ty, 0, 5, st.km, {
-          step: 1, color: P.sky, leftLabel: '지면 0 km', rightLabel: `${st.km} km 상공`, role: 'balloon_x',
+        const isDragging = !!(eng && eng.activeDrag);
+        let dispKm = st.km;
+        if (window.rbMotion) {
+          if (isDragging) window.rbMotion.snap('u3_21_km', st.km);
+          else dispKm = window.rbMotion.follow('u3_21_km', st.km, 280, 'outCubic', isPreview);
+        }
+
+        if (!sub.compact) {
+          // Atmospheric sky card on left + readout panel on right
+          const skyX = sub.x + 16, skyY = sub.y + 14;
+          const skyW = Math.round((sub.w - 32) * 0.42);
+          const skyH = Math.max(76, bodyH - 96);
+          ctx.save();
+          rrect(ctx, skyX, skyY, skyW, skyH, 11);
+          ctx.clip();
+          const sg = ctx.createLinearGradient(0, skyY, 0, skyY + skyH);
+          sg.addColorStop(0, '#bae6fd'); sg.addColorStop(0.7, '#f0f9ff'); sg.addColorStop(1, '#dcfce7');
+          ctx.fillStyle = sg; ctx.fillRect(skyX, skyY, skyW, skyH);
+          // Subtle editorial clouds
+          ctx.fillStyle = 'rgba(255,255,255,0.72)';
+          [[skyX + skyW * 0.72, skyY + 34, 1], [skyX + skyW * 0.34, skyY + 76, 0.78]].forEach(([cxC, cyC, sC]) => {
+            ctx.beginPath();
+            ctx.arc(cxC, cyC, 11 * sC, 0, Math.PI * 2);
+            ctx.arc(cxC + 12 * sC, cyC - 3 * sC, 13 * sC, 0, Math.PI * 2);
+            ctx.arc(cxC + 23 * sC, cyC, 10 * sC, 0, Math.PI * 2);
+            ctx.fill();
+          });
+          // Altitude guide lines
+          for (let k = 0; k <= 5; k++) {
+            const ly = skyY + skyH - 20 - (k / 5) * (skyH - 52);
+            ctx.strokeStyle = 'rgba(2, 132, 199, 0.18)';
+            ctx.lineWidth = 1;
+            ctx.setLineDash([3, 3]);
+            ctx.beginPath(); ctx.moveTo(skyX + 38, ly); ctx.lineTo(skyX + skyW - 10, ly); ctx.stroke();
+            ctx.setLineDash([]);
+            drawStr(ctx, skyX + 20, ly, `${k}km`, 8.8, P.sky, 'center', '700');
+          }
+          const bY = skyY + skyH - 20 - (dispKm / 5) * (skyH - 58);
+          VecArt.drawHotAirBalloon(ctx, skyX + skyW * 0.60, bY - 8, Math.min(34, skyH * 0.18));
+          ctx.restore();
+          rrect(ctx, skyX, skyY, skyW, skyH, 11);
+          ctx.strokeStyle = P.skyBorder; ctx.lineWidth = 1.2; ctx.stroke();
+
+          // Right-hand editorial readout card
+          const infoX = skyX + skyW + 14;
+          const infoW = sub.w - 32 - skyW - 14;
+          drawStageBox(ctx, infoX, skyY, infoW, skyH, {
+            r: 11, bg: '#f8fafc', border: P.borderLight, lw: 1.15, shadow: false
+          });
+          const iCx = infoX + infoW / 2;
+          if (gfx && gfx.MathText) {
+            gfx.MathText.drawPill(ctx, iCx, skyY + 28, `고도 x = ${st.km} km`, {
+              size: 11.4, weight: '800', color: P.sky, bg: '#f0f9ff', border: '#bae6fd', h: 28, padX: 12, shadow: false
+            });
+            fillStrokeBox(ctx, infoX + 22, skyY + skyH * 0.34, infoW - 44, 54, 11, '#ffffff', temp >= 0 ? '#bfdbfe' : '#fecdd3', 1.4);
+            gfx.MathText.draw(ctx, iCx, skyY + skyH * 0.34 + 27, `현재 기온  ${temp}℃`, {
+              size: 16.5, weight: '800', color: temp >= 0 ? P.primaryDark : P.roseDark, align: 'center', maxW: infoW - 56
+            });
+            gfx.MathText.draw(ctx, iCx, skyY + skyH * 0.71, `21 − 6 × ${st.km} = ${temp}℃`, {
+              size: 12.2, weight: '800', color: P.sub, align: 'center', maxW: infoW - 22
+            });
+            gfx.MathText.draw(ctx, iCx, skyY + skyH * 0.86, `지면 21℃에서 ${st.km * 6}℃ 하강`, {
+              size: 10.4, weight: '600', color: P.muted, align: 'center', maxW: infoW - 22
+            });
+          } else {
+            drawStr(ctx, iCx, skyY + skyH * 0.5, `고도 ${st.km} km → ${temp}℃`, 13.6, P.primaryDark, 'center', '800', infoW - 16);
+          }
+        } else {
+          drawStr(ctx, sub.x + sub.w / 2, sub.y + bodyH * 0.34,
+            `고도 ${st.km} km 기온: ${temp}℃`, 13, P.primaryDark, 'center', '800', sub.w - 20);
+        }
+
+        const ty = sub.y + bodyH - (sub.compact ? 16 : 34);
+        drawTrackHandle(eng, ctx, sub.x + 30, sub.x + sub.w - 30, ty, 0, 5, st.km, {
+          step: 1, color: P.sky,
+          ticks: [0, 1, 2, 3, 4, 5], showTickLabels: !sub.compact,
+          tickFormatter: (v) => `${v} km`,
+          leftLabel: '열기구 고도 x', rightLabel: `${st.km} km 상공`, role: 'balloon_x',
           onChange: (v) => { st.km = v; }
         }, isPreview);
-        if (footH > 0) drawFooter(ctx, area, sub.y + bodyH + 6, footH, P.skySoft, P.skyBorder,
+        if (footH > 0) drawFooter(ctx, area, sub.y + bodyH + 8, footH, P.skySoft, P.skyBorder,
           '열기구 고도를 바꿔 보며 1 km 높아질 때마다 6℃씩 낮아지는 규칙을 식으로 세워 보세요!', P.sky, isPreview);
       } else {
-        drawStr(ctx, sub.x + sub.w / 2, sub.y + bodyH * 0.28, '예시:  a - 2b - 5  =  a + (-2b) + (-5)', 14.5, P.ink, 'center', '800', sub.w - 20);
+        drawStr(ctx, sub.x + sub.w / 2, sub.y + bodyH * 0.24, '예시:  a - 2b - 5  =  a + (-2b) + (-5)', 14.5, P.ink, 'center', '800', sub.w - 24);
         const cols = [
           { t: '항: a', s: 'a의 계수: 1' },
           { t: '항: -2b', s: 'b의 계수: -2' },
           { t: '상수항: -5', s: '수만으로 된 항' }
         ];
-        const cw = (sub.w - 32) / 3;
+        const cw = (sub.w - 44) / 3;
         cols.forEach((c, i) => {
-          fillStrokeBox(ctx, sub.x + 10 + i * (cw + 6), sub.y + bodyH * 0.48, cw, Math.max(30, bodyH * 0.4), 8, '#ffffff', P.primaryBorder, 1.3);
-          drawStr(ctx, sub.x + 10 + i * (cw + 6) + cw / 2, sub.y + bodyH * 0.68, `${c.t}\n${c.s}`, 10.8, P.primaryDark, 'center', '800', cw - 8);
+          const cx = sub.x + 14 + i * (cw + 8);
+          drawStageBox(ctx, cx, sub.y + bodyH * 0.44, cw, Math.max(36, bodyH * 0.42), {
+            r: 10, bg: '#f8fafc', border: P.primaryBorder, lw: 1.25, shadow: false
+          });
+          drawStr(ctx, cx + cw / 2, sub.y + bodyH * 0.65, `${c.t}\n${c.s}`, 11.2, P.primaryDark, 'center', '800', cw - 10);
         });
         if (!isPreview) eng.addHit({ x: sub.x, y: sub.y, w: sub.w, h: bodyH, onClick: () => { st.tabIdx = 0; } });
-        if (footH > 0) drawFooter(ctx, area, sub.y + bodyH + 6, footH, P.primarySoft, P.primaryBorder,
+        if (footH > 0) drawFooter(ctx, area, sub.y + bodyH + 8, footH, P.primarySoft, P.primaryBorder,
           '뺄셈은 덧셈으로 고쳐 각 항의 부호(-)를 반드시 계수와 상수항에 포함하세요!', P.primaryDark, isPreview);
       }
     },
@@ -4939,7 +5307,7 @@ async function sendRemoteHintToSelectedStudent() {
   });
 
   engine._helpers = {
-    P, FONT, rrect, fillStrokeBox, drawStr, drawHaloStr,
+    P, FONT, rrect, fillStrokeBox, drawStageBox, drawStr, drawHaloStr,
     drawFooter, drawBtn, drawTabBar, dragVertex, drawTrackHandle, VecArt
   };
   window.AlgebraLabEngine = engine;
@@ -4957,7 +5325,7 @@ async function sendRemoteHintToSelectedStudent() {
   const engRoot = window.AlgebraLabEngine;
   if (!engRoot || !engRoot._helpers) return;
   const {
-    P, FONT, rrect, fillStrokeBox, drawStr, drawHaloStr,
+    P, FONT, rrect, fillStrokeBox, drawStageBox, drawStr, drawHaloStr,
     drawFooter, drawBtn, drawTabBar, dragVertex, drawTrackHandle, VecArt
   } = engRoot._helpers;
 
@@ -5036,15 +5404,16 @@ async function sendRemoteHintToSelectedStudent() {
     // TAB 4: 3.4 등식과 방정식 (10 Modes, p.85 ~ p.90)
     // =====================================================================
 
-    // 4-1: Bear(78kg) + Rabbit(x) vs Panda(85kg) Seesaw & Triangle Perimeter (p.85~86)
+    // 4-1: Bear(78kg) + Rabbit(x) vs Panda(85kg) Seesaw & Triangle Perimeter (p.85~86) — Editorial Math v2
     u3_seesaw_eq_lab(eng, ctx, area, st, isPreview) {
       if (st.tabIdx == null) st.tabIdx = 0;
       if (st.x == null) st.x = 4;   // start unbalanced (zero spoiler!)
       if (st.tx == null) st.tx = 2; // triangle x start
-      const sub = drawTabBar(eng, ctx, area, ['① 곰·토끼·판다 시소 (p.85)', '② 삼각형 둘레 (생각 열기)'], st.tabIdx, (i) => { st.tabIdx = i; }, isPreview);
-      const compact = sub.h < 155;
-      const footH = compact ? 0 : 28;
-      const bodyH = Math.max(82, sub.h - footH - (footH ? 8 : 0));
+      const gfx = window.RB_GFX;
+      const sub = drawTabBar(eng, ctx, area, ['① 곰·토끼·판다 시소 (85쪽)', '② 삼각형 둘레 (생각 열기)'], st.tabIdx, (i) => { st.tabIdx = i; }, isPreview);
+      const compact = sub.h < 165;
+      const footH = compact ? 0 : 32;
+      const bodyH = Math.max(86, sub.h - footH - (footH ? 10 : 0));
 
       if (st.tabIdx === 0) {
         const leftW = 78 + st.x;
@@ -5053,39 +5422,144 @@ async function sendRemoteHintToSelectedStudent() {
         const balanced = diff === 0;
         const tilt = Math.max(-0.22, Math.min(0.22, diff * 0.035));
 
-        fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, balanced ? P.emeraldSoft : P.surface, balanced ? P.emeraldBorder : P.borderLight, 1.3);
+        const isDragging = !!(eng && eng.activeDrag);
+        let animTilt = tilt;
+        if (window.rbMotion) {
+          if (isDragging) {
+            window.rbMotion.snap('u3_41_tilt', tilt);
+          } else {
+            animTilt = window.rbMotion.follow('u3_41_tilt', tilt, 320, 'springDamped', isPreview);
+          }
+        }
+
+        drawStageBox(ctx, sub.x, sub.y, sub.w, bodyH, {
+          r: 14,
+          bg: balanced ? '#f0fdf4' : '#ffffff',
+          border: balanced ? P.emerald : 'rgba(148,163,184,0.38)',
+          lw: balanced ? 1.8 : 1.15,
+          dots: !compact,
+          dotStep: 20
+        });
+
         const cx = sub.x + sub.w / 2;
-        const scaleY = sub.y + (compact ? 38 : Math.min(bodyH * 0.44, 118));
-        const span = Math.min(sub.w - 36, 360);
-        VecArt.drawBalanceScale(ctx, cx, scaleY, span, tilt, `곰 78 + 토끼 ${st.x} = ${leftW} kg`, `판다 ${rightW} kg`, balanced);
+        const sliderBandH = compact ? 36 : 74;
+        const showLegend = !compact && bodyH >= 285;
 
-        drawStr(ctx, cx, sub.y + (compact ? 12 : 20),
-          balanced ? '수평 달성!  78 + x = 85 (등식 성립)' : `현재 상태:  좌변 ${leftW} kg  ${leftW < rightW ? '<' : '>'}  우변 ${rightW} kg`,
-          compact ? 11 : 12.6, balanced ? P.emeraldDark : P.ink, 'center', '800', sub.w - 20);
+        // Top status pill
+        const statusTxt = balanced
+          ? '수평 달성!  78 + x = 85  (등식 성립)'
+          : `좌변 78 + x = ${leftW} kg  ${leftW < rightW ? '<' : '>'}  우변 ${rightW} kg`;
+        if (!compact && gfx && gfx.MathText) {
+          gfx.MathText.drawPill(ctx, cx, sub.y + 26, statusTxt, {
+            size: 12.2,
+            weight: '800',
+            color: balanced ? P.emeraldDark : P.ink,
+            bg: balanced ? '#dcfce7' : '#f8fafc',
+            border: balanced ? P.emerald : '#cbd5e1',
+            lw: balanced ? 1.5 : 1.15,
+            h: 32,
+            padX: 16,
+            shadow: false
+          });
+          if (showLegend) {
+            gfx.MathText.draw(ctx, cx, sub.y + 58, '왼쪽: 곰 78 kg + 토끼 x kg    ·    오른쪽: 판다 85 kg', {
+              size: 10.6,
+              weight: '600',
+              color: P.muted,
+              align: 'center',
+              maxW: sub.w - 32
+            });
+          }
+        } else {
+          drawStr(ctx, cx, sub.y + 14, statusTxt, 10.8, balanced ? P.emeraldDark : P.ink, 'center', '800', sub.w - 20);
+        }
 
-        const ty = sub.y + bodyH - (compact ? 15 : 29);
-        drawTrackHandle(eng, ctx, sub.x + 28, sub.x + sub.w - 28, ty, 1, 12, st.x, {
+        // Seesaw zone center
+        const topUsed = compact ? 24 : (showLegend ? 74 : 48);
+        const availH = Math.max(54, bodyH - topUsed - sliderBandH);
+        const scaleY = sub.y + topUsed + Math.round(availH * 0.50);
+        const span = Math.min(sub.w - (compact ? 36 : 56), compact ? 290 : 440);
+
+        // Subtle horizontal balance reference guide line
+        if (!compact) {
+          ctx.save();
+          ctx.strokeStyle = balanced ? 'rgba(5, 150, 105, 0.34)' : 'rgba(148, 163, 184, 0.24)';
+          ctx.lineWidth = balanced ? 1.5 : 1.1;
+          ctx.setLineDash([5, 5]);
+          ctx.beginPath();
+          ctx.moveTo(cx - span * 0.50, scaleY);
+          ctx.lineTo(cx + span * 0.50, scaleY);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        if (gfx && gfx.Art && gfx.Art.drawAnimalSeesaw) {
+          if (compact) {
+            ctx.save();
+            const sc = Math.min(0.76, availH / 120);
+            ctx.translate(cx, scaleY);
+            ctx.scale(sc, sc);
+            gfx.Art.drawAnimalSeesaw(ctx, 0, 0, span / sc, animTilt, {
+              balanced,
+              leftText: `78 + ${st.x} = ${leftW} kg`,
+              rightText: `판다 ${rightW} kg`
+            });
+            ctx.restore();
+          } else {
+            gfx.Art.drawAnimalSeesaw(ctx, cx, scaleY, span, animTilt, {
+              balanced,
+              leftText: `78 + ${st.x} = ${leftW} kg`,
+              rightText: `판다 ${rightW} kg`
+            });
+          }
+        } else {
+          VecArt.drawBalanceScale(ctx, cx, scaleY, span, animTilt, `78 + ${st.x} = ${leftW} kg`, `판다 ${rightW} kg`, balanced);
+        }
+
+        // Subtle divider above slider dock
+        if (!compact) {
+          ctx.save();
+          ctx.strokeStyle = balanced ? 'rgba(5, 150, 105, 0.25)' : 'rgba(203, 213, 225, 0.55)';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(sub.x + 16, sub.y + bodyH - sliderBandH);
+          ctx.lineTo(sub.x + sub.w - 16, sub.y + bodyH - sliderBandH);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        const ty = sub.y + bodyH - (compact ? 16 : 33);
+        drawTrackHandle(eng, ctx, sub.x + 30, sub.x + sub.w - 30, ty, 1, 12, st.x, {
           step: 1, color: balanced ? P.emerald : P.primary,
           ticks: [1, 3, 5, 7, 9, 12], showTickLabels: !compact,
+          tickFormatter: (v) => `${v} kg`,
           leftLabel: '토끼 무게 x (kg)', rightLabel: `x = ${st.x} kg`,
           role: 'seesaw_x', onChange: (v) => { st.x = v; }
         }, isPreview);
 
-        if (footH > 0) drawFooter(ctx, sub, sub.y + bodyH + 8, footH, balanced ? P.emeraldSoft : P.primarySoft, balanced ? P.emeraldBorder : P.primaryBorder,
+        if (footH > 0) drawFooter(ctx, sub, sub.y + bodyH + 10, footH, balanced ? P.emeraldSoft : P.primarySoft, balanced ? P.emeraldBorder : P.primaryBorder,
           balanced ? '시소가 수평이 되었습니다! 두 양이 같을 때 등호(=)로 연결합니다.' : '토끼 무게 x 손잡이를 끌어 양쪽 무게가 똑같아지는 지점을 찾아보세요!',
           balanced ? P.emeraldDark : P.primaryDark, isPreview);
       } else {
         const perim = st.tx + 3 + 5;
         const hit = perim === 11;
-        fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, hit ? P.emeraldSoft : P.surface, hit ? P.emeraldBorder : P.borderLight, 1.3);
+        drawStageBox(ctx, sub.x, sub.y, sub.w, bodyH, {
+          r: 14,
+          bg: hit ? '#f0fdf4' : '#ffffff',
+          border: hit ? P.emerald : 'rgba(148,163,184,0.38)',
+          lw: hit ? 1.8 : 1.15,
+          dots: !compact,
+          dotStep: 20
+        });
         const cx = sub.x + sub.w / 2;
-        const topY = sub.y + (compact ? 16 : 26);
-        const baseY = sub.y + bodyH - (compact ? 46 : 74);
-        const triW = Math.min(180, sub.w * 0.42);
+        const topY = sub.y + (compact ? 16 : 30);
+        const baseY = sub.y + bodyH - (compact ? 46 : 92);
+        const triW = Math.min(200, sub.w * 0.44);
         ctx.save();
         ctx.fillStyle = hit ? '#d1fae5' : '#dbeafe';
         ctx.strokeStyle = hit ? P.emeraldDark : P.primary;
         ctx.lineWidth = 2.4;
+        ctx.lineJoin = 'round';
         ctx.beginPath();
         ctx.moveTo(cx - triW * 0.12, topY);
         ctx.lineTo(cx - triW * 0.55, baseY);
@@ -5094,18 +5568,18 @@ async function sendRemoteHintToSelectedStudent() {
         ctx.restore();
         drawHaloStr(ctx, cx - triW * 0.42, (topY + baseY) / 2, `x = ${st.tx}`, 12.2, P.primaryDark, 'center', '800');
         drawHaloStr(ctx, cx + triW * 0.34, (topY + baseY) / 2, '3', 12.2, P.ink, 'center', '800');
-        drawHaloStr(ctx, cx, baseY + 12, '5', 12.2, P.ink, 'center', '800');
-        drawStr(ctx, sub.x + sub.w - 16, topY + 14, `둘레 = x + 3 + 5 = ${perim}`, 12, hit ? P.emeraldDark : P.sub, 'right', '800');
+        drawHaloStr(ctx, cx, baseY + 14, '5', 12.2, P.ink, 'center', '800');
+        drawStr(ctx, sub.x + sub.w - 18, topY + 14, `둘레 = x + 3 + 5 = ${perim}`, 12, hit ? P.emeraldDark : P.sub, 'right', '800');
 
-        const ty = sub.y + bodyH - (compact ? 15 : 29);
-        drawTrackHandle(eng, ctx, sub.x + 28, sub.x + sub.w - 28, ty, 1, 7, st.tx, {
+        const ty = sub.y + bodyH - (compact ? 16 : 33);
+        drawTrackHandle(eng, ctx, sub.x + 30, sub.x + sub.w - 30, ty, 1, 7, st.tx, {
           step: 1, color: hit ? P.emerald : P.primary,
           ticks: [1, 2, 3, 4, 5, 6, 7], showTickLabels: !compact,
           leftLabel: '변의 길이 x', rightLabel: `둘레: ${perim} (목표 11)`,
           role: 'tri_x', onChange: (v) => { st.tx = v; }
         }, isPreview);
 
-        if (footH > 0) drawFooter(ctx, sub, sub.y + bodyH + 8, footH, P.primarySoft, P.primaryBorder,
+        if (footH > 0) drawFooter(ctx, sub, sub.y + bodyH + 10, footH, P.primarySoft, P.primaryBorder,
           '세 변 x, 3, 5의 합이 11임을 등호(=)를 사용해 등식으로 나타내어 보세요!', P.primaryDark, isPreview);
       }
     },

@@ -8,6 +8,7 @@
   <!-- 영서중 수학 통합 LMS SDK (Firebase v5.0 All-Grade Custom Claims) & 태블릿 필기장 -->
   <script src="js/lms-integration-g1.js"></script>
   <script src="js/canvas-scratchpad.js"></script>
+  <script src="js/redbook-gfx.js"></script>
 
   <!-- Pretendard Variable Webfont (Korean + Editorial UI Typography) -->
   <link rel="stylesheet" as="style" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
@@ -3326,36 +3327,37 @@ async function sendRemoteHintToSelectedStudent() {
 
   const P = {
     bg: '#ffffff',
+    labBg: '#fafbfc',
     surface: '#f8fafc',
-    surfaceWarm: '#fffbeb',
+    surfaceWarm: '#fdfbf7',
     ink: '#0f172a',
     sub: '#334155',
-    muted: '#475569',
+    muted: '#64748b',
     subtle: '#94a3b8',
     border: '#cbd5e1',
     borderLight: '#e2e8f0',
     primary: '#2563eb',
-    primaryDark: '#1d4ed8',
+    primaryDark: '#1e40af',
     primarySoft: '#eff6ff',
-    primaryBorder: '#93c5fd',
+    primaryBorder: '#bfdbfe',
     emerald: '#059669',
     emeraldDark: '#047857',
     emeraldSoft: '#ecfdf5',
-    emeraldBorder: '#6ee7b7',
+    emeraldBorder: '#a7f3d0',
     rose: '#e11d48',
     roseDark: '#be123c',
     roseSoft: '#fff1f2',
-    roseBorder: '#fda4af',
+    roseBorder: '#fecdd3',
     amber: '#d97706',
     amberDark: '#b45309',
     amberSoft: '#fffbeb',
-    amberBorder: '#fcd34d',
-    purple: '#7c3aed',
+    amberBorder: '#fde68a',
+    purple: '#6d28d9',
     purpleSoft: '#f5f3ff',
-    purpleBorder: '#c4b5fd',
+    purpleBorder: '#ddd6fe',
     sky: '#0284c7',
     skySoft: '#f0f9ff',
-    skyBorder: '#7dd3fc'
+    skyBorder: '#bae6fd'
   };
 
   const FONT = "'Pretendard Variable', 'Pretendard', -apple-system, BlinkMacSystemFont, sans-serif";
@@ -3377,19 +3379,38 @@ async function sendRemoteHintToSelectedStudent() {
     if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw || 1.4; ctx.stroke(); }
   }
 
+  function drawStageBox(ctx, x, y, w, h, opts) {
+    const o = Object.assign({ r: 14, dots: true, bg: '#ffffff' }, opts || {});
+    if (window.RB_GFX && RB_GFX.UI && RB_GFX.UI.drawStage) {
+      RB_GFX.UI.drawStage(ctx, x, y, w, h, o);
+    } else {
+      fillStrokeBox(ctx, x, y, w, h, o.r, o.bg, o.border || P.borderLight, o.lw || 1.2);
+    }
+  }
+
   function drawStr(ctx, x, y, text, size, color, align, weight, maxW) {
     const raw = String(text == null ? '' : text);
     const ff = typeof FONT !== 'undefined' ? FONT : "'Pretendard Variable', Pretendard, 'Malgun Gothic', sans-serif";
     const wt = weight || '600';
-    const fz = rbFontPx(ctx, size || 12.5);
+    const rawSz = size || 12.5;
+    const fz = rbFontPx(ctx, rawSz);
     ctx.save();
     ctx.font = `${wt} ${fz}px ${ff}`; /*rb*/
-    const lines = (maxW && maxW > 85) ? rbSplitBalancedLines(ctx, raw, maxW) : raw.split('\n');
+    const lines = (maxW && maxW > 85 && !raw.includes('\n')) ? rbSplitBalancedLines(ctx, raw, maxW) : raw.split('\n');
+    const lh = fz * 1.26;
+    const startY = y - ((lines.length - 1) * lh) / 2;
+    if (window.RB_GFX && RB_GFX.MathText) {
+      ctx.restore();
+      for (let i = 0; i < lines.length; i++) {
+        RB_GFX.MathText.draw(ctx, x, startY + i * lh, lines[i], {
+          size: rawSz, weight: wt, color: color || P.ink, align: align || 'center', maxW: maxW || 0
+        });
+      }
+      return;
+    }
     ctx.fillStyle = color || P.ink;
     ctx.textAlign = align || 'center';
     ctx.textBaseline = 'middle';
-    const lh = fz * 1.26;
-    const startY = y - ((lines.length - 1) * lh) / 2;
     for (let i = 0; i < lines.length; i++) {
       rbFillTextSafe(ctx, lines[i], x, startY + i * lh, maxW);
     }
@@ -3400,9 +3421,19 @@ async function sendRemoteHintToSelectedStudent() {
     const raw = String(text == null ? '' : text);
     const lines = raw.split('\n');
     const ff = typeof FONT !== 'undefined' ? FONT : "'Pretendard Variable', Pretendard, 'Malgun Gothic', sans-serif";
-    const fz = rbFontPx(ctx, size || 12.5);
+    const rawSz = size || 12.5;
+    const fz = rbFontPx(ctx, rawSz);
     const lh = fz * 1.24;
     const startY = y - ((lines.length - 1) * lh) / 2;
+    if (window.RB_GFX && RB_GFX.MathText) {
+      for (let i = 0; i < lines.length; i++) {
+        RB_GFX.MathText.draw(ctx, x, startY + i * lh, lines[i], {
+          size: rawSz, weight: weight || '800', color: color || P.ink, align: align || 'center',
+          halo: true, haloColor: haloColor || 'rgba(255,255,255,0.95)', haloWidth: 4
+        });
+      }
+      return;
+    }
     ctx.save();
     ctx.font = `${weight || '800'} ${fz}px ${ff}`; /*rb*/
     ctx.textAlign = align || 'center';
@@ -3419,11 +3450,24 @@ async function sendRemoteHintToSelectedStudent() {
   }
 
   function drawFooter(ctx, area, y, h, bg, border, text, color, isPreview) {
+    if (window.RB_GFX && RB_GFX.UI && RB_GFX.UI.drawSlimCaption) {
+      RB_GFX.UI.drawSlimCaption(ctx, area, y, h, {
+        accent: color || border || P.primary,
+        bg: 'rgba(248, 250, 252, 0.96)',
+        color: P.sub,
+        text
+      }, isPreview);
+      return;
+    }
     const ff = typeof FONT !== 'undefined' ? FONT : "'Pretendard Variable', Pretendard, 'Malgun Gothic', sans-serif";
     rbDrawFooterBox(ctx, fillStrokeBox, area, y, h, bg, border, text, color, isPreview, ff);
   }
 
   function drawBtn(engine, ctx, x, y, w, h, label, opts, isPreview) {
+    if (window.RB_GFX && RB_GFX.UI && RB_GFX.UI.drawBtn) {
+      RB_GFX.UI.drawBtn(engine, ctx, x, y, w, h, label, opts, isPreview);
+      return;
+    }
     const o = opts || {};
     const active = !!o.active;
     const disabled = !!o.disabled;
@@ -3431,31 +3475,16 @@ async function sendRemoteHintToSelectedStudent() {
     const border = o.border || (disabled ? '#e2e8f0' : (active ? P.primaryDark : P.border));
     const col = o.color || (disabled ? '#94a3b8' : (active ? '#ffffff' : P.ink));
     fillStrokeBox(ctx, x, y, w, h, o.r != null ? o.r : 8, bg, border, active ? 1.8 : 1.3);
-    const raw = String(label == null ? '' : label);
-    const lines = raw.split('\n');
-    let fz = o.size || (lines.length > 1 ? 10.2 : 11.2);
-    ctx.save();
-    while (fz > 8.0) {
-      ctx.font = `${o.weight || '700'} ${rbFontPx(ctx, fz)}px ${FONT}`;
-      const maxLineW = Math.max(...lines.map((ln) => ctx.measureText(ln).width));
-      const totalH = lines.length * fz * 1.18;
-      if (maxLineW <= w - 8 && totalH <= h - 4) break;
-      fz -= 0.4;
-    }
-    ctx.restore();
-    drawStr(ctx, x + w / 2, y + h / 2, raw, fz, col, 'center', o.weight || '700');
+    drawStr(ctx, x + w / 2, y + h / 2, String(label == null ? '' : label), o.size || 11.2, col, 'center', o.weight || '700');
     if (!isPreview && !disabled && o.onClick) {
-      const cx0 = Math.max(0, x);
-      const cy0 = Math.max(0, y);
-      const cw = Math.max(4, Math.min(engine.width, x + w) - cx0);
-      const ch = Math.max(4, Math.min(engine.height, y + h) - cy0);
-      if (cw > 2 && ch > 2) {
-        engine.addHit({ x: cx0, y: cy0, w: cw, h: ch, role: o.role || 'btn', onClick: o.onClick });
-      }
+      engine.addHit({ x, y, w, h, role: o.role || 'btn', onClick: o.onClick });
     }
   }
 
   function drawTabBar(engine, ctx, area, tabs, activeIdx, onSelect, isPreview) {
+    if (window.RB_GFX && RB_GFX.UI && RB_GFX.UI.drawSegTabs) {
+      return RB_GFX.UI.drawSegTabs(engine, ctx, area, tabs, activeIdx, onSelect, isPreview);
+    }
     const compact = area.h < 195;
     const h = compact ? 25 : 30;
     const gap = 6;
@@ -3478,7 +3507,17 @@ async function sendRemoteHintToSelectedStudent() {
     };
   }
 
-  function dragVertex(ctx, x, y, label, fill, textCol) {
+  function dragVertex(ctx, x, y, label, fill, textCol, role, isPreview) {
+    if (window.RB_GFX && RB_GFX.UI && RB_GFX.UI.drawDragHandle) {
+      RB_GFX.UI.drawDragHandle(engine, ctx, x, y, {
+        label: label || '↔',
+        color: fill || P.primary,
+        textColor: textCol || '#ffffff',
+        r: 10.5,
+        role: role || null
+      }, !!isPreview);
+      return;
+    }
     const base = fill || P.primary;
     ctx.save();
     ctx.fillStyle = `${base}26`;
@@ -3492,63 +3531,24 @@ async function sendRemoteHintToSelectedStudent() {
   }
 
   function drawTrackHandle(engine, ctx, x0, x1, y, minV, maxV, val, opts, isPreview) {
+    if (window.RB_GFX && RB_GFX.UI && RB_GFX.UI.drawTrackSlider) {
+      return RB_GFX.UI.drawTrackSlider(engine, ctx, x0, x1, y, minV, maxV, val, opts, isPreview);
+    }
     const o = opts || {};
     const col = o.color || P.primary;
     const span = Math.max(1e-6, maxV - minV);
     const cy = Math.max(14, Math.min(engine.height - 14, y));
     const t = Math.max(0, Math.min(1, (val - minV) / span));
     const hx = x0 + t * (x1 - x0);
-
     ctx.save();
     ctx.strokeStyle = o.railBg || '#e2e8f0';
     ctx.lineWidth = o.railH || 7;
     ctx.lineCap = 'round';
     ctx.beginPath(); ctx.moveTo(x0, cy); ctx.lineTo(x1, cy); ctx.stroke();
-
     ctx.strokeStyle = col;
     ctx.beginPath(); ctx.moveTo(x0, cy); ctx.lineTo(hx, cy); ctx.stroke();
-
-    if (o.ticks && Array.isArray(o.ticks)) {
-      o.ticks.forEach((tv) => {
-        const tx = x0 + ((tv - minV) / span) * (x1 - x0);
-        ctx.fillStyle = Math.abs(tv - val) < 1e-6 ? col : '#cbd5e1';
-        ctx.beginPath(); ctx.arc(tx, cy, 2.7, 0, Math.PI * 2); ctx.fill();
-        if (o.showTickLabels && cy + 16 <= engine.height) {
-          const tickY = (cy + 21 <= engine.height) ? (cy + 16) : (cy + 13);
-          drawStr(ctx, tx, tickY, o.tickFormatter ? o.tickFormatter(tv) : String(tv), 9.2, Math.abs(tv - val) < 1e-6 ? col : P.muted, 'center', Math.abs(tv - val) < 1e-6 ? '800' : '600');
-        }
-      });
-    }
     ctx.restore();
-
-    if (o.leftLabel && cy - 16 >= 4) drawStr(ctx, x0, cy - 15, o.leftLabel, 10.0, P.muted, 'left', '700');
-    if (o.rightLabel && cy - 16 >= 4) drawStr(ctx, x1, cy - 15, o.rightLabel, 10.0, col, 'right', '800');
-
     dragVertex(ctx, hx, cy, o.knobLabel || '↔', col, '#ffffff');
-
-    if (!isPreview && o.onChange) {
-      const updateFromX = (px) => {
-        const ratio = Math.max(0, Math.min(1, (px - x0) / Math.max(1, x1 - x0)));
-        const step = o.step || 1;
-        const rawV = minV + ratio * (maxV - minV);
-        const snapped = Math.max(minV, Math.min(maxV, Math.round(rawV / step) * step));
-        o.onChange(Number(snapped.toFixed(6)));
-      };
-      const railTop = Math.max(0, cy - 13);
-      const railBot = Math.min(engine.height, cy + 13);
-      const railX = Math.max(0, x0 - 10);
-      const railW = Math.min(engine.width - railX, (x1 - x0) + 20);
-      engine.addHit({
-        x: railX, y: railTop, w: Math.max(12, railW), h: Math.max(12, railBot - railTop),
-        role: (o.role || 'track') + '_rail',
-        onClick: (px) => updateFromX(px)
-      });
-      engine.addHit({
-        shape: 'circle', cx: hx, cy: cy, r: 34,
-        draggable: true, role: o.role || 'track_handle',
-        onDrag: (px) => updateFromX(px)
-      });
-    }
     return hx;
   }
 
@@ -3565,9 +3565,11 @@ async function sendRemoteHintToSelectedStudent() {
       const c = Object.assign({
         xMin: -5, xMax: 5, yMin: -5, yMax: 5,
         xStep: 1, yStep: 1, xTickEvery: 2, yTickEvery: 2,
-        xLabel: 'x', yLabel: 'y', padL: 34, padR: 20, padT: 18, padB: 24,
-        equalAspect: false, showGrid: true, showOrigin: true, quadTint: false
+        xLabel: 'x', yLabel: 'y', padL: 36, padR: 22, padT: 20, padB: 26,
+        equalAspect: false, showGrid: true, showOrigin: true, quadTint: false, transparentBg: false
       }, cfg || {});
+      c.padT = Math.max(18, c.padT);
+      c.padR = Math.max(18, c.padR);
 
       let gx = rect.x + c.padL;
       let gy = rect.y + c.padT;
@@ -3597,66 +3599,97 @@ async function sendRemoteHintToSelectedStudent() {
       const oy = toPy(Math.max(cfg.yMin, Math.min(cfg.yMax, 0)));
 
       ctx.save();
-      fillStrokeBox(ctx, gx, gy, gw, gh, 6, '#ffffff', P.borderLight, 1.1);
-
-      // Optional pastel quadrant tinting
-      if (cfg.quadTint && cfg.xMin < 0 && cfg.xMax > 0 && cfg.yMin < 0 && cfg.yMax > 0) {
-        ctx.fillStyle = 'rgba(254, 215, 170, 0.25)'; ctx.fillRect(ox, gy, gx + gw - ox, oy - gy); // Q1
-        ctx.fillStyle = 'rgba(221, 214, 254, 0.25)'; ctx.fillRect(gx, gy, ox - gx, oy - gy);      // Q2
-        ctx.fillStyle = 'rgba(167, 243, 208, 0.25)'; ctx.fillRect(gx, oy, ox - gx, gy + gh - oy); // Q3
-        ctx.fillStyle = 'rgba(191, 219, 254, 0.25)'; ctx.fillRect(ox, oy, gx + gw - ox, gy + gh - oy); // Q4
+      if (!cfg.transparentBg) {
+        drawStageBox(ctx, gx, gy, gw, gh, { r: 8, bg: '#ffffff', dots: false, border: 'rgba(148,163,184,0.34)', lw: 1.1 });
+      } else {
+        rrect(ctx, gx, gy, gw, gh, 8);
+        ctx.strokeStyle = 'rgba(148,163,184,0.42)';
+        ctx.lineWidth = 1.1;
+        ctx.stroke();
       }
 
-      // Grid lines
-      if (cfg.showGrid) {
-        ctx.strokeStyle = '#e2e8f0';
-        ctx.lineWidth = 1;
-        const xStart = Math.ceil(cfg.xMin / cfg.xStep) * cfg.xStep;
-        for (let xv = xStart; xv <= cfg.xMax + 1e-6; xv += cfg.xStep) {
-          const px = toPx(xv);
-          ctx.beginPath(); ctx.moveTo(px, gy); ctx.lineTo(px, gy + gh); ctx.stroke();
-        }
-        const yStart = Math.ceil(cfg.yMin / cfg.yStep) * cfg.yStep;
-        for (let yv = yStart; yv <= cfg.yMax + 1e-6; yv += cfg.yStep) {
-          const py = toPy(yv);
-          ctx.beginPath(); ctx.moveTo(gx, py); ctx.lineTo(gx + gw, py); ctx.stroke();
-        }
-      }
-
-      // Axes + arrowheads
-      ctx.strokeStyle = P.ink;
-      ctx.lineWidth = 1.8;
-      // X-axis
-      ctx.beginPath(); ctx.moveTo(gx, oy); ctx.lineTo(gx + gw + 5, oy); ctx.stroke();
-      ctx.fillStyle = P.ink;
-      ctx.beginPath(); ctx.moveTo(gx + gw + 8, oy); ctx.lineTo(gx + gw + 1, oy - 4); ctx.lineTo(gx + gw + 1, oy + 4); ctx.closePath(); ctx.fill();
-      // Y-axis
-      ctx.beginPath(); ctx.moveTo(ox, gy + gh); ctx.lineTo(ox, gy - 5); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(ox, gy - 8); ctx.lineTo(ox - 4, gy - 1); ctx.lineTo(ox + 4, gy - 1); ctx.closePath(); ctx.fill();
-
-      // Axis labels (xLabel cleanly above arrow tip so it never collides with rightmost tick)
-      drawHaloStr(ctx, gx + gw + 4, oy - 13, cfg.xLabel, 11.2, P.ink, 'right', '800');
-      drawHaloStr(ctx, ox - 8, gy - 8, cfg.yLabel, 11.2, P.ink, 'right', '800');
-
-      // Tick numbers
       const xEvery = cfg.xTickEvery || cfg.xStep;
       const yEvery = cfg.yTickEvery || cfg.yStep;
+
+      if (window.RB_GFX && RB_GFX.Plane && RB_GFX.Plane.drawGridAndAxes) {
+        let stepX = cfg.xStep;
+        let majorEveryX = Math.max(1, Math.round(xEvery / cfg.xStep));
+        if (majorEveryX === 1 && (cfg.xMax - cfg.xMin) / cfg.xStep <= 8) {
+          stepX = cfg.xStep / 2;
+          majorEveryX = 2;
+        }
+        let stepY = cfg.yStep;
+        let majorEveryY = Math.max(1, Math.round(yEvery / cfg.yStep));
+        if (majorEveryY === 1 && (cfg.yMax - cfg.yMin) / cfg.yStep <= 8) {
+          stepY = cfg.yStep / 2;
+          majorEveryY = 2;
+        }
+
+        const yLblStr = String(cfg.yLabel || 'y');
+        const placeYRight = (ox - gx < 6) && (yLblStr.length > 1) && (ox < 68 || yLblStr.length >= 3);
+        const planeAdapter = {
+          gx, gy, gw, gh,
+          xMin: cfg.xMin, xMax: cfg.xMax, yMin: cfg.yMin, yMax: cfg.yMax,
+          toX: toPx, toY: toPy
+        };
+        RB_GFX.Plane.drawGridAndAxes(ctx, planeAdapter, {
+          quadTint: !!cfg.quadTint,
+          noGrid: !cfg.showGrid,
+          stepX, stepY, majorEveryX, majorEveryY,
+          xLabel: cfg.xLabel || 'x',
+          yLabel: placeYRight ? ' ' : yLblStr,
+          showOrigin: !!cfg.showOrigin
+        });
+        if (placeYRight && RB_GFX.MathText) {
+          RB_GFX.MathText.draw(ctx, ox + 10, gy - 7, yLblStr, {
+            size: 11.4, weight: '700', color: P.ink, align: 'left', halo: true
+          });
+        }
+      } else {
+        if (cfg.quadTint && cfg.xMin < 0 && cfg.xMax > 0 && cfg.yMin < 0 && cfg.yMax > 0) {
+          ctx.fillStyle = 'rgba(254, 215, 170, 0.2)'; ctx.fillRect(ox, gy, gx + gw - ox, oy - gy);
+          ctx.fillStyle = 'rgba(221, 214, 254, 0.2)'; ctx.fillRect(gx, gy, ox - gx, oy - gy);
+          ctx.fillStyle = 'rgba(167, 243, 208, 0.2)'; ctx.fillRect(gx, oy, ox - gx, gy + gh - oy);
+          ctx.fillStyle = 'rgba(191, 219, 254, 0.2)'; ctx.fillRect(ox, oy, gx + gw - ox, gy + gh - oy);
+        }
+        if (cfg.showGrid) {
+          ctx.strokeStyle = '#e2e8f0';
+          ctx.lineWidth = 1;
+          const xStart = Math.ceil(cfg.xMin / cfg.xStep) * cfg.xStep;
+          for (let xv = xStart; xv <= cfg.xMax + 1e-6; xv += cfg.xStep) {
+            const px = toPx(xv);
+            ctx.beginPath(); ctx.moveTo(px, gy); ctx.lineTo(px, gy + gh); ctx.stroke();
+          }
+          const yStart = Math.ceil(cfg.yMin / cfg.yStep) * cfg.yStep;
+          for (let yv = yStart; yv <= cfg.yMax + 1e-6; yv += cfg.yStep) {
+            const py = toPy(yv);
+            ctx.beginPath(); ctx.moveTo(gx, py); ctx.lineTo(gx + gw, py); ctx.stroke();
+          }
+        }
+        ctx.strokeStyle = '#1e293b'; ctx.lineWidth = 1.8;
+        ctx.beginPath(); ctx.moveTo(gx, oy); ctx.lineTo(gx + gw + 5, oy); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(ox, gy + gh); ctx.lineTo(ox, gy - 5); ctx.stroke();
+      }
+
+      // Crisp unclipped tick numbers (tabular numerals + soft white halo)
       const xt0 = Math.ceil(cfg.xMin / xEvery) * xEvery;
       for (let xv = xt0; xv <= cfg.xMax + 1e-6; xv += xEvery) {
         if (Math.abs(xv) < 1e-6) continue;
         const px = toPx(xv);
-        if (px < gx + 4 || px > gx + gw - 4) continue;
-        drawHaloStr(ctx, px, Math.min(gy + gh + 12, oy + 14), fmtNum(xv), 10.6, P.sub, 'center', '700');
+        if (px < gx - 1 || px > gx + gw + 1) continue;
+        if (cfg.xMin < 0 && cfg.xMax > 0 && Math.abs(px - ox) < 10) continue;
+        if (cfg.xMin < 0 && (px < gx + 4 || px > gx + gw - 4)) continue;
+        const ty = Math.min(gy + gh + 13, oy + 14);
+        drawHaloStr(ctx, px, ty, fmtNum(xv), 10.2, P.sub, 'center', '700');
       }
       const yt0 = Math.ceil(cfg.yMin / yEvery) * yEvery;
       for (let yv = yt0; yv <= cfg.yMax + 1e-6; yv += yEvery) {
         if (Math.abs(yv) < 1e-6) continue;
         const py = toPy(yv);
-        if (py < gy + 4 || py > gy + gh - 4) continue;
-        drawHaloStr(ctx, Math.max(gx - 6, ox - 8), py, fmtNum(yv), 10.6, P.sub, 'right', '700');
-      }
-      if (cfg.showOrigin && cfg.xMin <= 0 && cfg.xMax >= 0 && cfg.yMin <= 0 && cfg.yMax >= 0) {
-        drawHaloStr(ctx, ox - 9, oy + 13, 'O', 11, P.ink, 'right', '800');
+        if (py < gy - 1 || py > gy + gh + 1) continue;
+        if (cfg.yMin < 0 && cfg.yMax > 0 && Math.abs(py - oy) < 10) continue;
+        if (cfg.yMin < 0 && (py < gy + 4 || py > gy + gh - 4)) continue;
+        drawHaloStr(ctx, Math.max(gx - 7, ox - 8), py, fmtNum(yv), 10.2, P.sub, 'right', '700');
       }
       ctx.restore();
     },
@@ -3671,20 +3704,53 @@ async function sendRemoteHintToSelectedStudent() {
         const ox = Math.max(pl.gx, Math.min(pl.gx + pl.gw, pl.toPx(0)));
         const oy = Math.max(pl.gy, Math.min(pl.gy + pl.gh, pl.toPy(0)));
         ctx.strokeStyle = o.guideColor || `${col}88`;
-        ctx.lineWidth = 1.2;
+        ctx.lineWidth = 1.25;
         ctx.setLineDash([4, 3]);
         ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(px, oy); ctx.stroke();
         ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(ox, py); ctx.stroke();
         ctx.setLineDash([]);
       }
+      if (r >= 5.5) {
+        ctx.fillStyle = col;
+        ctx.globalAlpha = 0.16;
+        ctx.beginPath(); ctx.arc(px, py, r + 4.5, 0, Math.PI * 2); ctx.fill();
+        ctx.globalAlpha = 1;
+      }
+      ctx.shadowColor = 'rgba(15, 23, 42, 0.16)';
+      ctx.shadowBlur = 4;
+      ctx.shadowOffsetY = 1;
       ctx.fillStyle = col;
       ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 2.2;
       ctx.beginPath(); ctx.arc(px, py, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
+
       if (o.label) {
+        const lbl = String(o.label);
         const dx = o.dx != null ? o.dx : (x >= 0 ? 10 : -10);
-        const dy = o.dy != null ? o.dy : (y >= 0 ? -12 : 13);
-        drawHaloStr(ctx, px + dx, py + dy, o.label, o.fontSize || 11.2, col, o.align || 'center', '800');
+        const dy = o.dy != null ? o.dy : (y >= 0 ? -14 : 15);
+        const usePill = o.pill === true || (o.pill !== false && lbl.length >= 4);
+        if (usePill && window.RB_GFX && RB_GFX.MathText && RB_GFX.MathText.drawPill) {
+          const fz = o.fontSize || 10.6;
+          const align = o.align || 'center';
+          const estW = Math.max(44, lbl.length * 7.6 + 18);
+          const minX = (pl.rect ? pl.rect.x : pl.gx) + 6;
+          const maxX = (pl.rect ? pl.rect.x + pl.rect.w : pl.gx + pl.gw) - 6;
+          const minY = (pl.rect ? pl.rect.y : pl.gy) + 14;
+          const maxY = (pl.rect ? pl.rect.y + pl.rect.h : pl.gy + pl.gh) - 14;
+          let lx = px + dx;
+          const ly = Math.max(minY, Math.min(maxY, py + dy));
+          if (align === 'center') lx = Math.max(minX + estW / 2, Math.min(maxX - estW / 2, lx));
+          else if (align === 'left') lx = Math.max(minX, Math.min(maxX - estW, lx));
+          else if (align === 'right') lx = Math.max(minX + estW, Math.min(maxX, lx));
+          RB_GFX.MathText.drawPill(ctx, lx, ly, lbl, {
+            size: fz, weight: '800', color: col,
+            bg: 'rgba(255, 255, 255, 0.95)', border: `${col}55`,
+            lw: 1.25, padX: 9, h: 23, align, shadow: true
+          });
+        } else {
+          drawHaloStr(ctx, px + dx, py + dy, lbl, o.fontSize || 11.4, col, o.align || 'center', '800');
+        }
       }
       ctx.restore();
       return { px, py };
@@ -3769,35 +3835,25 @@ async function sendRemoteHintToSelectedStudent() {
   // =========================================================================
   const VecArt = {
     drawFerrisWheel(ctx, cx, cy, r, angleRad) {
+      if (window.RB_GFX && RB_GFX.Art && RB_GFX.Art.drawFerrisWheel) {
+        RB_GFX.Art.drawFerrisWheel(ctx, cx, cy, r, angleRad);
+        return;
+      }
       ctx.save();
-      // Base stand
       ctx.strokeStyle = '#334155'; ctx.lineWidth = 3;
       ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx - r * 0.62, cy + r * 1.18); ctx.stroke();
       ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + r * 0.62, cy + r * 1.18); ctx.stroke();
-      ctx.fillStyle = '#475569'; ctx.fillRect(cx - r * 0.82, cy + r * 1.16, r * 1.64, 5);
-      // Wheel rim & spokes
-      ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke();
-      ctx.beginPath(); ctx.arc(cx, cy, r * 0.72, 0, Math.PI * 2); ctx.stroke();
-      for (let i = 0; i < 8; i++) {
-        const a = angleRad + (i * Math.PI) / 4;
-        const px = cx + Math.cos(a) * r, py = cy + Math.sin(a) * r;
-        ctx.strokeStyle = i === 0 ? P.rose : '#cbd5e1';
-        ctx.lineWidth = i === 0 ? 2.2 : 1.2;
-        ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(px, py); ctx.stroke();
-        fillStrokeBox(ctx, px - 7, py - 5, 14, 11, 3, i === 0 ? P.rose : '#dbeafe', i === 0 ? P.roseDark : P.primary, 1.3);
-        if (i === 0) drawStr(ctx, px, py + 0.5, 'A', 8.5, '#ffffff', 'center', '800');
-      }
-      ctx.fillStyle = P.ink; ctx.beginPath(); ctx.arc(cx, cy, 4, 0, Math.PI * 2); ctx.fill();
       ctx.restore();
     },
 
     drawHotAirBalloon(ctx, cx, cy, r) {
       ctx.save();
-      ctx.fillStyle = '#ef4444'; ctx.strokeStyle = '#991b1b'; ctx.lineWidth = 1.4;
+      const bg = ctx.createRadialGradient(cx - r * 0.25, cy - r * 0.38, r * 0.1, cx, cy - r * 0.2, r * 0.8);
+      bg.addColorStop(0, '#fb7185'); bg.addColorStop(0.6, '#e11d48'); bg.addColorStop(1, '#9f1239');
+      ctx.fillStyle = bg; ctx.strokeStyle = '#881337'; ctx.lineWidth = 1.3;
       ctx.beginPath(); ctx.arc(cx, cy - r * 0.2, r * 0.72, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-      ctx.fillStyle = '#fbbf24';
-      ctx.beginPath(); ctx.ellipse(cx, cy - r * 0.2, r * 0.32, r * 0.72, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#fde68a';
+      ctx.beginPath(); ctx.ellipse(cx, cy - r * 0.2, r * 0.30, r * 0.71, 0, 0, Math.PI * 2); ctx.fill();
       ctx.strokeStyle = '#78350f'; ctx.lineWidth = 1.2;
       ctx.beginPath(); ctx.moveTo(cx - r * 0.24, cy + r * 0.48); ctx.lineTo(cx - r * 0.16, cy + r * 0.78); ctx.stroke();
       ctx.beginPath(); ctx.moveTo(cx + r * 0.24, cy + r * 0.48); ctx.lineTo(cx + r * 0.16, cy + r * 0.78); ctx.stroke();
@@ -3806,58 +3862,10 @@ async function sendRemoteHintToSelectedStudent() {
     },
 
     drawWaterBottle(ctx, cx, yBot, w, h, kind, pct) {
-      // kind: 'A' cylinder, 'B' frustum (narrower at top), 'C' stepped (wide bottom + narrow neck)
-      const p = Math.max(0, Math.min(1, pct));
-      ctx.save();
-      const shapePath = () => {
-        ctx.beginPath();
-        if (kind === 'A') {
-          ctx.rect(cx - w / 2, yBot - h, w, h);
-        } else if (kind === 'B') {
-          ctx.moveTo(cx - w * 0.55, yBot);
-          ctx.lineTo(cx - w * 0.26, yBot - h);
-          ctx.lineTo(cx + w * 0.26, yBot - h);
-          ctx.lineTo(cx + w * 0.55, yBot);
-          ctx.closePath();
-        } else {
-          const nw = w * 0.42, mh = h * 0.52;
-          ctx.moveTo(cx - w / 2, yBot);
-          ctx.lineTo(cx - w / 2, yBot - mh);
-          ctx.lineTo(cx - nw / 2, yBot - mh);
-          ctx.lineTo(cx - nw / 2, yBot - h);
-          ctx.lineTo(cx + nw / 2, yBot - h);
-          ctx.lineTo(cx + nw / 2, yBot - mh);
-          ctx.lineTo(cx + w / 2, yBot - mh);
-          ctx.lineTo(cx + w / 2, yBot);
-          ctx.closePath();
-        }
-      };
-      // Compute physical water height for constant volume fraction p
-      let hFrac = p;
-      if (kind === 'B') {
-        // Exact frustum volume -> height inversion (r_top/r_bot = 0.48):
-        // width(y) = 1 - 0.52*y => V(h) = h - 0.26*h^2, V(1) = 0.74
-        hFrac = (1 - Math.sqrt(Math.max(0, 1 - 4 * 0.26 * 0.74 * p))) / (2 * 0.26);
-      } else if (kind === 'C') {
-        // Bottom 52% has width 1.0 (vol 0.52), top 48% has width 0.42 (vol 0.2016) -> total 0.7216
-        const vTot = 0.52 + 0.48 * 0.42;
-        const vCur = p * vTot;
-        if (vCur <= 0.52) hFrac = vCur;
-        else hFrac = 0.52 + (vCur - 0.52) / 0.42;
+      if (window.RB_GFX && RB_GFX.Art && RB_GFX.Art.drawGlassBottle) {
+        return RB_GFX.Art.drawGlassBottle(ctx, cx, yBot, w, h, kind, pct);
       }
-      ctx.save();
-      shapePath();
-      ctx.fillStyle = '#f8fafc'; ctx.fill();
-      ctx.clip();
-      const waterH = hFrac * h;
-      ctx.fillStyle = '#38bdf8';
-      ctx.fillRect(cx - w, yBot - waterH, w * 2, waterH + 2);
-      ctx.restore();
-      shapePath();
-      ctx.strokeStyle = '#334155'; ctx.lineWidth = 1.8; ctx.stroke();
-      drawStr(ctx, cx, yBot + 12, `물병 ${kind}`, 10.6, P.ink, 'center', '800');
-      ctx.restore();
-      return hFrac;
+      return Math.max(0, Math.min(1, pct));
     },
 
     drawMeshedGear(ctx, cx, cy, r, teeth, rotRad, fill, stroke) {
@@ -3949,6 +3957,7 @@ async function sendRemoteHintToSelectedStudent() {
       }
       this.canvas = c;
       this.ctx = c.getContext('2d');
+      if (window.RB_GFX && RB_GFX.trackEngine) RB_GFX.trackEngine(this);
       if (!this._bound) {
         this._bound = true;
         c.addEventListener('pointerdown', (e) => this.onPointerDown(e));
@@ -4061,8 +4070,12 @@ async function sendRemoteHintToSelectedStudent() {
       ctx.save();
       ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
       ctx.clearRect(0, 0, w, h);
-      ctx.fillStyle = P.bg;
-      ctx.fillRect(0, 0, w, h);
+      if (window.RB_GFX && RB_GFX.UI && RB_GFX.UI.drawPaperBg) {
+        RB_GFX.UI.drawPaperBg(ctx, w, h);
+      } else {
+        ctx.fillStyle = P.bg;
+        ctx.fillRect(0, 0, w, h);
+      }
       const pad = h < 190 ? 10 : 14;
       const area = { x: pad, y: pad, w: w - pad * 2, h: h - pad * 2 };
       const stepDef = SUBSTEPS_DATA[this.currentCode];
@@ -4099,8 +4112,12 @@ async function sendRemoteHintToSelectedStudent() {
       canvasEl.height = Math.round(h * dpr);
       ctx.save();
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.fillStyle = P.bg;
-      ctx.fillRect(0, 0, w, h);
+      if (window.RB_GFX && RB_GFX.UI && RB_GFX.UI.drawPaperBg) {
+        RB_GFX.UI.drawPaperBg(ctx, w, h);
+      } else {
+        ctx.fillStyle = P.bg;
+        ctx.fillRect(0, 0, w, h);
+      }
       const area = { x: 10, y: 10, w: w - 20, h: h - 20 };
       const stepDef = SUBSTEPS_DATA[code];
       const fn = stepDef && stepDef.lab ? MODES[stepDef.lab.mode] : null;
@@ -4124,23 +4141,53 @@ async function sendRemoteHintToSelectedStudent() {
       ];
       const compact = area.h < 190;
       const footH = compact ? 0 : 28;
-      const trackH = compact ? 34 : 52;
+      const trackH = compact ? 34 : 54;
       const stageH = Math.max(66, area.h - trackH - footH - (footH ? 10 : 4));
 
-      fillStrokeBox(ctx, area.x, area.y, area.w, stageH, 12, P.skySoft, P.skyBorder, 1.3);
-      drawStr(ctx, area.x + area.w / 2, area.y + 13, '이산화 탄소(CO₂) 연평균 농도 추이 (1985~2020년)', compact ? 10.6 : 12.2, P.ink, 'center', '800');
-      const pl = CoordPlane.create({ x: area.x + 8, y: area.y + 20, w: area.w - 16, h: stageH - 26 }, {
+      drawStageBox(ctx, area.x, area.y, area.w, stageH, { r: 14, bg: '#ffffff', dots: false });
+      drawStr(ctx, area.x + area.w / 2, area.y + (compact ? 13 : 18), '이산화 탄소(CO₂) 연평균 농도 추이 (1985~2020년)', compact ? 10.6 : 12.2, P.ink, 'center', '800');
+      const pl = CoordPlane.create({ x: area.x + 8, y: area.y + (compact ? 20 : 28), w: area.w - 16, h: stageH - (compact ? 24 : 34) }, {
         xMin: 1985, xMax: 2020, yMin: 340, yMax: 420,
         xStep: 5, yStep: 20, xTickEvery: 5, yTickEvery: 20,
-        xLabel: '연도', yLabel: 'ppm', padL: 38, padR: 16, padT: 10, padB: 20, showOrigin: false
+        xLabel: '연도', yLabel: 'ppm', padL: 44, padR: 22, padT: 18, padB: 24, showOrigin: false
       });
       CoordPlane.drawAxes(ctx, pl);
-      CoordPlane.plotPolyline(ctx, pl, pts, { color: P.primary, lw: 2.8 });
-      const curIdx = Math.max(0, Math.min(pts.length - 1, Math.round((st.year - 1985) / 5)));
-      const [cy, cv] = pts[curIdx];
-      CoordPlane.plotPoint(ctx, pl, cy, cv, { color: P.rose, r: 6.2, guides: true, label: `${cy}년: ${cv} ppm`, dx: cy > 2005 ? -44 : 38, dy: -12 });
 
-      const ty = area.y + stageH + (compact ? 18 : 26);
+      // Subtle cobalt area glow underneath CO2 trend line
+      ctx.save();
+      ctx.beginPath(); ctx.rect(pl.gx, pl.gy, pl.gw, pl.gh); ctx.clip();
+      const areaG = ctx.createLinearGradient(0, pl.gy, 0, pl.gy + pl.gh);
+      areaG.addColorStop(0, 'rgba(37, 99, 235, 0.16)');
+      areaG.addColorStop(1, 'rgba(37, 99, 235, 0.01)');
+      ctx.fillStyle = areaG;
+      ctx.beginPath();
+      ctx.moveTo(pl.toPx(pts[0][0]), pl.toPy(340));
+      pts.forEach(([yr, v]) => ctx.lineTo(pl.toPx(yr), pl.toPy(v)));
+      ctx.lineTo(pl.toPx(pts[pts.length - 1][0]), pl.toPy(340));
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+
+      CoordPlane.plotPolyline(ctx, pl, pts, { color: P.primary, lw: 2.8 });
+      // Crisp white-ringed measurement dots along curve
+      const curIdx = Math.max(0, Math.min(pts.length - 1, Math.round((st.year - 1985) / 5)));
+      pts.forEach(([yr, v], idx) => {
+        if (idx === curIdx) return;
+        CoordPlane.plotPoint(ctx, pl, yr, v, { color: P.primary, r: 3.8 });
+      });
+
+      const [cy, cv] = pts[curIdx];
+      // Place frosted readout pill strictly in open upper-left space above the rising blue curve (zero overlap!)
+      const pillOpts = cy <= 1990
+        ? { dx: 12, dy: -26, align: 'left', pill: true }
+        : (cy >= 2015
+          ? { dx: -16, dy: 2, align: 'right', pill: true }
+          : { dx: -14, dy: -24, align: 'right', pill: true });
+      CoordPlane.plotPoint(ctx, pl, cy, cv, Object.assign({
+        color: P.rose, r: 6.4, guides: true, label: `${cy}년: ${cv} ppm`, fontSize: 10.8
+      }, pillOpts));
+
+      const ty = area.y + stageH + (compact ? 18 : 28);
       drawTrackHandle(eng, ctx, area.x + 28, area.x + area.w - 28, ty, 1985, 2020, st.year, {
         step: 5, color: P.primary, ticks: [1985, 1995, 2005, 2015, 2020], showTickLabels: !compact,
         leftLabel: '연도 탐색', rightLabel: `${cy}년 (${cv} ppm)`, role: 'co2_year',
@@ -4157,7 +4204,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = area.h < 190;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(82, area.h - footH - (footH ? 8 : 0));
-      fillStrokeBox(ctx, area.x, area.y, area.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStageBox(ctx, area.x, area.y, area.w, bodyH, { r: 14, bg: '#ffffff', dots: true });
       const cx = area.x + area.w / 2;
       const midY = area.y + (compact ? 30 : bodyH * 0.42);
       const bw = Math.min(104, (area.w - 90) / 3);
@@ -4197,7 +4244,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 8 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStageBox(ctx, sub.x, sub.y, sub.w, bodyH, { r: 14, bg: '#ffffff', dots: true });
 
       const x0 = sub.x + 26, x1 = sub.x + sub.w - 26;
       const ly = sub.y + bodyH * 0.56;
@@ -4231,7 +4278,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = area.h < 190;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(82, area.h - footH - (footH ? 8 : 0));
-      fillStrokeBox(ctx, area.x, area.y, area.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStageBox(ctx, area.x, area.y, area.w, bodyH, { r: 14, bg: '#ffffff', dots: true });
 
       const cards = [
         { expr: '4x', sub: `4 × ${st.x}`, val: st.x === 2 ? '?' : fmtNum(4 * st.x) },
@@ -4269,7 +4316,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(78, sub.h - footH - (footH ? 8 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStageBox(ctx, sub.x, sub.y, sub.w, bodyH, { r: 14, bg: '#ffffff', dots: true });
 
       const x0 = sub.x + 24, x1 = sub.x + sub.w - 24;
       const ly = sub.y + (compact ? bodyH * 0.52 : bodyH * 0.5);
@@ -4385,8 +4432,8 @@ async function sendRemoteHintToSelectedStudent() {
         : (st.px < 0 && st.py > 0) ? '제2사분면 (-, +)'
         : (st.px < 0 && st.py < 0) ? '제3사분면 (-, -)' : '제4사분면 (+, -)';
 
-      const ptPx = CoordPlane.plotPoint(ctx, pl, st.px, st.py, { color: P.rose, r: 7, guides: true, label: `P(${st.px}, ${st.py})`, dx: st.px > 2 ? -30 : 28, dy: st.py > 3 ? 16 : -14 });
-      dragVertex(ctx, ptPx.px, ptPx.py, 'P', P.rose, '#ffffff');
+      const ptPx = CoordPlane.plotPoint(ctx, pl, st.px, st.py, { color: P.rose, r: 7, guides: true, label: `P(${st.px}, ${st.py})`, dx: st.px > 2 ? -30 : 28, dy: st.py > 3 ? 18 : -18, pill: true });
+      dragVertex(ctx, ptPx.px, ptPx.py, 'P', P.rose, '#ffffff', 'quad_p', isPreview);
 
       if (!isPreview) {
         const updateP = (mx, my) => {
@@ -4414,7 +4461,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 8 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStageBox(ctx, sub.x, sub.y, sub.w, bodyH, { r: 14, bg: '#ffffff', dots: true });
 
       const x0 = sub.x + 24, x1 = sub.x + sub.w - 24;
       const ly = sub.y + bodyH * 0.56;
@@ -4501,7 +4548,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = area.h < 190;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(82, area.h - footH - (footH ? 8 : 0));
-      fillStrokeBox(ctx, area.x, area.y, area.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStageBox(ctx, area.x, area.y, area.w, bodyH, { r: 14, bg: '#ffffff', dots: true });
 
       const pts = [
         { lbl: 'A(b, a)', x: st.b, y: st.a },
@@ -4591,13 +4638,13 @@ async function sendRemoteHintToSelectedStudent() {
 
       const isCase2 = st.tabIdx === 1;
       const pl = CoordPlane.create({ x: sub.x, y: sub.y, w: sub.w, h: bodyH }, isCase2
-        ? { xMin: -5, xMax: 4, yMin: -4, yMax: 3, xStep: 1, yStep: 1, xTickEvery: 2, yTickEvery: 2, equalAspect: true }
-        : { xMin: -2, xMax: 7, yMin: -2, yMax: 5, xStep: 1, yStep: 1, xTickEvery: 2, yTickEvery: 2, equalAspect: true }
+        ? { xMin: -5, xMax: 4, yMin: -4, yMax: 3, xStep: 1, yStep: 1, xTickEvery: 2, yTickEvery: 2, equalAspect: true, transparentBg: true }
+        : { xMin: -2, xMax: 7, yMin: -2, yMax: 5, xStep: 1, yStep: 1, xTickEvery: 2, yTickEvery: 2, equalAspect: true, transparentBg: true }
       );
 
       // Emerald island backdrop inside grid
       ctx.save();
-      rrect(ctx, pl.gx, pl.gy, pl.gw, pl.gh, 6);
+      rrect(ctx, pl.gx, pl.gy, pl.gw, pl.gh, 8);
       ctx.fillStyle = '#e0f2fe'; ctx.fill();
       ctx.beginPath();
       ctx.ellipse(pl.gx + pl.gw * 0.5, pl.gy + pl.gh * 0.5, pl.gw * 0.44, pl.gh * 0.44, 0, 0, Math.PI * 2);
@@ -4634,26 +4681,116 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = area.h < 190;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(82, area.h - footH - (footH ? 8 : 0));
-      fillStrokeBox(ctx, area.x, area.y, area.w, bodyH, 12, P.surfaceWarm, '#b45309', 1.8);
+      drawStageBox(ctx, area.x, area.y, area.w, bodyH, { r: 14, bg: '#ffffff', dots: true });
 
-      const sheetW = Math.min(62, (area.w - 60) / 5);
-      const sheetH = compact ? 32 : 98;
-      const boardY = area.y + (compact ? 12 : Math.max(24, (bodyH - sheetH - 76) * 0.46));
-      const startX = area.x + (area.w - st.n * sheetW) / 2;
+      const sliderReserve = compact ? 30 : 62;
+      const pillReserve = compact ? 16 : 36;
+      const headerReserve = compact ? 8 : 30;
+      const availH = Math.max(48, bodyH - sliderReserve - pillReserve - headerReserve);
+
+      if (!compact) {
+        drawStr(ctx, area.x + area.w / 2, area.y + 18, '학급 게시판 안내문과 자석 개수 탐구', 11.6, P.sub, 'center', '700');
+      }
+
+      // Centered editorial magnetic bulletin board frame
+      const boardW = Math.min(area.w - (compact ? 24 : 44), 520);
+      const boardH = Math.min(compact ? 64 : 210, Math.max(46, availH - 8));
+      const boardX = area.x + (area.w - boardW) / 2;
+      const boardY = area.y + headerReserve + Math.max(0, (availH - boardH) / 2);
+
+      // Outer brushed-wood/aluminum bulletin frame with soft elevation shadow
+      ctx.save();
+      ctx.shadowColor = 'rgba(15, 23, 42, 0.09)';
+      ctx.shadowBlur = 16;
+      ctx.shadowOffsetY = 4;
+      fillStrokeBox(ctx, boardX, boardY, boardW, boardH, 12, '#cbd5e1', '#94a3b8', 1.4);
+      ctx.restore();
+      const framePad = compact ? 4 : 8;
+      const innerX = boardX + framePad, innerY = boardY + framePad;
+      const innerW = boardW - framePad * 2, innerH = boardH - framePad * 2;
+      const boardGrad = ctx.createLinearGradient(innerX, innerY, innerX, innerY + innerH);
+      boardGrad.addColorStop(0, '#f8fafc');
+      boardGrad.addColorStop(1, '#eef2f7');
+      fillStrokeBox(ctx, innerX, innerY, innerW, innerH, 8, boardGrad, '#cbd5e1', 1);
+
+      // Generously scaled notice sheets centered inside the bulletin board
+      const sheetW = Math.min(compact ? 54 : 92, (innerW - (compact ? 20 : 48)) / 5);
+      const sheetH = compact ? Math.max(30, innerH - 12) : Math.min(138, innerH - 34);
+      const totalSheetsW = st.n * sheetW;
+      const startX = innerX + (innerW - totalSheetsW) / 2;
+      const sheetY = innerY + (innerH - sheetH) / 2 + (compact ? 2 : 4);
+
       for (let i = 0; i < st.n; i++) {
-        fillStrokeBox(ctx, startX + i * sheetW, boardY, sheetW - 2, sheetH, 3, '#ffffff', P.border, 1.3);
-        drawStr(ctx, startX + i * sheetW + sheetW / 2, boardY + sheetH / 2, `${i + 1}장`, 10.4, P.muted, 'center', '700');
-      }
-      // Magnets on top edge (n + 1 magnets)
-      for (let m = 0; m <= st.n; m++) {
-        ctx.fillStyle = P.rose;
-        ctx.beginPath(); ctx.arc(startX + m * sheetW, boardY + 3, 5, 0, Math.PI * 2); ctx.fill();
-      }
-      drawStr(ctx, area.x + area.w / 2, boardY + sheetH + (compact ? 10 : 22),
-        st.n <= 2 ? `안내문 ${st.n}장 → 자석 ${st.n + 1}개` : `안내문 ${st.n}장 → 빨간 자석 개수를 세어 보세요!`,
-        compact ? 10.8 : 13, P.ink, 'center', '800');
+        const sx = startX + i * sheetW;
+        ctx.save();
+        ctx.shadowColor = 'rgba(15, 23, 42, 0.08)';
+        ctx.shadowBlur = 6;
+        ctx.shadowOffsetY = 2;
+        fillStrokeBox(ctx, sx, sheetY, sheetW - 2, sheetH, 5, '#ffffff', '#cbd5e1', 1.25);
+        ctx.restore();
 
-      const ty = area.y + bodyH - (compact ? 14 : 29);
+        // Subtle poster header stripe + delicate editorial placeholder lines
+        const hdrH = compact ? 7 : 18;
+        fillStrokeBox(ctx, sx + 1, sheetY + 1, sheetW - 4, hdrH, 4, P.primarySoft, null, 0);
+        if (!compact) {
+          drawStr(ctx, sx + (sheetW - 2) / 2, sheetY + hdrH + 16, `안내문 ${i + 1}`, 9.8, P.primaryDark, 'center', '800', sheetW - 10);
+          ctx.strokeStyle = '#e2e8f0';
+          ctx.lineWidth = 2;
+          ctx.lineCap = 'round';
+          for (let ln = 0; ln < 4; ln++) {
+            const ly = sheetY + hdrH + 34 + ln * 14;
+            if (ly < sheetY + sheetH - 12) {
+              const lw = (ln === 3 ? 0.48 : 0.72) * (sheetW - 16);
+              ctx.beginPath();
+              ctx.moveTo(sx + 8, ly);
+              ctx.lineTo(sx + 8 + lw, ly);
+              ctx.stroke();
+            }
+          }
+        } else {
+          drawStr(ctx, sx + (sheetW - 2) / 2, sheetY + sheetH / 2 + 2, `${i + 1}장`, 9.2, P.sub, 'center', '700');
+        }
+      }
+
+      // Glossy 3D red push-magnets pinned along top shared corners (n + 1 magnets)
+      const magR = compact ? 4.8 : 7.2;
+      for (let m = 0; m <= st.n; m++) {
+        const mx = startX + m * sheetW - (m > 0 && m < st.n ? 1 : (m === st.n ? 2 : 0));
+        const my = sheetY + (compact ? 4 : 6);
+        ctx.save();
+        ctx.shadowColor = 'rgba(15, 23, 42, 0.24)';
+        ctx.shadowBlur = 4;
+        ctx.shadowOffsetY = 1.5;
+        const mg = ctx.createRadialGradient(mx - magR * 0.32, my - magR * 0.32, magR * 0.12, mx, my, magR);
+        mg.addColorStop(0, '#fb7185');
+        mg.addColorStop(0.55, '#e11d48');
+        mg.addColorStop(1, '#9f1239');
+        ctx.fillStyle = mg;
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.arc(mx, my, magR, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
+        ctx.fillStyle = 'rgba(255,255,255,0.65)';
+        ctx.beginPath(); ctx.arc(mx - magR * 0.28, my - magR * 0.28, magR * 0.24, 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+      }
+
+      // Clean frosted readout pill (zero spoiler for n >= 3!)
+      const pillY = boardY + boardH + (compact ? 11 : 22);
+      const readout = st.n <= 2
+        ? `안내문 ${st.n}장  →  자석 ${st.n + 1}개`
+        : `안내문 ${st.n}장  →  빨간 자석 개수를 세어 보세요!`;
+      if (!compact && window.RB_GFX && RB_GFX.MathText && RB_GFX.MathText.drawPill) {
+        RB_GFX.MathText.drawPill(ctx, area.x + area.w / 2, pillY, readout, {
+          size: 11.2, weight: '800', color: st.n <= 2 ? P.roseDark : P.ink,
+          bg: 'rgba(255, 255, 255, 0.96)', border: st.n <= 2 ? P.roseBorder : P.border,
+          padX: 14, h: 27, shadow: true
+        });
+      } else {
+        drawStr(ctx, area.x + area.w / 2, pillY, readout, compact ? 10.2 : 12.2, P.ink, 'center', '800');
+      }
+
+      const ty = area.y + bodyH - (compact ? 14 : 30);
       drawTrackHandle(eng, ctx, area.x + 28, area.x + area.w - 28, ty, 1, 5, st.n, {
         step: 1, color: P.rose, ticks: [1, 2, 3, 4, 5], showTickLabels: !compact,
         leftLabel: '안내문 장수 x', rightLabel: `${st.n}장`, role: 'mag_x',
@@ -4771,20 +4908,31 @@ async function sendRemoteHintToSelectedStudent() {
       const bodyH = Math.max(82, sub.h - footH - (footH ? 6 : 0));
 
       if (st.tabIdx === 0) {
-        const wheelW = compact ? 74 : 114;
-        const stageH = bodyH - (compact ? 32 : 52);
+        const wheelW = compact ? 86 : Math.min(182, Math.round(sub.w * 0.30));
+        const stageH = bodyH - (compact ? 32 : 60);
         const hVal = 15 - 10 * Math.cos((Math.PI * st.t) / 5);
         const ang = Math.PI / 2 - (Math.PI * st.t) / 5;
-        VecArt.drawFerrisWheel(ctx, sub.x + wheelW / 2, sub.y + stageH * 0.48, Math.min(stageH * 0.34, wheelW * 0.38), ang);
 
-        const pl = CoordPlane.create({ x: sub.x + wheelW + 4, y: sub.y, w: sub.w - wheelW - 4, h: stageH }, {
-          xMin: 0, xMax: 20, yMin: 0, yMax: 28, xStep: 5, yStep: 5, xTickEvery: 5, yTickEvery: 5, xLabel: 'x(분)', yLabel: 'y(m)', padL: 30
+        // Editorial dot-grid stage card framing the gravity-vertical Ferris wheel
+        drawStageBox(ctx, sub.x, sub.y, wheelW, stageH, { r: 14, bg: '#ffffff', dots: true });
+        if (!compact) {
+          drawStr(ctx, sub.x + wheelW / 2, sub.y + 18, '대관람차 A칸', 10.8, P.sub, 'center', '800');
+        }
+        const wheelR = Math.min(stageH * 0.29, wheelW * 0.34);
+        const wheelCy = sub.y + (compact ? stageH * 0.46 : stageH * 0.47);
+        VecArt.drawFerrisWheel(ctx, sub.x + wheelW / 2, wheelCy, wheelR, ang);
+
+        const pl = CoordPlane.create({ x: sub.x + wheelW + 8, y: sub.y, w: sub.w - wheelW - 8, h: stageH }, {
+          xMin: 0, xMax: 20, yMin: 0, yMax: 28, xStep: 5, yStep: 5, xTickEvery: 5, yTickEvery: 5, xLabel: 'x(분)', yLabel: 'y(m)', padL: 34, padR: 18, padT: 20, padB: 24
         });
         CoordPlane.drawAxes(ctx, pl);
-        CoordPlane.plotFn(ctx, pl, (x) => 15 - 10 * Math.cos((Math.PI * x) / 5), { color: P.rose, lw: 2.5 });
-        CoordPlane.plotPoint(ctx, pl, st.t, hVal, { color: P.primary, r: 5.5, guides: true, label: `${fmtNum(hVal)}m`, dx: 18, dy: -11 });
+        CoordPlane.plotFn(ctx, pl, (x) => 15 - 10 * Math.cos((Math.PI * x) / 5), { color: P.rose, lw: 2.6 });
+        CoordPlane.plotPoint(ctx, pl, st.t, hVal, {
+          color: P.primary, r: 6.0, guides: true, label: `${fmtNum(hVal)} m`,
+          dx: st.t > 14 ? -14 : 14, dy: hVal > 20 ? 18 : -20, align: st.t > 14 ? 'right' : 'left', pill: true
+        });
 
-        const ty = sub.y + bodyH - (compact ? 14 : 28);
+        const ty = sub.y + bodyH - (compact ? 14 : 24);
         drawTrackHandle(eng, ctx, sub.x + 28, sub.x + sub.w - 28, ty, 0, 20, st.t, {
           step: 1, color: P.rose, ticks: [0, 5, 10, 15, 20], showTickLabels: !compact,
           leftLabel: '운행 시간 x (분)', rightLabel: `x=${st.t}분 → 높이 ${fmtNum(hVal)} m`, role: 'ferris_t',
@@ -4997,20 +5145,20 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = area.h < 190;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(84, area.h - footH - (footH ? 6 : 0));
-      fillStrokeBox(ctx, area.x, area.y, area.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStageBox(ctx, area.x, area.y, area.w, bodyH, { r: 14, bg: '#ffffff', dots: true });
 
-      const topH = compact ? 46 : Math.min(110, bodyH * 0.42);
-      const bW = Math.min(46, area.w * 0.14);
-      const bH = Math.max(30, topH - 22);
-      const yBot = area.y + topH - 8;
+      const topH = compact ? 48 : Math.min(144, bodyH * 0.44);
+      const bW = Math.min(54, area.w * 0.14);
+      const bH = Math.max(30, topH - 42);
+      const yBot = area.y + topH - 24;
       const colW = (area.w - 24) / 3;
       ['A', 'B', 'C'].forEach((k, i) => {
         VecArt.drawWaterBottle(ctx, area.x + 12 + (i + 0.5) * colW, yBot, bW, bH, k, st.pct);
       });
 
       // 3 candidate mini graphs ① (kinked -> C), ② (straight -> A), ③ (curved steeper -> B)
-      const gY = area.y + topH + (compact ? 6 : 12);
-      const gH = Math.max(34, bodyH - topH - (compact ? 38 : 66));
+      const gY = area.y + topH + (compact ? 6 : 10);
+      const gH = Math.max(34, bodyH - topH - (compact ? 38 : 68));
       const gGap = 8;
       const gW = (area.w - 24 - gGap * 2) / 3;
       const gDefs = [
@@ -5085,7 +5233,7 @@ async function sendRemoteHintToSelectedStudent() {
   });
 
   engine._helpers = {
-    P, FONT, rrect, fillStrokeBox, drawStr, drawHaloStr,
+    P, FONT, rrect, fillStrokeBox, drawStageBox, drawStr, drawHaloStr,
     drawFooter, drawBtn, drawTabBar, dragVertex, drawTrackHandle, fmtNum,
     CoordPlane, VecArt
   };
@@ -5103,7 +5251,7 @@ async function sendRemoteHintToSelectedStudent() {
   const engRoot = window.CoordLabEngine;
   if (!engRoot || !engRoot._helpers) return;
   const {
-    P, FONT, rrect, fillStrokeBox, drawStr, drawHaloStr,
+    P, FONT, rrect, fillStrokeBox, drawStageBox, drawStr, drawHaloStr,
     drawFooter, drawBtn, drawTabBar, dragVertex, drawTrackHandle, fmtNum,
     CoordPlane, VecArt
   } = engRoot._helpers;
@@ -5120,7 +5268,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = area.h < 190;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(82, area.h - footH - (footH ? 8 : 0));
-      fillStrokeBox(ctx, area.x, area.y, area.w, bodyH, 12, P.emeraldSoft, P.emeraldBorder, 1.3);
+      drawStageBox(ctx, area.x, area.y, area.w, bodyH, { r: 14, bg: '#ffffff', dots: true });
 
       // Interactive donation stairs climbing
       const steps = 4;
@@ -5343,7 +5491,7 @@ async function sendRemoteHintToSelectedStudent() {
       const bodyH = Math.max(76, sub.h - footH - (footH ? 8 : 0));
       const cur = cases[st.tabIdx] || cases[0];
 
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStageBox(ctx, sub.x, sub.y, sub.w, bodyH, { r: 14, bg: '#ffffff', dots: true });
       const gap = 10;
       const cw = (sub.w - 28 - gap * 2) / 3;
       const ch = Math.min(compact ? 84 : 210, Math.max(44, bodyH - (compact ? 24 : 48)));
@@ -5458,7 +5606,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = area.h < 190;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(82, area.h - footH - (footH ? 8 : 0));
-      fillStrokeBox(ctx, area.x, area.y, area.w, bodyH, 12, P.surfaceWarm, P.amberBorder, 1.3);
+      drawStageBox(ctx, area.x, area.y, area.w, bodyH, { r: 14, bg: '#ffffff', dots: true });
 
       const cx = area.x + area.w / 2;
       drawStr(ctx, cx, area.y + (compact ? 12 : 20), `지렛대 원리: 100 g × ${st.x} cm  =  y g × 20 cm`, compact ? 11 : 13.4, P.amberDark, 'center', '800', area.w - 20);
@@ -5488,7 +5636,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = area.h < 190;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(82, area.h - footH - (footH ? 8 : 0));
-      fillStrokeBox(ctx, area.x, area.y, area.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStageBox(ctx, area.x, area.y, area.w, bodyH, { r: 14, bg: '#ffffff', dots: true });
 
       const yv = 12 / st.x;
       const cx = area.x + area.w / 2;
@@ -5635,7 +5783,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 8 : 0));
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStageBox(ctx, sub.x, sub.y, sub.w, bodyH, { r: 14, bg: '#ffffff', dots: true });
       const cx = sub.x + sub.w / 2;
       drawStr(ctx, cx, sub.y + bodyH * 0.28, cols[st.sel].k, compact ? 11.4 : 13.6, P.muted, 'center', '800');
       fillStrokeBox(ctx, sub.x + 18, sub.y + bodyH * 0.44, sub.w - 36, Math.max(30, bodyH * 0.36), 10, P.amberSoft, P.amber, 1.5);
@@ -5657,7 +5805,7 @@ async function sendRemoteHintToSelectedStudent() {
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 8 : 0));
       const cur = cases[st.tabIdx] || cases[0];
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStageBox(ctx, sub.x, sub.y, sub.w, bodyH, { r: 14, bg: '#ffffff', dots: true });
       const gap = 8;
       const cw = (sub.w - 28 - gap * 2) / 3;
       const cy = sub.y + (compact ? 12 : 24);
@@ -5840,7 +5988,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = area.h < 190;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(82, area.h - footH - (footH ? 8 : 0));
-      fillStrokeBox(ctx, area.x, area.y, area.w, bodyH, 12, '#e0f2fe', '#38bdf8', 1.4);
+      drawStageBox(ctx, area.x, area.y, area.w, bodyH, { r: 14, bg: '#f6f9fc', dots: true });
 
       const cx = area.x + area.w / 2, cy = area.y + bodyH / 2;
       const nw = Math.min(144, area.w * 0.34), nh = compact ? 38 : Math.min(64, bodyH * 0.34);
@@ -5919,7 +6067,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = area.h < 190;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(82, area.h - footH - (footH ? 8 : 0));
-      fillStrokeBox(ctx, area.x, area.y, area.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStageBox(ctx, area.x, area.y, area.w, bodyH, { r: 14, bg: '#ffffff', dots: true });
 
       const qx = st.b - st.a, qy = st.a * st.b;
       const cx = area.x + area.w / 2;
@@ -6080,7 +6228,7 @@ async function sendRemoteHintToSelectedStudent() {
       const compact = area.h < 190;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(82, area.h - footH - (footH ? 8 : 0));
-      fillStrokeBox(ctx, area.x, area.y, area.w, bodyH, 12, P.surface, P.borderLight, 1.3);
+      drawStageBox(ctx, area.x, area.y, area.w, bodyH, { r: 14, bg: '#ffffff', dots: true });
 
       const yv = 200 / st.x;
       const cx = area.x + area.w / 2;
@@ -6306,12 +6454,12 @@ async function sendRemoteHintToSelectedStudent() {
       const bodyH = Math.max(82, sub.h - footH - (footH ? 6 : 0));
       const ch = charts[st.tabIdx] || charts[0];
 
-      fillStrokeBox(ctx, sub.x, sub.y, sub.w, bodyH, 12, P.surface, P.borderLight, 1.3);
-      drawStr(ctx, sub.x + sub.w / 2, sub.y + 13, ch.title, compact ? 10.2 : 11.8, P.ink, 'center', '800', sub.w - 16);
-      const pl = CoordPlane.create({ x: sub.x + 8, y: sub.y + 20, w: sub.w - 16, h: bodyH - 26 }, {
+      drawStageBox(ctx, sub.x, sub.y, sub.w, bodyH, { r: 14, bg: '#ffffff', dots: false });
+      drawStr(ctx, sub.x + sub.w / 2, sub.y + 16, ch.title, compact ? 10.2 : 11.8, P.ink, 'center', '800', sub.w - 16);
+      const pl = CoordPlane.create({ x: sub.x + 8, y: sub.y + 24, w: sub.w - 16, h: bodyH - 30 }, {
         xMin: ch.xMin, xMax: ch.xMax, yMin: ch.yMin, yMax: ch.yMax,
         xStep: ch.xStep, yStep: ch.yStep, xTickEvery: ch.xStep, yTickEvery: ch.yStep,
-        xLabel: ch.xLabel, yLabel: ch.yLabel, padL: 44, padR: 16, padT: 10, padB: 20, showOrigin: false
+        xLabel: ch.xLabel, yLabel: ch.yLabel, padL: 46, padR: 20, padT: 18, padB: 22, showOrigin: false
       });
       CoordPlane.drawAxes(ctx, pl);
       CoordPlane.plotPolyline(ctx, pl, ch.pts, { color: P.primary, lw: 2.6 });

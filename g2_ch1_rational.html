@@ -8,6 +8,7 @@
   <!-- 영서중 수학 통합 LMS SDK (Firebase v5.0 All-Grade Custom Claims) & 태블릿 필기장 -->
   <script src="js/lms-integration-g1.js"></script>
   <script src="js/canvas-scratchpad.js"></script>
+  <script src="js/redbook-gfx.js"></script>
 
   <!-- Pretendard Variable Webfont (Korean + Editorial UI Typography) -->
   <link rel="stylesheet" as="style" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
@@ -925,7 +926,7 @@
     }
     .tab-btn { font-size: 0.83rem; padding: 5px 7px; }
     .tool-btn { font-size: 0.8rem; padding: 4px 9px; height: 27px; }
-    .coord-readout-pill { font-size: 0.79rem; max-width: 245px; padding: 3px 9px; }
+    .coord-readout-pill { font-size: 0.79rem; max-width: 360px; padding: 3px 9px; }
     .worksheet-eyebrow { font-size: 0.81rem; }
     #form-work-area { font-size: 0.96rem; line-height: 1.82; }
     .worksheet-step-title { font-size: 0.96rem; line-height: 1.55; }
@@ -3218,6 +3219,7 @@ async function sendRemoteHintToSelectedStudent() {
 
   const P = {
     bg: '#ffffff',
+    labBg: '#fafbfc',
     subtle: '#f8fafc',
     surface: '#f1f5f9',
     ink: '#0f172a',
@@ -3226,7 +3228,7 @@ async function sendRemoteHintToSelectedStudent() {
     border: '#cbd5e1',
     borderLight: '#e2e8f0',
     primary: '#2563eb',
-    primaryDark: '#1d4ed8',
+    primaryDark: '#1e40af',
     primarySoft: '#eff6ff',
     primaryBorder: '#bfdbfe',
     sky: '#0284c7',
@@ -3235,16 +3237,42 @@ async function sendRemoteHintToSelectedStudent() {
     emerald: '#059669',
     emeraldSoft: '#ecfdf5',
     emeraldBorder: '#a7f3d0',
+    sage: '#2f855a',
+    sageLight: '#4ca678',
+    sageSoft: '#edf7f1',
+    sageBorder: '#b7dec8',
     rose: '#e11d48',
     roseSoft: '#fff1f2',
     roseBorder: '#fecdd3',
     amber: '#d97706',
     amberSoft: '#fffbeb',
     amberBorder: '#fde68a',
-    violet: '#7c3aed',
+    violet: '#6d28d9',
     violetSoft: '#f5f3ff',
     violetBorder: '#ddd6fe'
   };
+
+  function drawStageCard(ctx, x, y, w, h, opts) {
+    if (window.RB_GFX && window.RB_GFX.UI) {
+      window.RB_GFX.UI.drawStage(ctx, x, y, w, h, opts);
+    } else {
+      const o = opts || {};
+      fillStrokeBox(ctx, x, y, w, h, o.r != null ? o.r : 12, o.bg || '#ffffff', o.border || P.border, o.lw || 1.2);
+    }
+  }
+
+  function drawCaptionStrip(ctx, area, y, h, opts, isPreview) {
+    if (window.RB_GFX && window.RB_GFX.UI) {
+      window.RB_GFX.UI.drawSlimCaption(ctx, area, y, h, opts, isPreview);
+    } else {
+      const o = opts || {};
+      fillStrokeBox(ctx, area.x, y, area.w, h, 8, o.bg || P.subtle, P.borderLight, 1);
+      ctx.fillStyle = o.color || P.sub;
+      ctx.font = `600 ${rbFontPx(ctx, 11.5)}px ${FONT}`;
+      ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+      ctx.fillText(String(o.text || ''), area.x + 12, y + h / 2);
+    }
+  }
 
   const FONT = "'Pretendard Variable', 'Pretendard', -apple-system, BlinkMacSystemFont, sans-serif";
 
@@ -3373,7 +3401,7 @@ async function sendRemoteHintToSelectedStudent() {
     // Expressive Korean student character avatar (다빈, 수진, 예원, 한율, 민설, 테오)
     drawStudentAvatar(ctx, cx, cy, r, preset) {
       const styles = {
-        dabin:  { hair: '#3b2416', shirt: '#16a34a', bg: '#ecfdf5', glasses: true,  style: 'short' },
+        dabin:  { hair: '#3b2416', shirt: '#2f855a', bg: '#ecfdf5', glasses: true,  style: 'short' },
         sujin:  { hair: '#1e293b', shirt: '#e11d48', bg: '#fff1f2', glasses: false, style: 'bob' },
         yewon:  { hair: '#451a03', shirt: '#0284c7', bg: '#f0f9ff', glasses: false, style: 'ponytail' },
         hanyul: { hair: '#1f2937', shirt: '#d97706', bg: '#fffbeb', glasses: false, style: 'parted' },
@@ -3612,6 +3640,9 @@ async function sendRemoteHintToSelectedStudent() {
         this.canvas = c;
         this.ctx = c.getContext('2d');
         this.bindPointerEvents(c);
+        if (window.RB_GFX && typeof window.RB_GFX.trackEngine === 'function') {
+          window.RB_GFX.trackEngine(this);
+        }
       }
       if (this._observedContainer !== container) {
         if (this._resizeObserver) {
@@ -3695,6 +3726,10 @@ async function sendRemoteHintToSelectedStudent() {
       const src = (e.touches && e.touches[0]) ? e.touches[0]
         : ((e.changedTouches && e.changedTouches[0]) ? e.changedTouches[0] : e);
       return { x: (src.clientX - rect.left) * sx, y: (src.clientY - rect.top) * sy };
+    },
+
+    toCanvasXY(e) {
+      return this.getCanvasPos(e);
     },
 
     setReadout(text) {
@@ -3806,7 +3841,10 @@ async function sendRemoteHintToSelectedStudent() {
       const tb = document.getElementById('dynamic-lab-toolbar');
       if (!tb) return;
       tb.innerHTML = '';
-      this.setReadout(lab.toolbarHint || '캔버스 위 객체를 직접 클릭·드래그하여 탐구하세요');
+      const stepDef = SUBSTEPS_DATA[code];
+      const titleText = (lab && (lab.canvasTitle || lab.title)) || (stepDef && stepDef.title) || (lab && lab.toolbarHint) || '유리수와 순환소수 랩';
+      this._syncedTitleCode = code;
+      this.setReadout(titleText);
     },
 
     bindPointerEvents(canvas) {
@@ -3854,6 +3892,10 @@ async function sendRemoteHintToSelectedStudent() {
     findHit(x, y) {
       for (let i = this.hitRegions.length - 1; i >= 0; i--) {
         const r = this.hitRegions[i];
+        if (r.shape === 'circle') {
+          if (Math.hypot(x - r.cx, y - r.cy) <= (r.r || 20)) return r;
+          continue;
+        }
         const pad = r.pad != null ? r.pad : 6;
         if (x >= r.x - pad && x <= r.x + r.w + pad && y >= r.y - pad && y <= r.y + r.h + pad) {
           return r;
@@ -3959,29 +4001,35 @@ async function sendRemoteHintToSelectedStudent() {
       ctx.save();
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, W, H);
-      ctx.fillStyle = P.bg;
-      ctx.fillRect(0, 0, W, H);
 
-      // Subtle editorial dot paper
-      ctx.fillStyle = '#e2e8f0';
-      for (let gx = 24; gx < W; gx += 28) {
-        for (let gy = 56; gy < H - 16; gy += 28) {
-          ctx.fillRect(gx, gy, 1.5, 1.5);
-        }
+      // Editorial Math v2 dot-grid paper background
+      if (window.RB_GFX && window.RB_GFX.UI) {
+        window.RB_GFX.UI.drawPaperBg(ctx, W, H);
+      } else {
+        ctx.fillStyle = P.labBg;
+        ctx.fillRect(0, 0, W, H);
       }
 
-      // Crisp Top Title Strip (Y = 14..56)
-      ctx.fillStyle = P.ink;
-      ctx.font = `800 ${rbFontPx(ctx, W < 520 ? 14.5 : 16.5)}px ${FONT}`;
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'top';
-      rbFillTextSafe(ctx, lab.canvasTitle || stepDef.title || '', 20, 14, W - 40);
+      // Frame Diet: Sync canvasTitle into #coord-display (non-preview) and draw sleek 1-line eyebrow subtitle
+      if (!isPreview && this._syncedTitleCode !== code) {
+        this._syncedTitleCode = code;
+        this.setReadout(lab.canvasTitle || lab.title || (stepDef && stepDef.title) || '유리수와 순환소수 랩');
+      }
 
-      ctx.fillStyle = P.muted;
-      ctx.font = `500 ${rbFontPx(ctx, 12)}px ${FONT}`;
-      rbFillTextSafe(ctx, lab.canvasSub || '캔버스 위 수학 객체를 직접 클릭·드래그하여 탐구해 보세요.', 20, 36, W - 40);
+      const subText = lab.canvasSub || '캔버스 위 수학 객체를 직접 클릭·드래그하여 탐구해 보세요.';
+      let topY = 12;
+      if (window.RB_GFX && window.RB_GFX.UI) {
+        topY = window.RB_GFX.UI.drawEyebrow(ctx, 18, 10, W - 36, subText, { accent: P.primary, gap: 24 });
+      } else {
+        ctx.fillStyle = P.muted;
+        ctx.font = `600 ${rbFontPx(ctx, 11.5)}px ${FONT}`;
+        ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+        rbFillTextSafe(ctx, subText, 20, 12, W - 40);
+        topY = 34;
+      }
 
-      const area = { x: 18, y: 60, w: W - 36, h: Math.max(250, H - 114), code };
+      const botReserve = isPreview ? 12 : 52;
+      const area = { x: 18, y: topY, w: W - 36, h: Math.max(250, H - topY - botReserve), code };
 
       const fnMap = {
         fraction_ruler: this.drawFractionRuler,
@@ -4006,8 +4054,37 @@ async function sendRemoteHintToSelectedStudent() {
     },
 
     drawTabChips(ctx, x, y, w, items, selectedIdx, onSelect, isPreview) {
-      const gap = 7;
+      if (!items || items.length === 0) return y;
       const count = items.length;
+      const labels = items.map((item) => formatMinus(item.chipLabel || item.label || String(item)));
+      const anyDot = labels.some((t) => /[\u0307\u02D9]/.test(t));
+
+      if (window.RB_GFX && window.RB_GFX.UI && count <= 4 && w >= 320) {
+        const segItems = anyDot ? labels.map(() => ({ chipLabel: ' ' })) : labels.map((l) => ({ chipLabel: l }));
+        const nextArea = window.RB_GFX.UI.drawSegTabs(this, ctx, { x, y, w, h: 300 }, segItems, selectedIdx, onSelect, isPreview);
+        if (anyDot) {
+          const h = 34, pad = 3, bw = (w - pad * 2) / count;
+          labels.forEach((txtLabel, idx) => {
+            const tx = x + pad + idx * bw;
+            const active = idx === selectedIdx;
+            const col = active ? P.primaryDark : P.muted;
+            if (/[\u0307\u02D9]/.test(txtLabel)) {
+              ctx.save();
+              ctx.font = `800 ${rbFontPx(ctx, 11.8)}px ${FONT}`;
+              const bareW = ctx.measureText(txtLabel.replace(/[\u0307\u02D9]/g, '')).width;
+              drawTextWithDots(ctx, tx + (bw - bareW) / 2, y + h / 2 + 1.5, txtLabel, 11.8, col);
+              ctx.restore();
+            } else {
+              window.RB_GFX.MathText.draw(ctx, tx + bw / 2, y + h / 2 + 0.5, txtLabel, {
+                size: 11.2, weight: active ? '800' : '600', color: col, align: 'center', maxW: bw - 10
+              });
+            }
+          });
+        }
+        return nextArea.y;
+      }
+
+      const gap = 7;
       const perRow = Math.min(count, w < 440 ? 2 : (count <= 4 ? count : 3));
       const rows = Math.ceil(count / perRow);
       const chipH = 34;
@@ -4019,26 +4096,36 @@ async function sendRemoteHintToSelectedStudent() {
         const cx = x + c * (chipW + gap);
         const cy = y + r * (chipH + 6);
         const active = idx === selectedIdx;
-        fillStrokeBox(
-          ctx, cx, cy, chipW, chipH, 9,
-          active ? P.primarySoft : '#ffffff',
-          active ? P.primary : P.border,
-          active ? 2 : 1.2
-        );
-        const txtLabel = formatMinus(item.chipLabel || item.label || String(item));
-        if (/[\u0307\u02D9]/.test(txtLabel)) {
-          ctx.font = `${active ? 800 : 600} ${rbFontPx(ctx, 13)}px ${FONT}`;
-          const bareW = ctx.measureText(txtLabel.replace(/[\u0307\u02D9]/g, '')).width;
-          drawTextWithDots(ctx, cx + (chipW - bareW) / 2, cy + chipH / 2 + 1.5, txtLabel, 13, active ? P.primaryDark : P.ink);
+        const txtLabel = labels[idx];
+        const hasDot = /[\u0307\u02D9]/.test(txtLabel);
+        if (window.RB_GFX && window.RB_GFX.UI) {
+          window.RB_GFX.UI.drawBtn(this, ctx, cx, cy, chipW, chipH, hasDot ? '' : txtLabel, {
+            active, r: 9, size: 11.4, role: `tab_chip_${idx}`,
+            bg: active ? P.primarySoft : '#ffffff',
+            border: active ? P.primary : P.border,
+            color: active ? P.primaryDark : P.ink,
+            onClick: () => onSelect(idx)
+          }, isPreview);
+          if (hasDot) {
+            ctx.save();
+            ctx.font = `800 ${rbFontPx(ctx, 12.2)}px ${FONT}`;
+            const bareW = ctx.measureText(txtLabel.replace(/[\u0307\u02D9]/g, '')).width;
+            drawTextWithDots(ctx, cx + (chipW - bareW) / 2, cy + chipH / 2 + 1.5, txtLabel, 12.2, active ? P.primaryDark : P.ink);
+            ctx.restore();
+          }
         } else {
-          ctx.fillStyle = active ? P.primaryDark : P.ink;
-          ctx.font = `${active ? 800 : 600} ${rbFontPx(ctx, 13)}px ${FONT}`;
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(txtLabel, cx + chipW / 2, cy + chipH / 2);
-        }
-        if (!isPreview) {
-          this.addHit({ x: cx, y: cy, w: chipW, h: chipH, onClick: () => onSelect(idx) });
+          fillStrokeBox(ctx, cx, cy, chipW, chipH, 9, active ? P.primarySoft : '#ffffff', active ? P.primary : P.border, active ? 2 : 1.2);
+          if (hasDot) {
+            ctx.font = `${active ? 800 : 600} ${rbFontPx(ctx, 13)}px ${FONT}`;
+            const bareW = ctx.measureText(txtLabel.replace(/[\u0307\u02D9]/g, '')).width;
+            drawTextWithDots(ctx, cx + (chipW - bareW) / 2, cy + chipH / 2 + 1.5, txtLabel, 13, active ? P.primaryDark : P.ink);
+          } else {
+            ctx.fillStyle = active ? P.primaryDark : P.ink;
+            ctx.font = `${active ? 800 : 600} ${rbFontPx(ctx, 13)}px ${FONT}`;
+            ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+            ctx.fillText(txtLabel, cx + chipW / 2, cy + chipH / 2);
+          }
+          if (!isPreview) this.addHit({ x: cx, y: cy, w: chipW, h: chipH, onClick: () => onSelect(idx) });
         }
       });
       return y + rows * (chipH + 6) + 6;
@@ -4060,133 +4147,54 @@ async function sendRemoteHintToSelectedStudent() {
       }, isPreview);
 
       const cur = items[st.selectedIdx || 0];
-      // Top Card: Stadium Problem Card
-      fillStrokeBox(ctx, area.x, curY, area.w, 86, 12, '#f8fafc', P.borderLight, 1.2);
+      // Top Card: Editorial Stadium Problem Card
+      drawStageCard(ctx, area.x, curY, area.w, 84, { r: 12, bg: '#ffffff', border: P.borderLight });
       ctx.fillStyle = P.sky;
-      ctx.font = `800 ${rbFontPx(ctx, 11.5)}px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+      ctx.font = `800 ${rbFontPx(ctx, 11.2)}px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
       ctx.fillText('1.0 스포츠 경기를 분석해요 · 선택 문항', area.x + 14, curY + 10);
 
       if (cur.kind === 'frac') {
-        drawFraction(ctx, area.x + 68, curY + 52, cur.num, cur.den, 21, P.primaryDark);
-        ctx.fillStyle = P.sub; ctx.font = `600 ${rbFontPx(ctx, 12.5)}px ${FONT}`; ctx.textBaseline = 'middle';
-        ctx.fillText('아래 종합운동장 트랙 위 달리기 선수를 직접 끌어', area.x + 132, curY + 42);
-        ctx.fillText('분수의 크기를 눈금으로 어림해 보세요.', area.x + 132, curY + 62);
+        drawFraction(ctx, area.x + 68, curY + 51, cur.num, cur.den, 21, P.primaryDark);
+        ctx.fillStyle = P.sub; ctx.font = `600 ${rbFontPx(ctx, 12.2)}px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+        ctx.fillText('아래 종합운동장 트랙 위 달리기 선수를 직접 끌어', area.x + 130, curY + 41);
+        ctx.fillText('분수의 크기를 눈금으로 어림해 보세요.', area.x + 130, curY + 61);
       } else {
-        ctx.fillStyle = P.primaryDark; ctx.font = `800 ${rbFontPx(ctx, 26)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        ctx.fillText(formatMinus(cur.display), area.x + 74, curY + 54);
-        ctx.fillStyle = P.sub; ctx.font = `600 ${rbFontPx(ctx, 12.5)}px ${FONT}`; ctx.textAlign = 'left';
-        ctx.fillText('분모가 10 또는 100인 분수로 고친 뒤', area.x + 138, curY + 42);
-        ctx.fillText('약분하여 기약분수를 구해 보세요.', area.x + 138, curY + 62);
-      }
-
-      // Bottom Stadium Track Scene (Sky + Grass + Bleachers + Terracotta Running Track)
-      const stY = curY + 96;
-      const stH = Math.max(185, area.y + area.h - stY);
-      ctx.save();
-      rrect(ctx, area.x, stY, area.w, stH, 14);
-      ctx.clip();
-
-      // Sky gradient
-      const skyGrad = ctx.createLinearGradient(0, stY, 0, stY + stH * 0.48);
-      skyGrad.addColorStop(0, '#bae6fd');
-      skyGrad.addColorStop(1, '#e0f2fe');
-      ctx.fillStyle = skyGrad;
-      ctx.fillRect(area.x, stY, area.w, stH * 0.48);
-
-      // Soft stadium clouds (separate subpaths so no chord connects them)
-      ctx.fillStyle = 'rgba(255,255,255,0.85)';
-      ctx.beginPath();
-      ctx.arc(area.x + 70, stY + 26, 14, 0, Math.PI * 2);
-      ctx.arc(area.x + 86, stY + 23, 18, 0, Math.PI * 2);
-      ctx.arc(area.x + 104, stY + 27, 13, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.beginPath();
-      ctx.arc(area.x + area.w - 86, stY + 28, 12, 0, Math.PI * 2);
-      ctx.arc(area.x + area.w - 70, stY + 25, 16, 0, Math.PI * 2);
-      ctx.arc(area.x + area.w - 54, stY + 28, 12, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Stadium stands / bleachers silhouette
-      const standY = stY + stH * 0.28;
-      ctx.fillStyle = '#475569';
-      ctx.fillRect(area.x, standY, area.w, 22);
-      ctx.fillStyle = '#64748b';
-      for (let sx = area.x + 8; sx < area.x + area.w - 8; sx += 14) {
-        ctx.fillRect(sx, standY + 5, 8, 4);
-        ctx.fillRect(sx + 3, standY + 12, 8, 4);
-      }
-
-      // Lush green infield grass strip
-      const grassY = standY + 22;
-      ctx.fillStyle = '#4ade80';
-      ctx.fillRect(area.x, grassY, area.w, 22);
-      ctx.fillStyle = '#22c55e';
-      for (let gx = area.x; gx < area.x + area.w; gx += 36) {
-        ctx.fillRect(gx, grassY, 18, 22);
-      }
-
-      // Terracotta running track surface
-      const trackY = grassY + 22;
-      ctx.fillStyle = '#c2410c';
-      ctx.fillRect(area.x, trackY, area.w, stY + stH - trackY);
-      ctx.fillStyle = '#ea580c';
-      ctx.fillRect(area.x, trackY + 6, area.w, 34);
-      ctx.strokeStyle = 'rgba(255,255,255,0.65)';
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.moveTo(area.x, trackY + 6); ctx.lineTo(area.x + area.w, trackY + 6);
-      ctx.moveTo(area.x, trackY + 40); ctx.lineTo(area.x + area.w, trackY + 40);
-      ctx.stroke();
-
-      // Number line ruler integrated right onto the track lane!
-      const lineY = trackY + 58;
-      const lx1 = area.x + 28, lx2 = area.x + area.w - 28, span = lx2 - lx1;
-      ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2.4;
-      ctx.beginPath(); ctx.moveTo(lx1, lineY); ctx.lineTo(lx2, lineY); ctx.stroke();
-
-      for (let t = 0; t <= 40; t++) {
-        const tx = lx1 + (t / 40) * span;
-        const isInt = t % 10 === 0;
-        const isHalf = t % 5 === 0;
-        ctx.strokeStyle = isInt ? '#ffffff' : (isHalf ? '#fed7aa' : 'rgba(255,255,255,0.45)');
-        ctx.lineWidth = isInt ? 2.2 : 1.1;
-        ctx.beginPath();
-        ctx.moveTo(tx, lineY - (isInt ? 10 : isHalf ? 7 : 4));
-        ctx.lineTo(tx, lineY + (isInt ? 10 : isHalf ? 7 : 4));
-        ctx.stroke();
-        if (isInt) {
-          ctx.fillStyle = '#ffffff'; ctx.font = `800 ${rbFontPx(ctx, 13)}px ${FONT}`;
-          ctx.textAlign = 'center'; ctx.textBaseline = 'top';
-          ctx.fillText(String(t / 10), tx, lineY + 12);
+        if (window.RB_GFX && window.RB_GFX.MathText) {
+          window.RB_GFX.MathText.draw(ctx, area.x + 74, curY + 52, formatMinus(cur.display), { size: 23, weight: '800', color: P.primaryDark, align: 'center' });
+        } else {
+          ctx.fillStyle = P.primaryDark; ctx.font = `800 ${rbFontPx(ctx, 25)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.fillText(formatMinus(cur.display), area.x + 74, curY + 52);
         }
+        ctx.fillStyle = P.sub; ctx.font = `600 ${rbFontPx(ctx, 12.2)}px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+        ctx.fillText('분모가 10 또는 100인 분수로 고친 뒤', area.x + 136, curY + 41);
+        ctx.fillText('약분하여 기약분수를 구해 보세요.', area.x + 136, curY + 61);
       }
 
-      // Draggable Runner Sprite directly on the track at P!
+      // Bottom Stadium Track Scene delegated to RB_GFX.Art.drawStadiumScene!
+      const stY = curY + 94;
+      const stH = Math.max(190, area.y + area.h - stY);
       const val = Math.max(0, Math.min(4, st.markerVal != null ? st.markerVal : 0.5));
-      const px = lx1 + (val / 4) * span;
-      VecArt.drawRunner(ctx, px, trackY + 22, 0.96);
 
-      // Vertical marker drop-line + golden P badge
-      ctx.strokeStyle = '#fde047'; ctx.lineWidth = 2; ctx.setLineDash([3, 3]);
-      ctx.beginPath(); ctx.moveTo(px, trackY + 40); ctx.lineTo(px, lineY); ctx.stroke();
-      ctx.setLineDash([]);
-      ctx.fillStyle = '#fde047'; ctx.strokeStyle = '#9a3412'; ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.arc(px, lineY, 7, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      let track;
+      if (window.RB_GFX && window.RB_GFX.Art && typeof window.RB_GFX.Art.drawStadiumScene === 'function') {
+        track = window.RB_GFX.Art.drawStadiumScene(ctx, { x: area.x, y: stY, w: area.w, h: stH }, { val });
+      } else {
+        const lx1 = area.x + 30, lx2 = area.x + area.w - 30, span = Math.max(80, lx2 - lx1);
+        track = { lx1, lx2, span, trackY: stY + stH * 0.45, lineY: stY + stH - 30, px: lx1 + (val / 4) * span };
+      }
 
-      const pillX = Math.max(area.x + 8, Math.min(area.x + area.w - 94, px - 43));
-      fillStrokeBox(ctx, pillX, stY + 10, 86, 26, 8, '#0f172a', '#fde047', 1.6);
-      ctx.fillStyle = '#fde047'; ctx.font = `800 ${rbFontPx(ctx, 12.5)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText(`P = ${val.toFixed(2)}`, pillX + 43, stY + 23);
-
-      ctx.restore();
-      rrect(ctx, area.x, stY, area.w, stH, 14);
-      ctx.strokeStyle = P.border; ctx.lineWidth = 1.4; ctx.stroke();
-
-      if (!isPreview) {
+      if (!isPreview && track) {
         this.addHit({
-          x: lx1 - 16, y: trackY - 10, w: span + 32, h: 96, draggable: true, cx: px, cy: trackY + 24,
+          x: track.lx1 - 16,
+          y: track.trackY - 12,
+          w: track.span + 32,
+          h: Math.max(90, (track.lineY - track.trackY) + 36),
+          draggable: true,
+          role: 'stadium_runner',
+          cx: track.px,
+          cy: track.trackY + 24,
           onDrag: (mx) => {
-            const raw = Math.max(0, Math.min(4, ((mx - lx1) / span) * 4));
+            const raw = Math.max(0, Math.min(4, ((mx - track.lx1) / track.span) * 4));
             st.markerVal = Math.round(raw * 20) / 20;
             this.setReadout(`트랙 선수 위치 P = ${st.markerVal.toFixed(2)}`);
           }
@@ -4214,32 +4222,38 @@ async function sendRemoteHintToSelectedStudent() {
         const compositeIdx = leaves.findIndex((v) => primeFactors(v).length > 1);
         const activeVal = compositeIdx >= 0 ? leaves[compositeIdx] : null;
 
-        // Prime shear buttons
+        // Prime shear buttons (Editorial tactile buttons)
         const primes = [2, 3, 5, 7, 11];
         const btnW = Math.min(72, Math.floor((area.w - 32) / primes.length));
         const btnStartX = area.x + (area.w - (btnW * primes.length + 8 * (primes.length - 1))) / 2;
         primes.forEach((pr, idx) => {
           const bx = btnStartX + idx * (btnW + 8);
           const canDiv = activeVal !== null && activeVal % pr === 0;
-          fillStrokeBox(ctx, bx, curY, btnW, 38, 10, canDiv ? P.emerald : '#ffffff', canDiv ? '#047857' : P.border, 1.5);
-          ctx.fillStyle = canDiv ? '#ffffff' : P.muted;
-          ctx.font = `800 ${rbFontPx(ctx, 14)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-          ctx.fillText(`÷ ${pr}`, bx + btnW / 2, curY + 19);
-          if (!isPreview) {
-            this.addHit({
-              x: bx, y: curY, w: btnW, h: 38,
-              onClick: () => {
-                if (activeVal && activeVal % pr === 0) {
-                  const nextLeaves = leaves.slice();
-                  nextLeaves.splice(compositeIdx, 1, pr, activeVal / pr);
-                  st.leaves = nextLeaves;
-                  st.history.push(`${activeVal} = ${pr} × ${activeVal / pr}`);
-                  this.setReadout(`${activeVal} → ${pr} × ${activeVal / pr}`);
-                } else {
-                  this.setReadout(`${activeVal || targetN}은(는) ${pr}로 나누어떨어지지 않습니다.`);
-                }
-              }
-            });
+          const onTap = () => {
+            if (activeVal && activeVal % pr === 0) {
+              const nextLeaves = leaves.slice();
+              nextLeaves.splice(compositeIdx, 1, pr, activeVal / pr);
+              st.leaves = nextLeaves;
+              st.history.push(`${activeVal} = ${pr} × ${activeVal / pr}`);
+              this.setReadout(`${activeVal} → ${pr} × ${activeVal / pr}`);
+            } else {
+              this.setReadout(`${activeVal || targetN}은(는) ${pr}로 나누어떨어지지 않습니다.`);
+            }
+          };
+          if (window.RB_GFX && window.RB_GFX.UI) {
+            window.RB_GFX.UI.drawBtn(this, ctx, bx, curY, btnW, 38, `÷ ${pr}`, {
+              active: canDiv, r: 10, size: 13, weight: '800', role: `prime_div_${pr}`,
+              bg: canDiv ? P.emerald : '#ffffff',
+              border: canDiv ? '#047857' : P.border,
+              color: canDiv ? '#ffffff' : P.muted,
+              onClick: onTap
+            }, isPreview);
+          } else {
+            fillStrokeBox(ctx, bx, curY, btnW, 38, 10, canDiv ? P.emerald : '#ffffff', canDiv ? '#047857' : P.border, 1.5);
+            ctx.fillStyle = canDiv ? '#ffffff' : P.muted;
+            ctx.font = `800 ${rbFontPx(ctx, 14)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+            ctx.fillText(`÷ ${pr}`, bx + btnW / 2, curY + 19);
+            if (!isPreview) this.addHit({ x: bx, y: curY, w: btnW, h: 38, onClick: onTap });
           }
         });
 
@@ -4249,13 +4263,13 @@ async function sendRemoteHintToSelectedStudent() {
         rrect(ctx, area.x, curY, area.w, boxH, 14);
         ctx.clip();
         const bgGrad = ctx.createLinearGradient(0, curY, 0, curY + boxH);
-        bgGrad.addColorStop(0, '#f0fdf4');
-        bgGrad.addColorStop(1, '#dcfce7');
+        bgGrad.addColorStop(0, '#f7fcf9');
+        bgGrad.addColorStop(1, '#eaf6ef');
         ctx.fillStyle = bgGrad;
         ctx.fillRect(area.x, curY, area.w, boxH);
 
-        // Soft hill ground at bottom
-        ctx.fillStyle = '#86efac';
+        // Soft muted editorial sage hill ground at bottom
+        ctx.fillStyle = '#b7dec8';
         ctx.beginPath();
         ctx.ellipse(area.x + area.w / 2, curY + boxH + 14, area.w * 0.65, 44, 0, 0, Math.PI * 2);
         ctx.fill();
@@ -4280,14 +4294,14 @@ async function sendRemoteHintToSelectedStudent() {
           ctx.quadraticCurveTo(boxCenterX, (rootY + leafY) / 2, lx, leafY - leafR);
           ctx.stroke();
 
-          // Cute green sprout leaf on branch
-          ctx.fillStyle = '#22c55e';
+          // Editorial sage sprout leaf on branch
+          ctx.fillStyle = P.sage;
           ctx.beginPath();
           ctx.ellipse((boxCenterX + lx) / 2 + (lx >= boxCenterX ? 8 : -8), (rootY + leafY) / 2, 7, 3.5, lx >= boxCenterX ? 0.5 : -0.5, 0, Math.PI * 2);
           ctx.fill();
 
           const isPrimeNode = primeFactors(lv).length === 1;
-          ctx.fillStyle = isPrimeNode ? '#10b981' : '#fef3c7';
+          ctx.fillStyle = isPrimeNode ? P.emerald : '#fef3c7';
           ctx.strokeStyle = isPrimeNode ? '#047857' : '#d97706';
           ctx.lineWidth = 2.4;
           ctx.beginPath(); ctx.arc(lx, leafY, leafR, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
@@ -4302,20 +4316,17 @@ async function sendRemoteHintToSelectedStudent() {
         ctx.fillStyle = '#fef3c7'; ctx.font = `800 ${rbFontPx(ctx, 18)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
         ctx.fillText(String(targetN), boxCenterX, rootY);
 
-        // Status pill
-        fillStrokeBox(ctx, area.x + 14, curY + boxH - 38, area.w - 28, 28, 8, 'rgba(255,255,255,0.9)', P.emeraldBorder, 1.1);
-        ctx.fillStyle = compositeIdx === -1 ? '#065f46' : P.sub;
-        ctx.font = `700 ${rbFontPx(ctx, 12)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        ctx.fillText(
-          compositeIdx === -1
+        // Editorial slim caption bar
+        drawCaptionStrip(ctx, { x: area.x + 12, w: area.w - 24 }, curY + boxH - 40, 30, {
+          accent: compositeIdx === -1 ? P.emerald : P.primary,
+          color: compositeIdx === -1 ? '#065f46' : P.sub,
+          text: compositeIdx === -1
             ? '모든 가지가 소수 열매로 분해되었습니다! 거듭제곱 꼴로 우측에 입력해 보세요.'
-            : `분해할 봉오리(${activeVal})를 나눌 소수 버튼(÷2, ÷3, ÷5, ÷7)을 클릭하세요.`,
-          boxCenterX,
-          curY + boxH - 24
-        );
+            : `분해할 봉오리(${activeVal})를 나눌 소수 버튼(÷2, ÷3, ÷5, ÷7)을 클릭하세요.`
+        }, isPreview);
         ctx.restore();
         rrect(ctx, area.x, curY, area.w, boxH, 14);
-        ctx.strokeStyle = P.emeraldBorder; ctx.lineWidth = 1.4; ctx.stroke();
+        ctx.strokeStyle = P.sageBorder; ctx.lineWidth = 1.25; ctx.stroke();
         return;
       }
 
@@ -4387,8 +4398,8 @@ async function sendRemoteHintToSelectedStudent() {
         const totalOptions = Math.floor((p.max - p.min) / step) + 1;
         if (totalOptions <= 11) {
           // Direct clickable tile bank (e.g., 1..9, 1..11, 11..110 by 11)
-          fillStrokeBox(ctx, area.x, curY, area.w, 72, 11, P.primarySoft, P.primaryBorder, 1.2);
-          ctx.fillStyle = P.primaryDark; ctx.font = `800 ${rbFontPx(ctx, 12.5)}px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+          drawStageCard(ctx, area.x, curY, area.w, 72, { r: 11, bg: P.primarySoft, border: P.primaryBorder, shadow: false });
+          ctx.fillStyle = P.primaryDark; ctx.font = `800 ${rbFontPx(ctx, 12)}px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
           ctx.fillText(`${p.label} 후보 타일을 직접 클릭해 대입해 보세요`, area.x + 12, curY + 8);
           const tw = Math.floor((area.w - 24 - (totalOptions - 1) * 4) / totalOptions);
           for (let i = 0; i < totalOptions; i++) {
@@ -4396,40 +4407,57 @@ async function sendRemoteHintToSelectedStudent() {
             const tx = area.x + 12 + i * (tw + 4);
             const ty = curY + 30;
             const act = v === pVal;
-            fillStrokeBox(ctx, tx, ty, tw, 32, 7, act ? P.primary : '#ffffff', act ? P.primaryDark : P.border, act ? 1.8 : 1.1);
-            ctx.fillStyle = act ? '#ffffff' : P.ink;
-            ctx.font = `800 ${rbFontPx(ctx, tw < 32 ? 11.5 : 13)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-            ctx.fillText(String(v), tx + tw / 2, ty + 16);
-            if (!isPreview) {
-              this.addHit({ x: tx, y: ty, w: tw, h: 32, onClick: () => applyVal(v) });
+            if (window.RB_GFX && window.RB_GFX.UI) {
+              window.RB_GFX.UI.drawBtn(this, ctx, tx, ty, tw, 32, String(v), {
+                active: act, r: 7, size: tw < 32 ? 10.6 : 11.8, weight: '800', role: `param_tile_${v}`,
+                onClick: () => applyVal(v)
+              }, isPreview);
+            } else {
+              fillStrokeBox(ctx, tx, ty, tw, 32, 7, act ? P.primary : '#ffffff', act ? P.primaryDark : P.border, act ? 1.8 : 1.1);
+              ctx.fillStyle = act ? '#ffffff' : P.ink;
+              ctx.font = `800 ${rbFontPx(ctx, tw < 32 ? 11.5 : 13)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+              ctx.fillText(String(v), tx + tw / 2, ty + 16);
+              if (!isPreview) this.addHit({ x: tx, y: ty, w: tw, h: 32, onClick: () => applyVal(v) });
             }
           }
           curY += 80;
         } else {
-          // Direct Mechanical Number Dial Stepper (NO SLIDER!)
+          // Direct Mechanical Number Dial Stepper (Editorial frosted cobalt readout, ZERO dark LED!)
           const bigStep = step * 5;
-          fillStrokeBox(ctx, area.x, curY, area.w, 60, 11, P.primarySoft, P.primaryBorder, 1.2);
-          ctx.fillStyle = P.primaryDark; ctx.font = `800 ${rbFontPx(ctx, 13)}px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+          drawStageCard(ctx, area.x, curY, area.w, 60, { r: 11, bg: '#ffffff', border: P.primaryBorder, shadow: false });
+          ctx.fillStyle = P.primaryDark; ctx.font = `800 ${rbFontPx(ctx, 12.5)}px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
           ctx.fillText(`${p.label}`, area.x + 14, curY + 30);
 
           const dialBtns = [
-            { lbl: `−${bigStep}`, d: -bigStep },
-            { lbl: `−${step}`, d: -step },
+            { lbl: `−${bigStep}`, d: -bigStep, role: 'dial_big_dec' },
+            { lbl: `−${step}`, d: -step, role: 'dial_dec' },
             { lbl: `${pVal}`, d: 0, isDisp: true },
-            { lbl: `+${step}`, d: step },
-            { lbl: `+${bigStep}`, d: bigStep }
+            { lbl: `+${step}`, d: step, role: 'dial_inc' },
+            { lbl: `+${bigStep}`, d: bigStep, role: 'dial_big_inc' }
           ];
           const bw = 48, gap = 6;
           const totalW = bw * 4 + 62 + gap * 4;
           let dx = area.x + area.w - totalW - 12;
           dialBtns.forEach((b) => {
             const w = b.isDisp ? 62 : bw;
-            fillStrokeBox(ctx, dx, curY + 13, w, 34, 8, b.isDisp ? '#0f172a' : '#ffffff', b.isDisp ? P.primary : P.primaryBorder, 1.4);
-            ctx.fillStyle = b.isDisp ? '#fde047' : P.primaryDark;
-            ctx.font = `800 ${rbFontPx(ctx, b.isDisp ? 16 : 13)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-            ctx.fillText(b.lbl, dx + w / 2, curY + 30);
-            if (!isPreview && !b.isDisp) {
-              this.addHit({ x: dx, y: curY + 13, w, h: 34, onClick: () => applyVal(pVal + b.d) });
+            if (b.isDisp) {
+              fillStrokeBox(ctx, dx, curY + 13, w, 34, 8, P.primarySoft, P.primaryBorder, 1.4);
+              if (window.RB_GFX && window.RB_GFX.MathText) {
+                window.RB_GFX.MathText.draw(ctx, dx + w / 2, curY + 30, b.lbl, { size: 15, weight: '800', color: P.primaryDark, align: 'center' });
+              } else {
+                ctx.fillStyle = P.primaryDark; ctx.font = `800 ${rbFontPx(ctx, 15)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+                ctx.fillText(b.lbl, dx + w / 2, curY + 30);
+              }
+            } else if (window.RB_GFX && window.RB_GFX.UI) {
+              window.RB_GFX.UI.drawBtn(this, ctx, dx, curY + 13, w, 34, b.lbl, {
+                r: 8, size: 12, weight: '800', color: P.primaryDark, border: P.primaryBorder, role: b.role,
+                onClick: () => applyVal(pVal + b.d)
+              }, isPreview);
+            } else {
+              fillStrokeBox(ctx, dx, curY + 13, w, 34, 8, '#ffffff', P.primaryBorder, 1.4);
+              ctx.fillStyle = P.primaryDark; ctx.font = `800 ${rbFontPx(ctx, 13)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+              ctx.fillText(b.lbl, dx + w / 2, curY + 30);
+              if (!isPreview) this.addHit({ x: dx, y: curY + 13, w, h: 34, onClick: () => applyVal(pVal + b.d) });
             }
             dx += w + gap;
           });
@@ -4444,7 +4472,7 @@ async function sendRemoteHintToSelectedStudent() {
       const g = gcd(curNum, curDen);
 
       const panelH = Math.max(170, area.y + area.h - curY);
-      fillStrokeBox(ctx, area.x, curY, area.w, panelH, 12, '#ffffff', P.border, 1.3);
+      drawStageCard(ctx, area.x, curY, area.w, panelH, { r: 12, bg: '#ffffff' });
 
       // Left: Tactile Fraction Card
       const fracX = area.x + Math.min(96, area.w * 0.22);
@@ -4469,37 +4497,46 @@ async function sendRemoteHintToSelectedStudent() {
         const bx = rightX + i * (bw + 5);
         const by = curY + 36;
         const ok = (Math.abs(curNum) % d === 0 && Math.abs(curDen) % d === 0);
-        fillStrokeBox(ctx, bx, by, bw, 32, 8, ok ? P.primary : '#ffffff', ok ? P.primaryDark : P.border, 1.2);
-        ctx.fillStyle = ok ? '#ffffff' : P.muted;
-        ctx.font = `700 ${rbFontPx(ctx, 12.5)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        ctx.fillText(`÷${d}`, bx + bw / 2, by + 16);
-        if (!isPreview) {
-          this.addHit({
-            x: bx, y: by, w: bw, h: 32,
-            onClick: () => {
-              if (Math.abs(st.num) % d === 0 && Math.abs(st.den) % d === 0) {
-                st.num = st.num / d;
-                st.den = st.den / d;
-                st.divSteps.push(d);
-                this.setReadout(`÷${d} 약분 → ${st.num}/${st.den}`);
-              } else {
-                this.setReadout(`${d}는 분자·분모의 공약수가 아닙니다.`);
-              }
-            }
-          });
+        const onDiv = () => {
+          if (Math.abs(st.num) % d === 0 && Math.abs(st.den) % d === 0) {
+            st.num = st.num / d;
+            st.den = st.den / d;
+            st.divSteps.push(d);
+            this.setReadout(`÷${d} 약분 → ${st.num}/${st.den}`);
+          } else {
+            this.setReadout(`${d}는 분자·분모의 공약수가 아닙니다.`);
+          }
+        };
+        if (window.RB_GFX && window.RB_GFX.UI) {
+          window.RB_GFX.UI.drawBtn(this, ctx, bx, by, bw, 32, `÷${d}`, {
+            active: ok, r: 8, size: 11.8, weight: '700', role: `red_div_${d}`,
+            color: ok ? '#ffffff' : P.muted, onClick: onDiv
+          }, isPreview);
+        } else {
+          fillStrokeBox(ctx, bx, by, bw, 32, 8, ok ? P.primary : '#ffffff', ok ? P.primaryDark : P.border, 1.2);
+          ctx.fillStyle = ok ? '#ffffff' : P.muted;
+          ctx.font = `700 ${rbFontPx(ctx, 12.5)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.fillText(`÷${d}`, bx + bw / 2, by + 16);
+          if (!isPreview) this.addHit({ x: bx, y: by, w: bw, h: 32, onClick: onDiv });
         }
       });
 
       // 2) On-demand Denominator Prime Factorization (neutral colors until student clicks inspect -> zero spoiler!)
       const pfBtnY = curY + 82;
-      fillStrokeBox(ctx, rightX, pfBtnY, Math.min(188, rightW), 28, 7, st.showPrimeFactors ? P.skySoft : '#ffffff', P.sky, 1.2);
-      ctx.fillStyle = P.sky; ctx.font = `700 ${rbFontPx(ctx, 12)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText(st.showPrimeFactors ? `분모 ${curDen} 소인수분해 숨기기` : `2) 분모 ${curDen} 소인수분해 확인`, rightX + Math.min(188, rightW) / 2, pfBtnY + 14);
-      if (!isPreview) {
-        this.addHit({
-          x: rightX, y: pfBtnY, w: Math.min(188, rightW), h: 28,
+      const pfBtnW = Math.min(198, rightW);
+      const pfLabel = st.showPrimeFactors ? `분모 ${curDen} 소인수분해 숨기기` : `2) 분모 ${curDen} 소인수분해 확인`;
+      if (window.RB_GFX && window.RB_GFX.UI) {
+        window.RB_GFX.UI.drawBtn(this, ctx, rightX, pfBtnY, pfBtnW, 29, pfLabel, {
+          r: 8, size: 11.2, weight: '700', role: 'toggle_pf',
+          bg: st.showPrimeFactors ? P.skySoft : '#ffffff',
+          border: P.sky, color: P.sky,
           onClick: () => { st.showPrimeFactors = !st.showPrimeFactors; }
-        });
+        }, isPreview);
+      } else {
+        fillStrokeBox(ctx, rightX, pfBtnY, pfBtnW, 28, 7, st.showPrimeFactors ? P.skySoft : '#ffffff', P.sky, 1.2);
+        ctx.fillStyle = P.sky; ctx.font = `700 ${rbFontPx(ctx, 12)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(pfLabel, rightX + pfBtnW / 2, pfBtnY + 14);
+        if (!isPreview) this.addHit({ x: rightX, y: pfBtnY, w: pfBtnW, h: 28, onClick: () => { st.showPrimeFactors = !st.showPrimeFactors; } });
       }
 
       if (st.showPrimeFactors) {
@@ -4630,9 +4667,12 @@ async function sendRemoteHintToSelectedStudent() {
       const zoneH = Math.max(165, area.h - cardTrayH - 18);
       const zoneW = Math.floor((area.w - (zones.length - 1) * 10) / zones.length);
 
-      fillStrokeBox(ctx, area.x, area.y, area.w, cardTrayH, 12, P.subtle, P.borderLight, 1.2);
-      ctx.fillStyle = P.sub; ctx.font = `700 ${rbFontPx(ctx, 12)}px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+      drawStageCard(ctx, area.x, area.y, area.w, cardTrayH, { r: 12, bg: P.subtle, border: P.borderLight, shadow: false });
+      ctx.fillStyle = P.sub; ctx.font = `700 ${rbFontPx(ctx, 11.8)}px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
       ctx.fillText('수 카드를 직접 잡아 아래 분류 바구니에 끌어다 놓으세요.', area.x + 12, area.y + 8);
+      if (window.RB_GFX && window.RB_GFX.UI && area.w >= 430) {
+        window.RB_GFX.UI.drawDragPill(ctx, area.x + area.w - 50, area.y + 15, '카드 드래그', { size: 9.2, h: 20 });
+      }
 
       const cards = st.cards || [];
       const zoneRects = zones.map((z, i) => {
@@ -4687,45 +4727,50 @@ async function sendRemoteHintToSelectedStudent() {
       let curY = area.y;
 
       if (isSoccer) {
-        // Vibrant Mini Soccer Stadium Pitch + Jersey Selector Banner (교과서 p.12)
+        // Editorial Muted Sage Soccer Pitch + Frosted Jersey Selector Banner (교과서 p.12)
         const pitchH = 92;
         ctx.save();
         rrect(ctx, area.x, curY, area.w, pitchH, 12);
         ctx.clip();
-        ctx.fillStyle = '#16a34a';
+        ctx.fillStyle = '#3c8c65';
         ctx.fillRect(area.x, curY, area.w, pitchH);
-        ctx.fillStyle = '#22c55e';
+        ctx.fillStyle = '#469a70';
         for (let sx = area.x; sx < area.x + area.w; sx += 34) ctx.fillRect(sx, curY, 17, pitchH);
         // Pitch chalk lines & center circle
-        ctx.strokeStyle = 'rgba(255,255,255,0.75)'; ctx.lineWidth = 1.8;
+        ctx.strokeStyle = 'rgba(255,255,255,0.68)'; ctx.lineWidth = 1.6;
         ctx.strokeRect(area.x + 8, curY + 8, area.w - 16, pitchH - 16);
         ctx.beginPath(); ctx.arc(area.x + area.w / 2, curY + pitchH / 2, 18, 0, Math.PI * 2); ctx.stroke();
 
-        // 4 Interactive Jersey Cards (S, P, K, L) directly on the pitch
-        const jerseyColors = ['#ef4444', '#2563eb', '#f59e0b', '#7c3aed'];
+        // 4 Interactive Frosted Jersey Cards (S, P, K, L) directly on the pitch
+        const jerseyColors = ['#e11d48', '#2563eb', '#d97706', '#6d28d9'];
         const pw = Math.floor((area.w - 54) / 4);
         items.forEach((it, idx) => {
           const px = area.x + 14 + idx * (pw + 8);
           const py = curY + 14;
           const act = idx === (st.selectedIdx || 0);
-          fillStrokeBox(ctx, px, py, pw, 64, 10, act ? '#0f172a' : 'rgba(15,23,42,0.78)', act ? '#fde047' : 'rgba(255,255,255,0.5)', act ? 2.4 : 1.2);
+          ctx.save();
+          ctx.shadowColor = 'rgba(15, 23, 42, 0.14)';
+          ctx.shadowBlur = act ? 10 : 5;
+          ctx.shadowOffsetY = act ? 3 : 1.5;
+          fillStrokeBox(ctx, px, py, pw, 64, 10, act ? '#ffffff' : 'rgba(255,255,255,0.95)', act ? P.primary : 'rgba(255,255,255,0.75)', act ? 2.4 : 1.15);
+          ctx.restore();
           // Jersey badge circle
           ctx.fillStyle = jerseyColors[idx % 4];
           ctx.beginPath(); ctx.arc(px + pw / 2, py + 21, 13, 0, Math.PI * 2); ctx.fill();
-          ctx.fillStyle = '#ffffff'; ctx.font = `800 ${rbFontPx(ctx, 13)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.fillStyle = '#ffffff'; ctx.font = `800 ${rbFontPx(ctx, 12.5)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
           ctx.fillText(it.chipLabel.split(':')[0], px + pw / 2, py + 21);
-          ctx.fillStyle = act ? '#fde047' : '#e2e8f0'; ctx.font = `700 ${rbFontPx(ctx, 11.5)}px ${FONT}`;
+          ctx.fillStyle = act ? P.primaryDark : P.sub; ctx.font = `${act ? 800 : 700} ${rbFontPx(ctx, 11.5)}px ${FONT}`;
           ctx.fillText(it.chipLabel.split(':')[1] || '', px + pw / 2, py + 48);
           if (!isPreview) {
             this.addHit({
-              x: px, y: py, w: pw, h: 64,
+              x: px, y: py, w: pw, h: 64, role: `soccer_jersey_${idx}`,
               onClick: () => { st.selectedIdx = idx; st.divSteps = 0; this.setReadout(`축구 선수 ${it.chipLabel} 선택`); }
             });
           }
         });
         ctx.restore();
         rrect(ctx, area.x, curY, area.w, pitchH, 12);
-        ctx.strokeStyle = '#15803d'; ctx.lineWidth = 1.4; ctx.stroke();
+        ctx.strokeStyle = '#2e6e4f'; ctx.lineWidth = 1.25; ctx.stroke();
         curY += pitchH + 10;
       } else {
         curY = this.drawTabChips(ctx, area.x, curY, area.w, items, st.selectedIdx || 0, (i) => {
@@ -4738,36 +4783,39 @@ async function sendRemoteHintToSelectedStudent() {
       const exp = expandFraction(cur.num, cur.den, 12);
       const shown = Math.min(st.divSteps || 0, exp.digits.length);
 
-      // Action buttons (keep exact 158x36 size for QA & ergonomics)
+      // Action buttons (keep exact 158x36 and 110x36 size for QA & ergonomics)
       const b1W = 158, b2W = 110;
-      fillStrokeBox(ctx, area.x, curY, b1W, 36, 9, P.primary, P.primaryDark, 1.4);
-      ctx.fillStyle = '#ffffff'; ctx.font = `700 ${rbFontPx(ctx, 13.5)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText('한 자리 더 나누기 +', area.x + b1W / 2, curY + 18);
-
-      fillStrokeBox(ctx, area.x + b1W + 8, curY, b2W, 36, 9, '#ffffff', P.border, 1.2);
-      ctx.fillStyle = P.sub; ctx.font = `700 ${rbFontPx(ctx, 13)}px ${FONT}`;
-      ctx.fillText('나눗셈 초기화', area.x + b1W + 8 + b2W / 2, curY + 18);
-
-      if (!isPreview) {
-        this.addHit({
-          x: area.x, y: curY, w: b1W, h: 36,
-          onClick: () => {
-            if (st.divSteps < exp.digits.length) st.divSteps++;
-            const built = `${exp.sign}${exp.intPart}${st.divSteps > 0 ? '.' + exp.digits.slice(0, st.divSteps).join('') : ''}`;
-            this.setReadout(`${formatMinus(cur.num)} ÷ ${cur.den} = ${formatMinus(built)}${(!exp.terminates && st.divSteps >= exp.digits.length) ? '...' : ''}`);
-          }
-        });
-        this.addHit({
-          x: area.x + b1W + 8, y: curY, w: b2W, h: 36,
-          onClick: () => { st.divSteps = 0; this.setReadout('나눗셈 단계를 초기화했습니다.'); }
-        });
+      const onStepDiv = () => {
+        if (st.divSteps < exp.digits.length) st.divSteps++;
+        const built = `${exp.sign}${exp.intPart}${st.divSteps > 0 ? '.' + exp.digits.slice(0, st.divSteps).join('') : ''}`;
+        this.setReadout(`${formatMinus(cur.num)} ÷ ${cur.den} = ${formatMinus(built)}${(!exp.terminates && st.divSteps >= exp.digits.length) ? '...' : ''}`);
+      };
+      const onResetDiv = () => { st.divSteps = 0; this.setReadout('나눗셈 단계를 초기화했습니다.'); };
+      if (window.RB_GFX && window.RB_GFX.UI) {
+        window.RB_GFX.UI.drawBtn(this, ctx, area.x, curY, b1W, 36, '한 자리 더 나누기 +', {
+          active: true, r: 9, size: 12.2, weight: '700', role: 'div_step_add', onClick: onStepDiv
+        }, isPreview);
+        window.RB_GFX.UI.drawBtn(this, ctx, area.x + b1W + 8, curY, b2W, 36, '나눗셈 초기화', {
+          r: 9, size: 12, weight: '700', color: P.sub, role: 'div_step_reset', onClick: onResetDiv
+        }, isPreview);
+      } else {
+        fillStrokeBox(ctx, area.x, curY, b1W, 36, 9, P.primary, P.primaryDark, 1.4);
+        ctx.fillStyle = '#ffffff'; ctx.font = `700 ${rbFontPx(ctx, 13.5)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText('한 자리 더 나누기 +', area.x + b1W / 2, curY + 18);
+        fillStrokeBox(ctx, area.x + b1W + 8, curY, b2W, 36, 9, '#ffffff', P.border, 1.2);
+        ctx.fillStyle = P.sub; ctx.font = `700 ${rbFontPx(ctx, 13)}px ${FONT}`;
+        ctx.fillText('나눗셈 초기화', area.x + b1W + 8 + b2W / 2, curY + 18);
+        if (!isPreview) {
+          this.addHit({ x: area.x, y: curY, w: b1W, h: 36, onClick: onStepDiv });
+          this.addHit({ x: area.x + b1W + 8, y: curY, w: b2W, h: 36, onClick: onResetDiv });
+        }
       }
 
       curY += 44;
       const boxH = Math.max(168, area.y + area.h - curY);
-      fillStrokeBox(ctx, area.x, curY, area.w, boxH, 12, '#ffffff', P.border, 1.3);
+      drawStageCard(ctx, area.x, curY, area.w, boxH, { r: 12, bg: '#ffffff' });
 
-      // Left: Stadium LED / Division Display
+      // Left: Frosted Editorial Division Display
       const leftW = area.w * 0.56;
       if (isSoccer) {
         VecArt.drawSoccerBall(ctx, area.x + leftW - 24, curY + 34, 12);
@@ -4779,11 +4827,11 @@ async function sendRemoteHintToSelectedStudent() {
       const decStr = shown === 0
         ? '버튼을 눌러 소수 첫째 자리부터 나누기'
         : `${exp.sign}${exp.intPart}.${exp.digits.slice(0, shown).join('')}${(!exp.terminates && shown >= exp.digits.length) ? '…' : ''}`;
-      fillStrokeBox(ctx, area.x + 14, curY + 86, leftW - 22, 54, 10, isSoccer ? '#0f172a' : P.primarySoft, isSoccer ? '#334155' : P.primaryBorder, 1.5);
-      ctx.fillStyle = shown === 0 ? (isSoccer ? '#94a3b8' : P.muted) : (isSoccer ? '#38bdf8' : P.primaryDark);
-      ctx.font = shown === 0 ? `600 12px ${FONT}` : `800 20px ${FONT}`;
+      fillStrokeBox(ctx, area.x + 14, curY + 86, leftW - 22, 54, 10, P.primarySoft, P.primaryBorder, 1.4);
+      ctx.fillStyle = shown === 0 ? P.muted : P.primaryDark;
+      ctx.font = shown === 0 ? `600 ${rbFontPx(ctx, 11.5)}px ${FONT}` : `800 ${rbFontPx(ctx, 19)}px ${FONT}`;
       ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText(formatMinus(decStr), area.x + 14 + (leftW - 22) / 2, curY + 113);
+      rbFillTextSafe(ctx, formatMinus(decStr), area.x + 14 + (leftW - 22) / 2, curY + 113, leftW - 34);
 
       // Right: Remainder Cycle Tracker with duplicate highlight
       const rx = area.x + leftW + 4;
@@ -4923,13 +4971,14 @@ async function sendRemoteHintToSelectedStudent() {
         : (activeDots.length === 1
           ? `찍은 점 위치: 소수 아래 ${activeDots[0] + 1}번째 자리 (숫자 ${digits[activeDots[0]]})`
           : `찍은 점 구간: ${activeDots[0] + 1}번째 ~ ${activeDots[1] + 1}번째 자리 (배열 ${digits.slice(activeDots[0], activeDots[1] + 1).join('')})`);
-      fillStrokeBox(ctx, area.x + 14, curY + boxH - 36, area.w - 28, 26, 7, 'rgba(255,255,255,0.9)', P.borderLight, 1);
-      ctx.fillStyle = P.sub; ctx.font = `700 ${rbFontPx(ctx, 12)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText(spanTxt, area.x + area.w / 2, curY + boxH - 23);
+      drawCaptionStrip(ctx, { x: area.x + 12, w: area.w - 24 }, curY + boxH - 38, 28, {
+        accent: activeDots.length > 0 ? P.rose : P.amber,
+        text: spanTxt
+      }, isPreview);
 
       ctx.restore();
       rrect(ctx, area.x, curY, area.w, boxH, 14);
-      ctx.strokeStyle = P.amberBorder; ctx.lineWidth = 1.4; ctx.stroke();
+      ctx.strokeStyle = P.amberBorder; ctx.lineWidth = 1.25; ctx.stroke();
     },
 
     // =====================================================================
@@ -5001,18 +5050,23 @@ async function sendRemoteHintToSelectedStudent() {
 
       // Direct Draggable Vertical Peel Curtain Handle right over the digit grid!
       const curtainX = startX + 8 + places * (cellW + 4) - 2;
-      ctx.strokeStyle = P.primary; ctx.lineWidth = 3;
+      ctx.strokeStyle = P.primary; ctx.lineWidth = 2.6;
       ctx.beginPath(); ctx.moveTo(curtainX, tableTop - 4); ctx.lineTo(curtainX, tableTop + totalGridH + 4); ctx.stroke();
 
-      fillStrokeBox(ctx, curtainX - 13, tableTop + totalGridH / 2 - 18, 26, 36, 8, P.primary, '#ffffff', 2);
-      ctx.fillStyle = '#ffffff'; ctx.font = `800 ${rbFontPx(ctx, 12)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText('⇄', curtainX, tableTop + totalGridH / 2);
+      if (window.RB_GFX && window.RB_GFX.UI) {
+        window.RB_GFX.UI.drawDragHandle(this, ctx, curtainX, tableTop + totalGridH / 2, {
+          color: P.primary, r: 12, label: '⇄', fontSize: 10.5, role: 'decimal_curtain'
+        }, isPreview);
+      } else {
+        fillStrokeBox(ctx, curtainX - 13, tableTop + totalGridH / 2 - 18, 26, 36, 8, P.primary, '#ffffff', 2);
+        ctx.fillStyle = '#ffffff'; ctx.font = `800 ${rbFontPx(ctx, 12)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText('⇄', curtainX, tableTop + totalGridH / 2);
+      }
 
       if (!isPreview) {
         const minX = startX + 8;
-        const maxX = startX + 8 + 7 * (cellW + 4);
         this.addHit({
-          x: curtainX - 18, y: tableTop, w: 36, h: totalGridH, draggable: true, cx: curtainX, cy: tableTop + totalGridH / 2,
+          x: curtainX - 18, y: tableTop, w: 36, h: totalGridH, draggable: true, role: 'decimal_curtain', cx: curtainX, cy: tableTop + totalGridH / 2,
           onDrag: (mx) => {
             const idx = Math.round((mx - minX) / (cellW + 4));
             st.places = Math.max(1, Math.min(7, idx));
@@ -5038,28 +5092,35 @@ async function sendRemoteHintToSelectedStudent() {
         { label: `+1주기(${cycle.length})`, delta: cycle.length },
         { label: '처음(1)', reset: true }
       ];
-      const bw = Math.min(92, Math.floor((area.w - 24) / 4));
+      const bw = Math.min(96, Math.floor((area.w - 24) / 4));
       const bx0 = area.x + (area.w - (bw * 4 + 18)) / 2;
       btns.forEach((b, i) => {
         const bx = bx0 + i * (bw + 6);
-        fillStrokeBox(ctx, bx, area.y, bw, 34, 9, i === 1 || i === 2 ? P.primarySoft : '#ffffff', i === 1 || i === 2 ? P.primary : P.border, 1.3);
-        ctx.fillStyle = i === 1 || i === 2 ? P.primaryDark : P.ink;
-        ctx.font = `800 ${rbFontPx(ctx, 12)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        ctx.fillText(b.label, bx + bw / 2, area.y + 17);
-        if (!isPreview) {
-          this.addHit({
-            x: bx, y: area.y, w: bw, h: 34,
-            onClick: () => {
-              st.n = b.reset ? 1 : Math.max(1, Math.min(exploreMax, (st.n || 1) + b.delta));
-              this.setReadout(`소수점 아래 ${st.n}번째 자리 (규칙 탐색 구간 1~${exploreMax})`);
-            }
-          });
+        const isPrimary = (i === 1 || i === 2);
+        const onTap = () => {
+          st.n = b.reset ? 1 : Math.max(1, Math.min(exploreMax, (st.n || 1) + b.delta));
+          this.setReadout(`소수점 아래 ${st.n}번째 자리 (규칙 탐색 구간 1~${exploreMax})`);
+        };
+        if (window.RB_GFX && window.RB_GFX.UI) {
+          window.RB_GFX.UI.drawBtn(this, ctx, bx, area.y, bw, 34, b.label, {
+            r: 9, size: 11.4, weight: '700', role: `cycle_btn_${i}`,
+            bg: isPrimary ? P.primarySoft : '#ffffff',
+            border: isPrimary ? P.primary : P.border,
+            color: isPrimary ? P.primaryDark : P.ink,
+            onClick: onTap
+          }, isPreview);
+        } else {
+          fillStrokeBox(ctx, bx, area.y, bw, 34, 9, isPrimary ? P.primarySoft : '#ffffff', isPrimary ? P.primary : P.border, 1.3);
+          ctx.fillStyle = isPrimary ? P.primaryDark : P.ink;
+          ctx.font = `800 ${rbFontPx(ctx, 12)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.fillText(b.label, bx + bw / 2, area.y + 17);
+          if (!isPreview) this.addHit({ x: bx, y: area.y, w: bw, h: 34, onClick: onTap });
         }
       });
 
       const boxY = area.y + 44;
       const boxH = Math.max(210, area.h - 48);
-      fillStrokeBox(ctx, area.x, boxY, area.w, boxH, 14, '#f8fafc', P.border, 1.3);
+      drawStageCard(ctx, area.x, boxY, area.w, boxH, { r: 14, bg: '#ffffff', dots: true });
 
       const cx = area.x + area.w / 2;
       const cy = boxY + boxH * 0.48;
@@ -5132,12 +5193,10 @@ async function sendRemoteHintToSelectedStudent() {
       ctx.fillStyle = P.primaryDark; ctx.font = `800 ${rbFontPx(ctx, 18)}px ${FONT}`;
       ctx.fillText(curDigit, cx, cy + 10);
 
-      ctx.fillStyle = P.sub; ctx.font = `700 ${rbFontPx(ctx, 11.5)}px ${FONT}`;
-      ctx.fillText(
-        `주기 ${cycle.length}의 규칙을 발견해 소수점 아래 ${targetN}번째 자리를 직접 추론해 보세요!`,
-        cx,
-        boxY + boxH - 16
-      );
+      drawCaptionStrip(ctx, { x: area.x + 12, w: area.w - 24 }, boxY + boxH - 36, 28, {
+        accent: P.primary,
+        text: `주기 ${cycle.length}의 규칙을 발견해 소수점 아래 ${targetN}번째 자리를 직접 추론해 보세요!`
+      }, isPreview);
     },
 
     // =====================================================================
@@ -5182,10 +5241,17 @@ async function sendRemoteHintToSelectedStudent() {
         numCands.forEach((nv, i) => {
           const bx = area.x + 76 + i * 54, by = curY + 32;
           const act = st.pickedNum === nv;
-          fillStrokeBox(ctx, bx, by, 48, 28, 7, act ? P.primary : '#ffffff', act ? P.primaryDark : P.border, 1.3);
-          ctx.fillStyle = act ? '#ffffff' : P.ink; ctx.font = `800 ${rbFontPx(ctx, 13)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-          ctx.fillText(String(nv), bx + 24, by + 14);
-          if (!isPreview) this.addHit({ x: bx, y: by, w: 48, h: 28, onClick: () => { st.pickedNum = nv; this.setReadout(`분자 후보 ${nv} 선택`); } });
+          if (window.RB_GFX && window.RB_GFX.UI) {
+            window.RB_GFX.UI.drawBtn(this, ctx, bx, by, 48, 28, String(nv), {
+              active: act, r: 7, size: 12, weight: '800', role: `cand_num_${nv}`,
+              onClick: () => { st.pickedNum = nv; this.setReadout(`분자 후보 ${nv} 선택`); }
+            }, isPreview);
+          } else {
+            fillStrokeBox(ctx, bx, by, 48, 28, 7, act ? P.primary : '#ffffff', act ? P.primaryDark : P.border, 1.3);
+            ctx.fillStyle = act ? '#ffffff' : P.ink; ctx.font = `800 ${rbFontPx(ctx, 13)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+            ctx.fillText(String(nv), bx + 24, by + 14);
+            if (!isPreview) this.addHit({ x: bx, y: by, w: 48, h: 28, onClick: () => { st.pickedNum = nv; this.setReadout(`분자 후보 ${nv} 선택`); } });
+          }
         });
 
         ctx.fillStyle = P.muted; ctx.font = `700 ${rbFontPx(ctx, 11.5)}px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
@@ -5193,10 +5259,18 @@ async function sendRemoteHintToSelectedStudent() {
         denCands.forEach((dv, i) => {
           const bx = area.x + 76 + i * 54, by = curY + 70;
           const act = st.pickedDen === dv;
-          fillStrokeBox(ctx, bx, by, 48, 28, 7, act ? P.emerald : '#ffffff', act ? '#047857' : P.border, 1.3);
-          ctx.fillStyle = act ? '#ffffff' : P.ink; ctx.font = `800 ${rbFontPx(ctx, 13)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-          ctx.fillText(String(dv), bx + 24, by + 14);
-          if (!isPreview) this.addHit({ x: bx, y: by, w: 48, h: 28, onClick: () => { st.pickedDen = dv; this.setReadout(`분모 후보 ${dv} 선택`); } });
+          if (window.RB_GFX && window.RB_GFX.UI) {
+            window.RB_GFX.UI.drawBtn(this, ctx, bx, by, 48, 28, String(dv), {
+              active: act, r: 7, size: 12, weight: '800', role: `cand_den_${dv}`,
+              bg: act ? P.emerald : '#ffffff', border: act ? '#047857' : P.border, color: act ? '#ffffff' : P.ink,
+              onClick: () => { st.pickedDen = dv; this.setReadout(`분모 후보 ${dv} 선택`); }
+            }, isPreview);
+          } else {
+            fillStrokeBox(ctx, bx, by, 48, 28, 7, act ? P.emerald : '#ffffff', act ? '#047857' : P.border, 1.3);
+            ctx.fillStyle = act ? '#ffffff' : P.ink; ctx.font = `800 ${rbFontPx(ctx, 13)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+            ctx.fillText(String(dv), bx + 24, by + 14);
+            if (!isPreview) this.addHit({ x: bx, y: by, w: 48, h: 28, onClick: () => { st.pickedDen = dv; this.setReadout(`분모 후보 ${dv} 선택`); } });
+          }
         });
 
         // Assembled fraction slot card on right
@@ -5222,9 +5296,9 @@ async function sendRemoteHintToSelectedStudent() {
 
       curY += 6;
       const boxH = Math.max(140, area.y + area.h - curY);
-      fillStrokeBox(ctx, area.x, curY, area.w, boxH, 12, '#0f172a', '#334155', 1.6);
-      ctx.fillStyle = '#e2e8f0'; ctx.font = `700 ${rbFontPx(ctx, 12.2)}px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
-      ctx.fillText('순환소수 조합 다이얼 (각 바퀴를 클릭해 숫자를 돌리세요)', area.x + 14, curY + 14);
+      drawStageCard(ctx, area.x, curY, area.w, boxH, { r: 14, bg: '#f8fafc', border: P.primaryBorder, dots: true });
+      ctx.fillStyle = P.primaryDark; ctx.font = `700 ${rbFontPx(ctx, 11.8)}px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+      ctx.fillText('순환소수 조합 다이얼 (각 바퀴를 클릭해 숫자를 돌리세요)', area.x + 14, curY + 12);
 
       const slots = [
         { label: '부호', val: st.sign || '-', toggle: () => { st.sign = st.sign === '-' ? '+' : '-'; } },
@@ -5234,22 +5308,29 @@ async function sendRemoteHintToSelectedStudent() {
       ];
       const gap = 12;
       const sw = Math.min(98, Math.floor((area.w - 36 - gap * 3) / 4));
-      const sh = Math.min(98, Math.max(70, boxH - 80));
+      const sh = Math.min(98, Math.max(70, boxH - 76));
       const sx0 = area.x + (area.w - (sw * 4 + gap * 3)) / 2;
-      const sy = curY + Math.max(42, Math.round((boxH - sh) / 2) + 10);
+      const sy = curY + Math.max(40, Math.round((boxH - sh) / 2) + 8);
       slots.forEach((sl, i) => {
         const bx = sx0 + i * (sw + gap);
-        fillStrokeBox(ctx, bx, sy, sw, sh, 12, '#1e293b', '#38bdf8', 1.8);
-        ctx.fillStyle = '#cbd5e1'; ctx.font = `700 ${rbFontPx(ctx, 11.2)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+        const role = `vault_wheel_${i}`;
+        const hov = !isPreview && window.RB_GFX && window.RB_GFX.isHovered(this, role);
+        ctx.save();
+        ctx.shadowColor = 'rgba(15, 23, 42, 0.08)';
+        ctx.shadowBlur = hov ? 10 : 6;
+        ctx.shadowOffsetY = hov ? 3 : 2;
+        fillStrokeBox(ctx, bx, sy, sw, sh, 12, hov ? P.primarySoft : '#ffffff', hov ? P.primary : P.primaryBorder, hov ? 2 : 1.5);
+        ctx.restore();
+        ctx.fillStyle = P.muted; ctx.font = `700 ${rbFontPx(ctx, 10.8)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
         ctx.fillText(sl.label, bx + sw / 2, sy + 8);
         if (sl.dot) {
-          ctx.fillStyle = '#fb7185';
+          ctx.fillStyle = P.rose;
           ctx.beginPath(); ctx.arc(bx + sw / 2, sy + sh * 0.44, 3.8, 0, Math.PI * 2); ctx.fill();
         }
-        ctx.fillStyle = '#fde047'; ctx.font = `800 ${rbFontPx(ctx, 25)}px ${FONT}`; ctx.textBaseline = 'middle';
+        ctx.fillStyle = P.primaryDark; ctx.font = `800 ${rbFontPx(ctx, 25)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
         ctx.fillText(formatMinus(sl.val), bx + sw / 2, sy + sh * 0.68);
         if (!isPreview) {
-          this.addHit({ x: bx, y: sy, w: sw, h: sh, onClick: () => { sl.toggle(); this.setReadout(`조합 중: ${st.sign}0.${st.d1}(${st.d2}${st.d3})`); } });
+          this.addHit({ x: bx, y: sy, w: sw, h: sh, role, onClick: () => { sl.toggle(); this.setReadout(`조합 중: ${st.sign}0.${st.d1}(${st.d2}${st.d3})`); } });
         }
       });
     },
@@ -5266,62 +5347,69 @@ async function sendRemoteHintToSelectedStudent() {
         { chipLabel: 'E: 5/11', num: 5, den: 11 }
       ];
 
-      // Top Basketball Arena Scoreboard + Vector Hoop & Ball Arc (교과서 p.15)
+      // Top Editorial Basketball Arena Scoreboard + Vector Hoop & Ball Arc (교과서 p.15)
       const arenaH = 92;
       ctx.save();
       rrect(ctx, area.x, area.y, area.w, arenaH, 12);
       ctx.clip();
       const courtGrad = ctx.createLinearGradient(0, area.y, 0, area.y + arenaH);
-      courtGrad.addColorStop(0, '#1e293b');
-      courtGrad.addColorStop(0.7, '#0f172a');
-      courtGrad.addColorStop(0.71, '#f59e0b');
-      courtGrad.addColorStop(1, '#d97706');
+      courtGrad.addColorStop(0, '#eef4fb');
+      courtGrad.addColorStop(0.68, '#f8fafc');
+      courtGrad.addColorStop(0.69, '#e9c391');
+      courtGrad.addColorStop(1, '#d8a567');
       ctx.fillStyle = courtGrad;
       ctx.fillRect(area.x, area.y, area.w, arenaH);
 
       // Right-side Vector Backboard, Rim, Net & Flying Basketball
       const hx = area.x + area.w - 30, hy = area.y + 34;
-      fillStrokeBox(ctx, hx - 10, hy - 22, 24, 30, 3, 'rgba(255,255,255,0.9)', '#94a3b8', 1.4);
-      ctx.strokeStyle = '#ef4444'; ctx.lineWidth = 1.4;
+      fillStrokeBox(ctx, hx - 10, hy - 22, 24, 30, 3, '#ffffff', '#94a3b8', 1.4);
+      ctx.strokeStyle = '#e11d48'; ctx.lineWidth = 1.4;
       ctx.strokeRect(hx - 4, hy - 12, 12, 10);
-      ctx.strokeStyle = '#f97316'; ctx.lineWidth = 3;
+      ctx.strokeStyle = '#ea580c'; ctx.lineWidth = 3;
       ctx.beginPath(); ctx.moveTo(hx - 14, hy + 2); ctx.lineTo(hx + 2, hy + 2); ctx.stroke();
       // Net lines
-      ctx.strokeStyle = 'rgba(255,255,255,0.85)'; ctx.lineWidth = 1;
+      ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(hx - 13, hy + 3); ctx.lineTo(hx - 10, hy + 16);
       ctx.moveTo(hx - 6, hy + 3); ctx.lineTo(hx - 6, hy + 16);
       ctx.moveTo(hx + 1, hy + 3); ctx.lineTo(hx - 2, hy + 16);
       ctx.stroke();
       // Dotted free-throw arc & basketball
-      ctx.strokeStyle = 'rgba(253, 224, 71, 0.55)'; ctx.lineWidth = 1.5; ctx.setLineDash([4, 3]);
+      ctx.strokeStyle = 'rgba(217, 119, 6, 0.55)'; ctx.lineWidth = 1.6; ctx.setLineDash([4, 3]);
       ctx.beginPath(); ctx.moveTo(hx - 66, hy + 24); ctx.quadraticCurveTo(hx - 38, hy - 24, hx - 8, hy); ctx.stroke();
       ctx.setLineDash([]);
       VecArt.drawBasketball(ctx, hx - 38, hy - 8, 9);
 
-      // 5 Clickable Free-Throw Player LED Cards
+      // 5 Clickable Editorial Frosted Free-Throw Player Cards
       const boardW = area.w - 92;
       const pw = Math.floor((boardW - 24) / 5);
       players.forEach((pl, idx) => {
         const px = area.x + 10 + idx * (pw + 4);
         const py = area.y + 12;
         const act = idx === (st.selectedIdx || 0);
-        fillStrokeBox(ctx, px, py, pw, 52, 8, act ? '#2563eb' : '#1e293b', act ? '#fde047' : '#475569', act ? 2 : 1.1);
+        const role = `bball_player_${idx}`;
+        const hov = !isPreview && window.RB_GFX && window.RB_GFX.isHovered(this, role);
+        ctx.save();
+        ctx.shadowColor = act ? 'rgba(37, 99, 235, 0.22)' : 'rgba(15, 23, 42, 0.06)';
+        ctx.shadowBlur = act ? 8 : 4;
+        ctx.shadowOffsetY = 1.5;
+        fillStrokeBox(ctx, px, py, pw, 52, 9, act ? P.primary : (hov ? '#f8fbff' : '#ffffff'), act ? P.primaryDark : (hov ? '#93c5fd' : P.border), act ? 1.8 : 1.15);
+        ctx.restore();
         const parts = pl.chipLabel.split(':');
-        ctx.fillStyle = act ? '#fde047' : '#94a3b8'; ctx.font = `800 ${rbFontPx(ctx, 11.5)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillStyle = act ? '#dbeafe' : P.muted; ctx.font = `700 ${rbFontPx(ctx, 10.8)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
         ctx.fillText(`선수 ${parts[0]}`, px + pw / 2, py + 16);
-        ctx.fillStyle = '#ffffff'; ctx.font = `800 ${rbFontPx(ctx, 12)}px ${FONT}`;
+        ctx.fillStyle = act ? '#ffffff' : P.ink; ctx.font = `800 ${rbFontPx(ctx, 12)}px ${FONT}`;
         ctx.fillText((parts[1] || '').trim(), px + pw / 2, py + 36);
         if (!isPreview) {
           this.addHit({
-            x: px, y: py, w: pw, h: 52,
+            x: px, y: py, w: pw, h: 52, role,
             onClick: () => { st.selectedIdx = idx; st.mult2 = 0; st.mult5 = 0; this.setReadout(`농구 선수 ${pl.chipLabel}`); }
           });
         }
       });
       ctx.restore();
       rrect(ctx, area.x, area.y, area.w, arenaH, 12);
-      ctx.strokeStyle = '#334155'; ctx.lineWidth = 1.4; ctx.stroke();
+      ctx.strokeStyle = P.border; ctx.lineWidth = 1.25; ctx.stroke();
 
       let curY = area.y + arenaH + 10;
       const cur = players[st.selectedIdx || 0];
@@ -5342,18 +5430,27 @@ async function sendRemoteHintToSelectedStudent() {
       let bx = area.x;
       btns.forEach((b, i) => {
         const w = i === 2 ? 78 : 124;
-        fillStrokeBox(ctx, bx, curY, w, 34, 8, i === 2 ? '#ffffff' : P.primary, i === 2 ? P.border : P.primaryDark, 1.3);
-        ctx.fillStyle = i === 2 ? P.sub : '#ffffff'; ctx.font = `700 ${rbFontPx(ctx, 13)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        ctx.fillText(b.label, bx + w / 2, curY + 17);
-        if (!isPreview) {
-          this.addHit({ x: bx, y: curY, w, h: 34, onClick: () => { b.fn(); this.setReadout(`현재 분수: ${cur.num * Math.pow(2, st.mult2 || 0) * Math.pow(5, st.mult5 || 0)}/${cur.den * Math.pow(2, st.mult2 || 0) * Math.pow(5, st.mult5 || 0)}`); } });
+        const onTap = () => {
+          b.fn();
+          this.setReadout(`현재 분수: ${cur.num * Math.pow(2, st.mult2 || 0) * Math.pow(5, st.mult5 || 0)}/${cur.den * Math.pow(2, st.mult2 || 0) * Math.pow(5, st.mult5 || 0)}`);
+        };
+        if (window.RB_GFX && window.RB_GFX.UI) {
+          window.RB_GFX.UI.drawBtn(this, ctx, bx, curY, w, 34, b.label, {
+            active: i !== 2, r: 8.5, size: 12, weight: '700', role: `pow10_btn_${i}`,
+            color: i === 2 ? P.sub : '#ffffff', onClick: onTap
+          }, isPreview);
+        } else {
+          fillStrokeBox(ctx, bx, curY, w, 34, 8, i === 2 ? '#ffffff' : P.primary, i === 2 ? P.border : P.primaryDark, 1.3);
+          ctx.fillStyle = i === 2 ? P.sub : '#ffffff'; ctx.font = `700 ${rbFontPx(ctx, 13)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.fillText(b.label, bx + w / 2, curY + 17);
+          if (!isPreview) this.addHit({ x: bx, y: curY, w, h: 34, onClick: onTap });
         }
         bx += w + 8;
       });
 
       curY += 44;
       const boxH = Math.max(158, area.y + area.h - curY);
-      fillStrokeBox(ctx, area.x, curY, area.w, boxH, 12, '#ffffff', P.border, 1.3);
+      drawStageCard(ctx, area.x, curY, area.w, boxH, { r: 12, bg: '#ffffff' });
 
       drawFraction(ctx, area.x + 74, curY + 64, newNum, newDen, 23, P.ink);
 
@@ -5389,19 +5486,17 @@ async function sendRemoteHintToSelectedStudent() {
         tx += 39;
       });
 
-      // Strictly neutral state readout (ZERO spoiler like "유한소수로 바로 나타낼 수 있습니다"!)
+      // Strictly neutral state readout via RB_GFX.UI.drawSlimCaption (ZERO spoiler!)
       const isPow10 = others.length === 0 && c2 === c5 && pairs > 0;
-      fillStrokeBox(ctx, area.x + 14, curY + boxH - 40, area.w - 28, 28, 8, P.subtle, P.borderLight, 1);
-      ctx.fillStyle = P.sub; ctx.font = `700 ${rbFontPx(ctx, 12)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText(
-        isPow10
-          ? `분모가 10^${pairs} = ${newDen} 형태로 정리되었습니다. 어떤 소수가 되는지 확인해 보세요.`
+      const supPairs = String(pairs).replace(/[0-9]/g, (d) => '⁰¹²³⁴⁵⁶⁷⁸⁹'[Number(d)]);
+      drawCaptionStrip(ctx, { x: area.x + 12, w: area.w - 24 }, curY + boxH - 40, 30, {
+        accent: isPow10 ? P.emerald : (others.length > 0 ? P.rose : P.primary),
+        text: isPow10
+          ? `분모가 10${supPairs} = ${newDen} 형태로 정리되었습니다. 어떤 소수가 되는지 확인해 보세요.`
           : (others.length > 0
             ? `현재 분모에 2, 5 이외의 소인수(${others.join(', ')})가 들어 있습니다.`
-            : '분모의 2와 5 개수를 같게 맞추도록 ×2 또는 ×5 버튼을 눌러 보세요.'),
-        area.x + area.w / 2,
-        curY + boxH - 26
-      );
+            : '분모의 2와 5 개수를 같게 맞추도록 ×2 또는 ×5 버튼을 눌러 보세요.')
+      }, isPreview);
     },
 
     // =====================================================================
@@ -5424,10 +5519,10 @@ async function sendRemoteHintToSelectedStudent() {
       rrect(ctx, area.x, ty, area.w, th, 14);
       ctx.clip();
 
-      // Sky + Grass top strip + Warm earth cross-section
-      ctx.fillStyle = '#e0f2fe'; ctx.fillRect(area.x, ty, area.w, 34);
-      ctx.fillStyle = '#4ade80'; ctx.fillRect(area.x, ty + 24, area.w, 14);
-      ctx.fillStyle = '#fef3c7'; ctx.fillRect(area.x, ty + 38, area.w, th - 38);
+      // Sky + Muted Editorial Sage Grass top strip + Warm earth cross-section
+      ctx.fillStyle = '#e8f4fd'; ctx.fillRect(area.x, ty, area.w, 34);
+      ctx.fillStyle = '#5ca17e'; ctx.fillRect(area.x, ty + 24, area.w, 14);
+      ctx.fillStyle = '#fbf4e4'; ctx.fillRect(area.x, ty + 38, area.w, th - 38);
 
       // Underground clay tunnel channels
       const midY = ty + 88;
@@ -5494,8 +5589,11 @@ async function sendRemoteHintToSelectedStudent() {
       const hopLift = Math.min(18, Math.abs(curG.x - moleX) * 0.18);
       VecArt.drawMole(ctx, moleX, moleY - hopLift, 15);
 
-      ctx.fillStyle = '#78350f'; ctx.font = `700 ${rbFontPx(ctx, 11.5)}px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-      ctx.fillText('두더지 굴의 각 관문을 차례대로 클릭해 다빈이의 오류를 찾아보세요!', area.x + 14, ty + th - 16);
+      drawCaptionStrip(ctx, { x: area.x + 12, w: area.w - 24 }, ty + th - 34, 26, {
+        accent: P.amber,
+        color: '#78350f',
+        text: '두더지 굴의 각 관문을 차례대로 클릭해 다빈이의 오류를 찾아보세요!'
+      }, isPreview);
 
       ctx.restore();
       rrect(ctx, area.x, ty, area.w, th, 14);
@@ -5518,18 +5616,25 @@ async function sendRemoteHintToSelectedStudent() {
       const pows = [0, 1, 2, 3];
       const labels = ['x', '10x', '100x', '1000x'];
 
-      const drawPowRow = (rowLabel, selectedPow, y, onPick) => {
-        ctx.fillStyle = P.sub; ctx.font = `700 ${rbFontPx(ctx, 12.5)}px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+      const drawPowRow = (rowLabel, selectedPow, y, onPick, rowKey) => {
+        ctx.fillStyle = P.sub; ctx.font = `700 ${rbFontPx(ctx, 12.2)}px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
         ctx.fillText(rowLabel, area.x, y + 15);
         const startX = area.x + 70;
-        const bw = Math.min(76, Math.floor((area.w - 88) / 4));
+        const bw = Math.min(78, Math.floor((area.w - 88) / 4));
         pows.forEach((p, i) => {
           const bx = startX + i * (bw + 6);
           const act = selectedPow === p;
-          fillStrokeBox(ctx, bx, y, bw, 30, 8, act ? P.primary : '#ffffff', act ? P.primaryDark : P.border, 1.3);
-          ctx.fillStyle = act ? '#ffffff' : P.ink; ctx.font = `700 ${rbFontPx(ctx, 12.5)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-          ctx.fillText(labels[i], bx + bw / 2, y + 15);
-          if (!isPreview) this.addHit({ x: bx, y, w: bw, h: 30, onClick: () => onPick(p) });
+          if (window.RB_GFX && window.RB_GFX.UI) {
+            window.RB_GFX.UI.drawBtn(this, ctx, bx, y, bw, 30, labels[i], {
+              active: act, r: 8, size: 11.8, weight: '700', role: `pow_${rowKey}_${p}`,
+              onClick: () => onPick(p)
+            }, isPreview);
+          } else {
+            fillStrokeBox(ctx, bx, y, bw, 30, 8, act ? P.primary : '#ffffff', act ? P.primaryDark : P.border, 1.3);
+            ctx.fillStyle = act ? '#ffffff' : P.ink; ctx.font = `700 ${rbFontPx(ctx, 12.5)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+            ctx.fillText(labels[i], bx + bw / 2, y + 15);
+            if (!isPreview) this.addHit({ x: bx, y, w: bw, h: 30, onClick: () => onPick(p) });
+          }
         });
       };
 
@@ -5537,18 +5642,20 @@ async function sendRemoteHintToSelectedStudent() {
         st.topPow = p;
         if (window.rbMotion) window.rbMotion.trigger('g2_u1_tail_cancel', 560, 'outCubic');
         this.setReadout(`위 식: ${labels[p]}`);
-      });
+      }, 'top');
       drawPowRow('아래 식', st.botPow != null ? st.botPow : 0, curY + 36, (p) => {
         st.botPow = p;
         if (window.rbMotion) window.rbMotion.trigger('g2_u1_tail_cancel', 560, 'outCubic');
         this.setReadout(`아래 식: ${labels[p]}`);
-      });
+      }, 'bot');
 
       curY += 76;
       const boxH = Math.max(175, area.y + area.h - curY);
-      // Warm park-notebook chalkboard style card (교과서 p.19 & p.21 수학 집 짓기!)
-      fillStrokeBox(ctx, area.x, curY, area.w, boxH, 14, '#f0fdf4', '#86efac', 1.5);
-      fillStrokeBox(ctx, area.x + 10, curY + 10, area.w - 20, boxH - 20, 10, '#ffffff', P.borderLight, 1.2);
+      // Editorial dot-grid calculation stage
+      drawStageCard(ctx, area.x, curY, area.w, boxH, { r: 14, bg: '#ffffff', dots: true });
+      if (window.RB_GFX && window.RB_GFX.UI && area.w >= 380) {
+        window.RB_GFX.UI.drawDragPill(ctx, area.x + area.w - 64, curY + 20, '⇄ 소수점 드래그', { size: 9.4, h: 21 });
+      }
 
       const fullFrac = getRepeatingDigits(cur, 12);
       const shiftStr = (pow) => {
@@ -5626,13 +5733,13 @@ async function sendRemoteHintToSelectedStudent() {
       ctx.strokeStyle = P.ink; ctx.lineWidth = 2;
       ctx.beginPath(); ctx.moveTo(area.x + 20, curY + 108); ctx.lineTo(area.x + area.w - 20, curY + 108); ctx.stroke();
 
-      ctx.fillStyle = tailsMatch ? '#065f46' : P.rose;
-      ctx.font = `700 ${rbFontPx(ctx, 12.2)}px ${FONT}`; ctx.textAlign = 'center';
-      const msgLines = tailsMatch
-        ? ['소수점 아래 숫자 배열이 완벽히 일치합니다!', '변끼리 빼면 소수 부분이 0으로 사라집니다.']
-        : ['위·아래 배수 버튼(또는 소수점 좌우 드래그)으로', '소수점 아래 숫자 배열을 똑같이 맞춰 보세요.'];
-      rbFillTextSafe(ctx, msgLines[0], area.x + area.w / 2, curY + 128, area.w - 36);
-      rbFillTextSafe(ctx, msgLines[1], area.x + area.w / 2, curY + 148, area.w - 36);
+      drawCaptionStrip(ctx, { x: area.x + 14, w: area.w - 28 }, curY + boxH - 42, 32, {
+        accent: tailsMatch ? P.emerald : P.rose,
+        color: tailsMatch ? '#065f46' : P.sub,
+        text: tailsMatch
+          ? '소수점 아래 숫자 배열이 일치합니다! 변끼리 빼면 소수 부분이 0으로 사라집니다.'
+          : '위·아래 배수 버튼 또는 소수점 좌우 드래그로 소수점 아래 숫자 배열을 맞춰 보세요.'
+      }, isPreview);
     },
 
     // =====================================================================
@@ -5692,8 +5799,8 @@ async function sendRemoteHintToSelectedStudent() {
           // Inner top cap (red=win, emerald=future win, light gray=loss)
           ctx.fillStyle = isFuture ? '#10b981' : (isWin ? '#e11d48' : '#cbd5e1');
           ctx.beginPath(); ctx.arc(sx, cyPos, stoneR * 0.74, 0, Math.PI * 2); ctx.fill();
-          // Curling stone handle bar
-          ctx.strokeStyle = '#fde047'; ctx.lineWidth = 3; ctx.lineCap = 'round';
+          // Curling stone handle bar (muted warm gold instead of harsh neon yellow)
+          ctx.strokeStyle = '#f59e0b'; ctx.lineWidth = 3; ctx.lineCap = 'round';
           ctx.beginPath(); ctx.moveTo(sx - 6, cyPos - stoneR * 0.48); ctx.lineTo(sx + 6, cyPos - stoneR * 0.48); ctx.stroke();
 
           ctx.fillStyle = isWin ? '#ffffff' : '#1e293b';
@@ -5811,20 +5918,22 @@ async function sendRemoteHintToSelectedStudent() {
         const qx = area.x + 12 + idx * (qW + 5);
         const qy = area.y + 30;
         const act = q.val === divs;
-        fillStrokeBox(ctx, qx, qy, qW, 28, 7, act ? P.primary : '#ffffff', act ? P.primaryDark : P.border, 1.3);
-        ctx.fillStyle = act ? '#ffffff' : P.ink; ctx.font = `800 ${rbFontPx(ctx, 11.5)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        ctx.fillText(q.lbl, qx + qW / 2, qy + 14);
-        if (!isPreview) {
-          this.addHit({
-            x: qx, y: qy, w: qW, h: 28,
-            onClick: () => { st.divs = q.val != null ? q.val : q.fn(); this.setReadout(`수직선 ${st.divs}등분 설정`); }
-          });
+        const onPick = () => { st.divs = q.val != null ? q.val : q.fn(); this.setReadout(`수직선 ${st.divs}등분 설정`); };
+        if (window.RB_GFX && window.RB_GFX.UI) {
+          window.RB_GFX.UI.drawBtn(this, ctx, qx, qy, qW, 28, q.lbl, {
+            active: act, r: 7, size: 10.6, weight: '800', role: `nline_div_${idx}`, onClick: onPick
+          }, isPreview);
+        } else {
+          fillStrokeBox(ctx, qx, qy, qW, 28, 7, act ? P.primary : '#ffffff', act ? P.primaryDark : P.border, 1.3);
+          ctx.fillStyle = act ? '#ffffff' : P.ink; ctx.font = `800 ${rbFontPx(ctx, 11.5)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.fillText(q.lbl, qx + qW / 2, qy + 14);
+          if (!isPreview) this.addHit({ x: qx, y: qy, w: qW, h: 28, onClick: onPick });
         }
       });
 
       const ny = area.y + 186;
       const nx1 = area.x + 34, nx2 = area.x + area.w - 34, nspan = nx2 - nx1;
-      fillStrokeBox(ctx, area.x, area.y + 80, area.w, Math.max(175, area.h - 86), 12, '#ffffff', P.border, 1.3);
+      drawStageCard(ctx, area.x, area.y + 80, area.w, Math.max(175, area.h - 86), { r: 12, bg: '#ffffff', dots: true });
 
       // Colored fractional ribbon bars from 0 to snappedStep
       const snappedStep = Math.round((st.pointPos || 0.5) * divs);
@@ -5849,21 +5958,28 @@ async function sendRemoteHintToSelectedStudent() {
       }
 
       const px = nx1 + (snappedStep / divs) * nspan;
-      // Draggable crimson flag pin P
-      ctx.strokeStyle = P.rose; ctx.lineWidth = 2.4;
+      // Draggable crimson flag pin P (Editorial handle + frosted pill)
+      ctx.strokeStyle = P.rose; ctx.lineWidth = 2.2;
       ctx.beginPath(); ctx.moveTo(px, ny); ctx.lineTo(px, ny - 44); ctx.stroke();
-      ctx.fillStyle = P.rose;
-      ctx.beginPath(); ctx.arc(px, ny, 9, 0, Math.PI * 2); ctx.fill();
-      ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2; ctx.stroke();
-
-      const flagX = Math.max(area.x + 12, Math.min(area.x + area.w - 118, px - 54));
-      fillStrokeBox(ctx, flagX, ny - 64, 108, 26, 7, P.roseSoft, P.rose, 1.4);
-      ctx.fillStyle = P.rose; ctx.font = `800 ${rbFontPx(ctx, 12.5)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText(`P = ${snappedStep}/${divs} (${(snappedStep / divs).toFixed(3)}…)`, flagX + 54, ny - 51);
+      if (window.RB_GFX && window.RB_GFX.UI) {
+        window.RB_GFX.UI.drawDragHandle(this, ctx, px, ny, { color: P.rose, r: 9.5, role: 'nline_flag_p' }, isPreview);
+        const flagX = Math.max(area.x + 70, Math.min(area.x + area.w - 70, px));
+        window.RB_GFX.MathText.drawPill(ctx, flagX, ny - 54, `P = ${snappedStep}/${divs} (${(snappedStep / divs).toFixed(3)}…)`, {
+          size: 11.2, weight: '800', color: P.rose, bg: 'rgba(255,255,255,0.96)', border: P.roseBorder, padX: 11, h: 25
+        });
+      } else {
+        ctx.fillStyle = P.rose;
+        ctx.beginPath(); ctx.arc(px, ny, 9, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2; ctx.stroke();
+        const flagX = Math.max(area.x + 12, Math.min(area.x + area.w - 118, px - 54));
+        fillStrokeBox(ctx, flagX, ny - 64, 108, 26, 7, P.roseSoft, P.rose, 1.4);
+        ctx.fillStyle = P.rose; ctx.font = `800 ${rbFontPx(ctx, 12.5)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(`P = ${snappedStep}/${divs} (${(snappedStep / divs).toFixed(3)}…)`, flagX + 54, ny - 51);
+      }
 
       if (!isPreview) {
         this.addHit({
-          x: nx1 - 12, y: ny - 64, w: nspan + 24, h: 92, draggable: true, cx: px, cy: ny,
+          x: nx1 - 12, y: ny - 64, w: nspan + 24, h: 92, draggable: true, role: 'nline_flag_p', cx: px, cy: ny,
           onDrag: (mx) => {
             const r = Math.max(0, Math.min(1, (mx - nx1) / nspan));
             st.pointPos = Math.round(r * divs) / divs;
@@ -5875,13 +5991,14 @@ async function sendRemoteHintToSelectedStudent() {
     },
 
     // =====================================================================
-    // LAB 13A (4-15, p.26~27): Stadium LED Scoreboard + "나의 최애 선수" Poster Card!
+    // LAB 13A (4-15, p.26~27): Editorial Stadium Box Score + "나의 최애 선수" Poster Card!
     // =====================================================================
     drawSportsProjectLab(ctx, area, lab, st, isPreview) {
-      // Top: Stadium LED Scoreboard
-      fillStrokeBox(ctx, area.x, area.y, area.w, 118, 12, '#0f172a', '#334155', 1.6);
-      ctx.fillStyle = '#38bdf8'; ctx.font = `800 ${rbFontPx(ctx, 11.5)}px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
-      ctx.fillText('STADIUM SCOREBOARD · 야구 선수 시즌 기록 (교과서 p.27)', area.x + 14, area.y + 9);
+      // Top: Editorial Stadium Box Score Card (replaces dark LED scoreboard)
+      drawStageCard(ctx, area.x, area.y, area.w, 118, { r: 12, bg: '#ffffff', border: P.primaryBorder });
+      fillStrokeBox(ctx, area.x + 1, area.y + 1, area.w - 2, 26, 11, P.primarySoft, null, 0);
+      ctx.fillStyle = P.primaryDark; ctx.font = `800 ${rbFontPx(ctx, 11.2)}px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+      ctx.fillText('STADIUM BOX SCORE · 야구 선수 시즌 기록 (교과서 p.27)', area.x + 14, area.y + 14);
 
       const stats = [
         ['타수', '450', '득점', '111'],
@@ -5891,15 +6008,15 @@ async function sendRemoteHintToSelectedStudent() {
         ['홈런', '31', '', '']
       ];
       stats.forEach((row, r) => {
-        const y = area.y + 28 + r * 17;
-        ctx.font = `600 ${rbFontPx(ctx, 12)}px ${FONT}`; ctx.fillStyle = '#cbd5e1'; ctx.textAlign = 'left';
+        const y = area.y + 34 + r * 16.5;
+        ctx.font = `600 ${rbFontPx(ctx, 11.8)}px ${FONT}`; ctx.fillStyle = P.sub; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
         ctx.fillText(row[0], area.x + 16, y);
-        ctx.fillStyle = '#fde047'; ctx.font = `800 ${rbFontPx(ctx, 12.5)}px ${FONT}`; ctx.textAlign = 'right';
+        ctx.fillStyle = P.primaryDark; ctx.font = `800 ${rbFontPx(ctx, 12.2)}px ${FONT}`; ctx.textAlign = 'right';
         ctx.fillText(row[1], area.x + area.w * 0.44, y);
         if (row[2]) {
-          ctx.font = `600 ${rbFontPx(ctx, 12)}px ${FONT}`; ctx.fillStyle = '#cbd5e1'; ctx.textAlign = 'left';
+          ctx.font = `600 ${rbFontPx(ctx, 11.8)}px ${FONT}`; ctx.fillStyle = P.sub; ctx.textAlign = 'left';
           ctx.fillText(row[2], area.x + area.w * 0.54, y);
-          ctx.fillStyle = '#fde047'; ctx.font = `800 ${rbFontPx(ctx, 12.5)}px ${FONT}`; ctx.textAlign = 'right';
+          ctx.fillStyle = P.primaryDark; ctx.font = `800 ${rbFontPx(ctx, 12.2)}px ${FONT}`; ctx.textAlign = 'right';
           ctx.fillText(row[3], area.x + area.w - 16, y);
         }
       });
@@ -5917,7 +6034,7 @@ async function sendRemoteHintToSelectedStudent() {
       // Bottom: "나의 최애 선수" Illustrated Spotlight Poster Card (교과서 p.26 오마주!)
       const cur = metrics[st.selectedMetric || 0];
       const posterH = Math.max(122, area.y + area.h - curY);
-      fillStrokeBox(ctx, area.x, curY, area.w, posterH, 14, '#fff1f2', '#fda4af', 1.6);
+      drawStageCard(ctx, area.x, curY, area.w, posterH, { r: 14, bg: '#fff5f7', border: P.roseBorder });
       // Inner poster banner header
       fillStrokeBox(ctx, area.x + 12, curY + 10, 120, 22, 6, '#ffffff', '#fb7185', 1.2);
       ctx.fillStyle = '#be123c'; ctx.font = `800 ${rbFontPx(ctx, 11.5)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
@@ -5928,7 +6045,7 @@ async function sendRemoteHintToSelectedStudent() {
 
       // Right: Raw formula note card (zero decimal answer spoiler!)
       const cardX = area.x + 144, cardW = area.w - 158;
-      fillStrokeBox(ctx, cardX, curY + 14, cardW, posterH - 28, 10, '#ffffff', P.primaryBorder, 1.4);
+      drawStageCard(ctx, cardX, curY + 14, cardW, posterH - 28, { r: 10, bg: '#ffffff', border: P.primaryBorder, shadow: false });
       drawFraction(ctx, cardX + 40, curY + posterH / 2, cur.fracN, cur.fracD, 19, P.primaryDark);
       ctx.fillStyle = P.ink; ctx.font = `800 ${rbFontPx(ctx, 13)}px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
       ctx.fillText(cur.chipLabel, cardX + 82, curY + posterH / 2 - 18);
@@ -5939,7 +6056,7 @@ async function sendRemoteHintToSelectedStudent() {
     },
 
     // =====================================================================
-    // LAB 13B (4-16, p.28): Handheld Stopwatch + Traditional Wood-Framed Yutnori!
+    // LAB 13B (4-16, p.28): Editorial Chronometer Stopwatch + Traditional Wood-Framed Yutnori!
     // =====================================================================
     drawStopwatchYutnori(ctx, area, lab, st, isPreview) {
       const totalSec = (st.elapsedMs || 0) / 1000;
@@ -5947,65 +6064,72 @@ async function sendRemoteHintToSelectedStudent() {
       const cs = Math.floor((st.elapsedMs || 0) / 10) % 100;
       const timeStr = `${String(secs).padStart(2, '0')}.${String(cs).padStart(2, '0')}`;
 
-      // Top Handheld Digital Stopwatch Bezel (with top crown button!)
-      fillStrokeBox(ctx, area.x + 56, area.y + 1, 34, 7, 3, '#475569', '#1e293b', 1.2);
-      fillStrokeBox(ctx, area.x, area.y + 6, area.w, 98, 14, '#0f172a', '#475569', 2);
-      // Inner LCD recess
-      fillStrokeBox(ctx, area.x + 14, area.y + 18, area.w - 156, 50, 9, '#082f49', '#0284c7', 1.4);
-      ctx.fillStyle = '#38bdf8'; ctx.font = `800 ${rbFontPx(ctx, 30)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText(timeStr, area.x + 14 + (area.w - 156) / 2, area.y + 43);
+      // Top Editorial Precision Chronometer Bezel (replaces dark LED bezel)
+      fillStrokeBox(ctx, area.x + 56, area.y + 1, 34, 7, 3, '#cbd5e1', '#94a3b8', 1.1);
+      drawStageCard(ctx, area.x, area.y + 6, area.w, 100, { r: 14, bg: '#ffffff', border: P.border });
+      // Inner frosted cobalt LCD recess
+      fillStrokeBox(ctx, area.x + 14, area.y + 18, area.w - 156, 48, 10, P.primarySoft, P.primaryBorder, 1.3);
+      ctx.fillStyle = P.primaryDark; ctx.font = `800 ${rbFontPx(ctx, 29)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(timeStr, area.x + 14 + (area.w - 156) / 2, area.y + 42);
 
       // Start / Stop button (exact 114x42 for QA compatibility!)
-      const btnX = area.x + area.w - 130, btnY = area.y + 22;
-      fillStrokeBox(ctx, btnX, btnY, 114, 42, 10, st.running ? P.rose : P.emerald, '#ffffff', 1.8);
-      ctx.fillStyle = '#ffffff'; ctx.font = `800 ${rbFontPx(ctx, 15)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText(st.running ? '중지' : '시작', btnX + 57, btnY + 21);
+      const btnX = area.x + area.w - 130, btnY = area.y + 21;
+      const onStartStop = () => {
+        if (!st.running) {
+          st.running = true;
+          st.startTs = performance.now();
+          this.setReadout('스톱워치 측정 중… 중지 버튼을 누르세요!');
+        } else {
+          st.running = false;
+          st.elapsedMs = performance.now() - st.startTs;
+          const sNow = Math.floor((st.elapsedMs / 1000)) % 60;
+          const cNow = Math.floor(st.elapsedMs / 10) % 100;
+          st.lastNum = sNow;
+          st.lastDen = cNow;
+          st.plays = (st.plays || 0) + 1;
 
-      if (!isPreview) {
-        this.addHit({
-          x: btnX, y: btnY, w: 114, h: 42,
-          onClick: () => {
-            if (!st.running) {
-              st.running = true;
-              st.startTs = performance.now();
-              this.setReadout('스톱워치 측정 중… 중지 버튼을 누르세요!');
-            } else {
-              st.running = false;
-              st.elapsedMs = performance.now() - st.startTs;
-              const sNow = Math.floor((st.elapsedMs / 1000)) % 60;
-              const cNow = Math.floor(st.elapsedMs / 10) % 100;
-              st.lastNum = sNow;
-              st.lastDen = cNow;
-              st.plays = (st.plays || 0) + 1;
-
-              let move = 1, kind = '도(1칸)', shortTag = '도!';
-              if (cNow === 0) { move = 5; kind = '분모 0 → 모(5칸)'; shortTag = '모!'; }
-              else if (sNow === 0 || sNow === cNow) { move = 1; kind = '0 또는 1 → 도(1칸)'; shortTag = '도!'; }
-              else if (sNow % cNow === 0 && sNow / cNow >= 2) { move = 4; kind = '2 이상 자연수 → 윷(4칸)'; shortTag = '윷!'; }
-              else {
-                const g = gcd(sNow, cNow);
-                const rd = cNow / g;
-                const others = primeFactors(rd).filter((p) => p !== 2 && p !== 5);
-                if (others.length === 0) { move = 3; kind = '유한소수 → 걸(3칸)'; shortTag = '걸!'; }
-                else { move = 2; kind = '순환소수 → 개(2칸)'; shortTag = '개!'; }
-              }
-              st.tokenPos = ((st.tokenPos || 0) + move) % 20;
-              st.lastMoveTag = shortTag;
-              st.lastResult = `분수 ${sNow}/${cNow} → ${kind} (누적 ${st.plays}회)`;
-              this.setReadout(st.lastResult);
-            }
+          let move = 1, kind = '도(1칸)', shortTag = '도!';
+          if (cNow === 0) { move = 5; kind = '분모 0 → 모(5칸)'; shortTag = '모!'; }
+          else if (sNow === 0 || sNow === cNow) { move = 1; kind = '0 또는 1 → 도(1칸)'; shortTag = '도!'; }
+          else if (sNow % cNow === 0 && sNow / cNow >= 2) { move = 4; kind = '2 이상 자연수 → 윷(4칸)'; shortTag = '윷!'; }
+          else {
+            const g = gcd(sNow, cNow);
+            const rd = cNow / g;
+            const others = primeFactors(rd).filter((p) => p !== 2 && p !== 5);
+            if (others.length === 0) { move = 3; kind = '유한소수 → 걸(3칸)'; shortTag = '걸!'; }
+            else { move = 2; kind = '순환소수 → 개(2칸)'; shortTag = '개!'; }
           }
-        });
+          st.tokenPos = ((st.tokenPos || 0) + move) % 20;
+          st.lastMoveTag = shortTag;
+          st.lastResult = `분수 ${sNow}/${cNow} → ${kind} (누적 ${st.plays}회)`;
+          this.setReadout(st.lastResult);
+        }
+      };
+      if (window.RB_GFX && window.RB_GFX.UI) {
+        window.RB_GFX.UI.drawBtn(this, ctx, btnX, btnY, 114, 42, st.running ? '중지' : '시작', {
+          active: true, r: 10, size: 14, weight: '800', role: 'stopwatch_toggle',
+          bg: st.running ? P.rose : P.emerald,
+          border: st.running ? '#be123c' : '#047857',
+          color: '#ffffff', onClick: onStartStop
+        }, isPreview);
+      } else {
+        fillStrokeBox(ctx, btnX, btnY, 114, 42, 10, st.running ? P.rose : P.emerald, '#ffffff', 1.8);
+        ctx.fillStyle = '#ffffff'; ctx.font = `800 ${rbFontPx(ctx, 15)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(st.running ? '중지' : '시작', btnX + 57, btnY + 21);
+        if (!isPreview) this.addHit({ x: btnX, y: btnY, w: 114, h: 42, onClick: onStartStop });
       }
 
-      ctx.fillStyle = '#fde047'; ctx.font = `700 ${rbFontPx(ctx, 12)}px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-      ctx.fillText(st.lastResult || '시작 버튼을 눌러 보세요.', area.x + 16, area.y + 87);
+      drawCaptionStrip(ctx, { x: area.x + 12, w: area.w - 24 }, area.y + 74, 24, {
+        accent: st.running ? P.rose : P.primary,
+        color: P.sub,
+        text: st.lastResult || '시작 버튼을 눌러 보세요.'
+      }, isPreview);
 
       // Bottom: Warm Wood-Framed Traditional Mint Yutnori Board (교과서 p.28 감성!)
       const boardY = area.y + 114;
       const boardH = Math.max(162, area.y + area.h - boardY);
-      fillStrokeBox(ctx, area.x, boardY, area.w, boardH, 14, '#d97706', '#92400e', 2.2);
-      fillStrokeBox(ctx, area.x + 8, boardY + 8, area.w - 16, boardH - 16, 10, '#ecfdf5', '#6ee7b7', 1.5);
+      fillStrokeBox(ctx, area.x, boardY, area.w, boardH, 14, '#c27834', '#854d0e', 2.0);
+      fillStrokeBox(ctx, area.x + 8, boardY + 8, area.w - 16, boardH - 16, 10, '#f3faf6', P.sageBorder, 1.4);
 
       const sz = Math.min(boardH - 46, area.w - 110, 178);
       const bx0 = area.x + (area.w - sz) / 2;
@@ -6033,7 +6157,7 @@ async function sendRemoteHintToSelectedStudent() {
 
       trackPts.forEach(([px, py], idx) => {
         const isCorner = idx % 5 === 0;
-        ctx.fillStyle = isCorner ? '#fef08a' : '#ffffff';
+        ctx.fillStyle = isCorner ? '#fffbeb' : '#ffffff';
         ctx.strokeStyle = isCorner ? '#d97706' : '#0f766e';
         ctx.lineWidth = isCorner ? 2.2 : 1.5;
         ctx.beginPath(); ctx.arc(px, py, isCorner ? 9 : 6, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
@@ -6058,9 +6182,15 @@ async function sendRemoteHintToSelectedStudent() {
 
       // Move celebration pill badge on left side of board
       if (st.lastMoveTag) {
-        fillStrokeBox(ctx, area.x + 16, boardY + 18, 56, 32, 9, '#fef08a', '#d97706', 1.8);
-        ctx.fillStyle = '#92400e'; ctx.font = `800 ${rbFontPx(ctx, 14)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        ctx.fillText(st.lastMoveTag, area.x + 44, boardY + 34);
+        if (window.RB_GFX && window.RB_GFX.MathText) {
+          window.RB_GFX.MathText.drawPill(ctx, area.x + 44, boardY + 34, st.lastMoveTag, {
+            size: 13.5, weight: '800', color: '#92400e', bg: '#fffbeb', border: P.amberBorder, padX: 14, h: 30
+          });
+        } else {
+          fillStrokeBox(ctx, area.x + 16, boardY + 18, 56, 32, 9, '#fffbeb', '#d97706', 1.8);
+          ctx.fillStyle = '#92400e'; ctx.font = `800 ${rbFontPx(ctx, 14)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.fillText(st.lastMoveTag, area.x + 44, boardY + 34);
+        }
       }
     }
   };
