@@ -3609,6 +3609,21 @@ async function sendRemoteHintToSelectedStudent() {
       ctx.restore();
     },
 
+    drawAnimSeg(ctx, x1, y1, x2, y2, opts, prog) {
+      const p = prog == null ? 1 : Math.max(0, Math.min(1, prog));
+      if (p <= 0.01) return;
+      const ex = x1 + (x2 - x1) * p;
+      const ey = y1 + (y2 - y1) * p;
+      this.drawSeg(ctx, x1, y1, ex, ey, opts);
+      if (p < 0.985) {
+        const o = opts || {};
+        ctx.save();
+        ctx.fillStyle = o.color || P.primary;
+        ctx.beginPath(); ctx.arc(ex, ey, 2.8, 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+      }
+    },
+
     drawPoint(ctx, x, y, lbl, opts) {
       const o = opts || {};
       const col = o.color === P.ink ? '#1e293b' : (o.color || '#1e293b');
@@ -3855,9 +3870,12 @@ async function sendRemoteHintToSelectedStudent() {
 
       const endDrag = (ev) => {
         if (this.activeDrag) {
+          const ended = this.activeDrag;
           this.activeDrag = null;
+          if (ended.hit && ended.hit.onDragEnd) ended.hit.onDragEnd();
           try { c.releasePointerCapture(ev.pointerId); } catch (e) {}
           c.style.cursor = 'default';
+          this.render();
         }
       };
       c.addEventListener('pointerup', endDrag);
@@ -3871,6 +3889,7 @@ async function sendRemoteHintToSelectedStudent() {
 
     mount(code) {
       this.currentStep = code || '0-1';
+      this.currentCode = this.currentStep;
       this.activeDrag = null;
       if (!this.ensureMounted()) return;
       this.resize();
@@ -3904,6 +3923,7 @@ async function sendRemoteHintToSelectedStudent() {
         drawStage(ctx, area.x, area.y, area.w, area.h, { dots: true });
         drawStr(ctx, w / 2, h / 2, `6단원 평면도형 실험실 (${this.currentStep})`, 14, P.muted);
       }
+      if (window.rbMotion && window.rbMotion.drawBursts) window.rbMotion.drawBursts(ctx, false);
       ctx.restore();
     },
 
@@ -4445,8 +4465,23 @@ async function sendRemoteHintToSelectedStudent() {
       if (st.tabIdx === 0) {
         const pts = PG.regPolyPts(cx, cy, r, st.n, -90);
         const triCols = ['rgba(37,99,235,0.14)', 'rgba(5,150,105,0.14)', 'rgba(217,119,6,0.14)', 'rgba(225,29,72,0.14)', 'rgba(124,58,237,0.14)'];
+        const diagCount = Math.max(1, st.n - 3);
+        if (!isPreview && window.rbMotion) {
+          window.rbMotion.enter('u6_21_fan', `n${st.n}`, 260 + diagCount * 42, 'outQuart', isPreview);
+        }
         for (let i = 1; i < st.n - 1; i++) {
-          PG.drawPoly(ctx, [pts[0], pts[i], pts[i + 1]], triCols[(i - 1) % triCols.length], P.primary, 1.5);
+          const fp = (!isPreview && window.rbMotion)
+            ? window.rbMotion.staggerProg('u6_21_fan', i - 1, st.n - 2, 36, 220, isPreview)
+            : 1;
+          ctx.save(); ctx.globalAlpha = 0.25 + 0.75 * fp;
+          PG.drawPoly(ctx, [pts[0], pts[i], pts[i + 1]], triCols[(i - 1) % triCols.length], null, 0);
+          ctx.restore();
+        }
+        for (let i = 2; i <= st.n - 2; i++) {
+          const dp = (!isPreview && window.rbMotion)
+            ? window.rbMotion.staggerProg('u6_21_fan', i - 2, diagCount, 40, 240, isPreview)
+            : 1;
+          PG.drawAnimSeg(ctx, pts[0][0], pts[0][1], pts[i][0], pts[i][1], { color: P.primary, lw: 1.75 }, dp);
         }
         PG.drawPoly(ctx, pts, null, P.ink, 2.3);
         PG.drawPoint(ctx, pts[0][0], pts[0][1], '', { color: P.rose, r: 5.5 });
@@ -4461,8 +4496,13 @@ async function sendRemoteHintToSelectedStudent() {
           `${st.n}각형은 한 꼭짓점에서 대각선을 그어 ${st.n - 2}개의 삼각형으로 나누어집니다!`, P.primaryDark, isPreview);
       } else {
         const pts = PG.regPolyPts(cx, cy, r, 7, -90);
+        if (!isPreview && window.rbMotion) window.rbMotion.enter('u6_21_in7', 't1', 520, 'outQuart', isPreview);
         for (let i = 0; i < 7; i++) {
-          PG.drawPoly(ctx, [[cx, cy], pts[i], pts[(i + 1) % 7]], i % 2 ? 'rgba(5,150,105,0.13)' : 'rgba(37,99,235,0.11)', P.emerald, 1.4);
+          const sp = (!isPreview && window.rbMotion) ? window.rbMotion.staggerProg('u6_21_in7', i, 7, 38, 220, isPreview) : 1;
+          ctx.save(); ctx.globalAlpha = 0.2 + 0.8 * sp;
+          PG.drawPoly(ctx, [[cx, cy], pts[i], pts[(i + 1) % 7]], i % 2 ? 'rgba(5,150,105,0.13)' : 'rgba(37,99,235,0.11)', null, 0);
+          ctx.restore();
+          PG.drawAnimSeg(ctx, cx, cy, pts[i][0], pts[i][1], { color: P.emerald, lw: 1.5 }, sp);
         }
         PG.drawPoly(ctx, pts, null, P.ink, 2.3);
         PG.drawCircle(ctx, cx, cy, 18, 'rgba(225,29,72,0.2)', P.rose, 2);
@@ -4528,7 +4568,11 @@ async function sendRemoteHintToSelectedStudent() {
       const pts = PG.regPolyPts(cx, cy, r, 13, -90);
       PG.drawPoly(ctx, pts, 'rgba(37,99,235,0.08)', P.ink, 2.2);
       if (st.show) {
-        for (let i = 2; i <= 11; i++) PG.drawSeg(ctx, pts[0][0], pts[0][1], pts[i][0], pts[i][1], { color: P.primary, lw: 1.5 });
+        if (!isPreview && window.rbMotion) window.rbMotion.enter('u6_c62_1_d', 'show', 640, 'outQuart', isPreview);
+        for (let i = 2; i <= 11; i++) {
+          const dp = (!isPreview && window.rbMotion) ? window.rbMotion.staggerProg('u6_c62_1_d', i - 2, 10, 34, 240, isPreview) : 1;
+          PG.drawAnimSeg(ctx, pts[0][0], pts[0][1], pts[i][0], pts[i][1], { color: P.primary, lw: 1.5 }, dp);
+        }
       }
       PG.drawPoint(ctx, pts[0][0], pts[0][1], '', { color: P.rose, r: 5 });
       if (footH > 0) drawFooter(ctx, sub, sub.y + bodyH + 6, footH, P.primarySoft, P.primaryBorder,
@@ -4712,8 +4756,13 @@ async function sendRemoteHintToSelectedStudent() {
 
       const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * (st.tabIdx === 0 ? 0.42 : 0.52);
       if (st.tabIdx === 0) {
+        const dragging = !isPreview && !!eng.activeDrag;
+        const visShrink = (!isPreview && window.rbMotion)
+          ? (dragging ? (window.rbMotion.snap('u6_31_sh', st.shrink), st.shrink) : window.rbMotion.spring('u6_31_sh', st.shrink, { stiffness: 165, damping: 16 }, isPreview))
+          : st.shrink;
+        const clampedSh = Math.max(0, Math.min(1, visShrink));
         const maxR = Math.min(sub.w * 0.24, bodyH * 0.3);
-        const curR = maxR * (1 - st.shrink * 0.96);
+        const curR = maxR * (1 - clampedSh * 0.96);
         const wedgeR = Math.min(sub.w * 0.14, bodyH * 0.2);
         const n = st.sides;
         const pts = PG.regPolyPts(cx, cy, Math.max(1.5, curR), n, -90);
@@ -4727,14 +4776,28 @@ async function sendRemoteHintToSelectedStudent() {
         }
         if (curR > 4) PG.drawPoly(ctx, pts, '#ffffff', P.ink, 2.2);
 
-        // Toggle 4-gon / 5-gon quick buttons top-right
+        // Toggle 4-gon / 5-gon quick buttons top-left + smooth gather button top-right
         drawBtn(eng, ctx, sub.x + 8, sub.y + 8, 62, 24, '사각형', { active: n === 4, role: 'pw_4', fontSize: 10.2, onClick: () => { st.sides = 4; } }, isPreview);
         drawBtn(eng, ctx, sub.x + 76, sub.y + 8, 62, 24, '오각형', { active: n === 5, role: 'pw_5', fontSize: 10.2, onClick: () => { st.sides = 5; } }, isPreview);
+        if (!compact) {
+          drawBtn(eng, ctx, sub.x + sub.w - 118, sub.y + 8, 110, 24, st.shrink >= 0.95 ? '다시 펼치기 ↺' : '360° 모으기 ▶', {
+            active: st.shrink < 0.95, role: 'pw_gather_btn', fontSize: 10.2,
+            onClick: () => {
+              st.shrink = st.shrink >= 0.95 ? 0 : 1;
+              if (st.shrink >= 0.95 && window.rbMotion) window.rbMotion.burst(cx, cy, P.rose, '외각의 합 360°!');
+            }
+          }, isPreview);
+        }
 
         const ty = sub.y + bodyH - (compact ? 14 : 29);
         drawTrackHandle(eng, ctx, sub.x + 28, sub.x + sub.w - 28, ty, 0, 1, st.shrink, {
           step: 0.05, color: P.rose, leftLabel: '외각 한 점에 모으기', rightLabel: st.shrink >= 0.95 ? '빈틈없이 360° 완성!' : `${Math.round(st.shrink * 100)}%`,
-          role: 'pinwheel_t', onChange: (v) => { st.shrink = v; }
+          role: 'pinwheel_t',
+          onChange: (v) => {
+            const prev = st.shrink;
+            st.shrink = v >= 0.95 ? 1 : v;
+            if (prev < 0.95 && st.shrink >= 0.95 && window.rbMotion) window.rbMotion.burst(cx, cy, P.rose, '외각의 합 360°!');
+          }
         }, isPreview);
         if (footH > 0) drawFooter(ctx, sub, sub.y + bodyH + 6, footH, P.roseSoft, P.roseBorder,
           '손잡이를 오른쪽으로 밀어 다각형을 축소하면 모든 외각이 한 점에 빈틈없이 모여 360°가 됩니다!', P.roseDark, isPreview);
@@ -5041,16 +5104,41 @@ async function sendRemoteHintToSelectedStudent() {
       const r = Math.min(sub.w * 0.25, bodyH * 0.32);
       const pts = PG.regPolyPts(cx, cy, r, st.n, -90);
       PG.drawPoly(ctx, pts, 'rgba(37,99,235,0.06)', P.ink, 2.2);
+      const diagCount = Math.max(1, st.n - 3);
+      if (!isPreview && window.rbMotion) {
+        window.rbMotion.enter('u6_41_diag', `n${st.n}_t${st.tabIdx}`, 280 + diagCount * 42, 'outQuart', isPreview);
+      }
       if (st.tabIdx === 0) {
-        for (let i = 2; i <= st.n - 2; i++) PG.drawSeg(ctx, pts[0][0], pts[0][1], pts[i][0], pts[i][1], { color: P.rose, lw: 2.2 });
+        for (let i = 2; i <= st.n - 2; i++) {
+          const dp = (!isPreview && window.rbMotion)
+            ? window.rbMotion.staggerProg('u6_41_diag', i - 2, diagCount, 42, 240, isPreview)
+            : 1;
+          PG.drawAnimSeg(ctx, pts[0][0], pts[0][1], pts[i][0], pts[i][1], { color: P.rose, lw: 2.2 }, dp);
+        }
         PG.drawPoint(ctx, pts[0][0], pts[0][1], '', { color: P.rose, r: 5.5 });
       } else {
+        let dIdx = 0;
+        const totD = Math.max(1, (st.n * (st.n - 3)) / 2);
         for (let i = 0; i < st.n; i++) {
           for (let j = i + 2; j < st.n; j++) {
             if (i === 0 && j === st.n - 1) continue;
-            PG.drawSeg(ctx, pts[i][0], pts[i][1], pts[j][0], pts[j][1], { color: i === 0 ? P.rose : P.primaryBorder, lw: i === 0 ? 2 : 1.2 });
+            const dp = (!isPreview && window.rbMotion)
+              ? window.rbMotion.staggerProg('u6_41_diag', Math.min(12, dIdx), Math.min(12, totD), 24, 240, isPreview)
+              : 1;
+            PG.drawAnimSeg(ctx, pts[i][0], pts[i][1], pts[j][0], pts[j][1], { color: i === 0 ? P.rose : P.primaryBorder, lw: i === 0 ? 2 : 1.2 }, dp);
+            dIdx++;
           }
         }
+      }
+      if (!compact) {
+        drawBtn(eng, ctx, sub.x + sub.w - 84, sub.y + 8, 34, 24, '−', {
+          disabled: st.n <= 4, role: 'diag_n_minus', fontSize: 13,
+          onClick: () => { st.n = Math.max(4, st.n - 1); }
+        }, isPreview);
+        drawBtn(eng, ctx, sub.x + sub.w - 44, sub.y + 8, 34, 24, '+', {
+          disabled: st.n >= 12, role: 'diag_n_plus', fontSize: 13,
+          onClick: () => { st.n = Math.min(12, st.n + 1); }
+        }, isPreview);
       }
 
       const tot = (st.n * (st.n - 3)) / 2;
@@ -5078,7 +5166,12 @@ async function sendRemoteHintToSelectedStudent() {
       const r = Math.min(sub.w * 0.3, bodyH * 0.4);
       const pts = PG.regPolyPts(cx, cy, r, n, -90);
       PG.drawPoly(ctx, pts, 'rgba(37,99,235,0.06)', P.ink, 2.2);
-      for (let i = 2; i <= n - 2; i++) PG.drawSeg(ctx, pts[0][0], pts[0][1], pts[i][0], pts[i][1], { color: P.primary, lw: n === 8 ? 1.8 : 1.2 });
+      const cnt = Math.max(1, n - 3);
+      if (!isPreview && window.rbMotion) window.rbMotion.enter('u6_c64_1_d', `n${n}`, 300 + Math.min(12, cnt) * 32, 'outQuart', isPreview);
+      for (let i = 2; i <= n - 2; i++) {
+        const dp = (!isPreview && window.rbMotion) ? window.rbMotion.staggerProg('u6_c64_1_d', i - 2, cnt, 30, 220, isPreview) : 1;
+        PG.drawAnimSeg(ctx, pts[0][0], pts[0][1], pts[i][0], pts[i][1], { color: P.primary, lw: n === 8 ? 1.8 : 1.2 }, dp);
+      }
       PG.drawPoint(ctx, pts[0][0], pts[0][1], '', { color: P.rose, r: 5 });
       if (footH > 0) drawFooter(ctx, sub, sub.y + bodyH + 6, footH, P.primarySoft, P.primaryBorder,
         `n = ${n}을 대각선 공식 n(n-3)/2에 대입하여 전체 대각선의 개수를 구하세요!`, P.primaryDark, isPreview);
@@ -5104,7 +5197,11 @@ async function sendRemoteHintToSelectedStudent() {
       const r = Math.min(sub.w * 0.28, bodyH * 0.38);
       const pts = PG.regPolyPts(cx, cy, r, cur.n, -90);
       PG.drawPoly(ctx, pts, 'rgba(37,99,235,0.08)', P.ink, 2.2);
-      for (let i = 2; i <= cur.n - 2; i++) PG.drawSeg(ctx, pts[0][0], pts[0][1], pts[i][0], pts[i][1], { color: P.rose, lw: 1.7 });
+      if (!isPreview && window.rbMotion) window.rbMotion.enter('u6_c64_2_d', `s${st.sel}`, 480, 'outQuart', isPreview);
+      for (let i = 2; i <= cur.n - 2; i++) {
+        const dp = (!isPreview && window.rbMotion) ? window.rbMotion.staggerProg('u6_c64_2_d', i - 2, Math.max(1, cur.n - 3), 34, 220, isPreview) : 1;
+        PG.drawAnimSeg(ctx, pts[0][0], pts[0][1], pts[i][0], pts[i][1], { color: P.rose, lw: 1.7 }, dp);
+      }
       PG.drawPoint(ctx, pts[0][0], pts[0][1], '', { color: P.rose, r: 4.8 });
       if (footH > 0) drawFooter(ctx, sub, sub.y + bodyH + 6, footH, P.primarySoft, P.primaryBorder, cur.desc, P.primaryDark, isPreview);
     },
@@ -5325,12 +5422,16 @@ async function sendRemoteHintToSelectedStudent() {
       const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * (st.tabIdx === 0 ? 0.42 : 0.5);
       const r = Math.min(sub.w * 0.24, bodyH * 0.34);
       if (st.tabIdx === 0) {
+        const dragging = !isPreview && !!eng.activeDrag;
+        const visDeg = (!isPreview && window.rbMotion)
+          ? (dragging ? (window.rbMotion.snap('u6_52_deg', st.mult * 45), st.mult * 45) : window.rbMotion.follow('u6_52_deg', st.mult * 45, 320, 'outQuart', isPreview))
+          : (st.mult * 45);
         PG.drawCircle(ctx, cx, cy, r, '#ffffff', P.ink, 2);
         for (let i = 0; i < 8; i++) {
           const a = PG.deg(180 + i * 45);
           PG.drawSeg(ctx, cx, cy, cx + Math.cos(a) * r, cy + Math.sin(a) * r, { color: '#cbd5e1', lw: 1.2, dash: [3, 3] });
         }
-        PG.drawSector(ctx, cx, cy, r, PG.deg(180), PG.deg(180 + st.mult * 45), { color: P.primary, fill: 'rgba(37,99,235,0.24)', lw: 2.5 });
+        PG.drawSector(ctx, cx, cy, r, PG.deg(180), PG.deg(180 + visDeg), { color: P.primary, fill: 'rgba(37,99,235,0.24)', lw: 2.5 });
         const ptOn = (d) => [cx + Math.cos(PG.deg(d)) * r, cy + Math.sin(PG.deg(d)) * r];
         PG.drawPoint(ctx, ptOn(180)[0], ptOn(180)[1], 'A', { dx: -13, dy: 0 });
         PG.drawPoint(ctx, ptOn(225)[0], ptOn(225)[1], 'B', { dx: -10, dy: -10 });
@@ -5340,7 +5441,14 @@ async function sendRemoteHintToSelectedStudent() {
         drawTrackHandle(eng, ctx, sub.x + 28, sub.x + sub.w - 28, ty, 1, 4, st.mult, {
           step: 1, color: P.primary, ticks: [1, 2, 3, 4], showTickLabels: !compact, tickFmt: (v) => `${v}배`,
           leftLabel: '중심각 배수', rightLabel: `중심각 ${st.mult}배 → 호·넓이도 ${st.mult}배`, role: 'prop_mult',
-          onChange: (v) => { st.mult = v; }
+          onChange: (v) => {
+            const prev = st.mult;
+            st.mult = v;
+            if (window.rbMotion && prev !== v && (v === 2 || v === 4)) {
+              const tip = ptOn(180 + v * 45);
+              window.rbMotion.drawSnapRing(tip[0], tip[1], P.primary, `${v * 45}°`);
+            }
+          }
         }, isPreview);
         if (footH > 0) drawFooter(ctx, sub, sub.y + bodyH + 6, footH, P.primarySoft, P.primaryBorder,
           '8등분 원에서 중심각이 2배, 3배가 되면 호의 길이와 부채꼴 넓이도 정비례합니다!', P.primaryDark, isPreview);
@@ -5427,8 +5535,12 @@ async function sendRemoteHintToSelectedStudent() {
 
       const cx = area.x + area.w / 2, cy = area.y + bodyH * 0.42;
       const r = Math.min(area.w * 0.25, bodyH * 0.32);
-      const hit = st.deg === 180;
-      const a1 = PG.deg(-90 - st.deg / 2), a2 = PG.deg(-90 + st.deg / 2);
+      const dragging = !isPreview && !!eng.activeDrag;
+      const visDeg = (!isPreview && window.rbMotion)
+        ? (dragging ? (window.rbMotion.snap('u6_c65_2_deg', st.deg), st.deg) : window.rbMotion.follow('u6_c65_2_deg', st.deg, 320, 'outQuart', isPreview))
+        : st.deg;
+      const hit = Math.abs(visDeg - 180) < 0.8;
+      const a1 = PG.deg(-90 - visDeg / 2), a2 = PG.deg(-90 + visDeg / 2);
       PG.drawCircle(ctx, cx, cy, r, '#ffffff', P.ink, 2.2);
       // Sector (blue or emerald)
       PG.drawSector(ctx, cx, cy, r, a1, a2, { color: hit ? P.emerald : P.primary, fill: hit ? 'rgba(5,150,105,0.28)' : 'rgba(37,99,235,0.18)', lw: 2.3 });
@@ -5441,8 +5553,15 @@ async function sendRemoteHintToSelectedStudent() {
       const ty = area.y + bodyH - (compact ? 14 : 29);
       drawTrackHandle(eng, ctx, area.x + 28, area.x + area.w - 28, ty, 45, 270, st.deg, {
         step: 15, color: hit ? P.emerald : P.primary, ticks: [45, 90, 180, 270], showTickLabels: !compact,
-        leftLabel: '중심각 조절 (부채꼴 vs 활꼴)', rightLabel: hit ? `180° — 완벽히 일치!` : `${st.deg}° (서로 다름)`, role: 'semi_deg',
-        onChange: (v) => { st.deg = v; }
+        leftLabel: '중심각 조절 (부채꼴 vs 활꼴)', rightLabel: st.deg === 180 ? `180° — 완벽히 일치!` : `${st.deg}° (서로 다름)`, role: 'semi_deg',
+        onChange: (v) => {
+          const prev = st.deg;
+          st.deg = v;
+          if (window.rbMotion && prev !== v) {
+            if (v === 180) window.rbMotion.drawSnapRing(cx, cy, P.emerald, '180° 반원 일치!');
+            else if (v === 90) window.rbMotion.drawSnapRing(cx, cy, P.primary, '90°');
+          }
+        }
       }, isPreview);
       if (footH > 0) drawFooter(ctx, area, area.y + bodyH + 8, footH, hit ? P.emeraldSoft : P.primarySoft, hit ? P.emeraldBorder : P.primaryBorder,
         hit ? '두 반지름이 현(지름)과 일치하여 부채꼴과 활꼴이 같은 도형이 되었습니다!' : '파란 부채꼴과 빨간 점선 활꼴이 완전히 같아지는 중심각을 찾아보세요!', hit ? P.emeraldDark : P.primaryDark, isPreview);
@@ -5569,7 +5688,11 @@ async function sendRemoteHintToSelectedStudent() {
       });
 
       // Live swinging rope & seat at st.ang (0=A -> 110=D)
-      const curA = PG.deg(145 - st.ang);
+      const dragging = !isPreview && !!eng.activeDrag;
+      const visAng = (!isPreview && window.rbMotion)
+        ? (dragging ? (window.rbMotion.snap('u6_t65_ang', st.ang), st.ang) : window.rbMotion.spring('u6_t65_ang', st.ang, { stiffness: 150, damping: 13 }, isPreview))
+        : st.ang;
+      const curA = PG.deg(145 - visAng);
       const seat = ptAt(curA);
       PG.drawSeg(ctx, ox, oy, seat[0], seat[1], { color: '#78350f', lw: 3 });
       PG.drawCircle(ctx, seat[0], seat[1], 8.5, P.rose, '#ffffff', 2.2);
@@ -5646,14 +5769,58 @@ async function sendRemoteHintToSelectedStudent() {
       const cx = sub.x + sub.w / 2, cy = sub.y + bodyH * (st.tabIdx === 0 ? 0.42 : 0.62);
       const r = Math.min(sub.w * 0.28, bodyH * (st.tabIdx === 0 ? 0.32 : 0.48));
       if (st.tabIdx === 0) {
+        const dragging = !isPreview && !!eng.activeDrag;
+        const visDeg = (!isPreview && window.rbMotion)
+          ? (dragging ? (window.rbMotion.snap('u6_62_deg', st.deg), st.deg) : window.rbMotion.follow('u6_62_deg', st.deg, 360, 'outQuart', isPreview))
+          : st.deg;
+        const specialAngles = [60, 90, 120, 180];
+        const aEnd = PG.deg(-visDeg);
+        const tipX = cx + Math.cos(aEnd) * r, tipY = cy + Math.sin(aEnd) * r;
         PG.drawCircle(ctx, cx, cy, r, '#ffffff', '#cbd5e1', 1.5);
-        PG.drawSector(ctx, cx, cy, r, PG.deg(-st.deg), PG.deg(0), { color: P.primary, lw: 2.5 });
-        drawHaloStr(ctx, cx, cy + 16, `x/360 = ${st.deg}/360`, 10.6, P.primaryDark);
+        PG.drawSector(ctx, cx, cy, r, aEnd, PG.deg(0), { color: P.primary, lw: 2.5 });
+        // Highlight outer arc length stroke crisply
+        ctx.save();
+        ctx.strokeStyle = P.rose; ctx.lineWidth = 3.4; ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.arc(cx, cy, r, aEnd, 0); ctx.stroke();
+        ctx.restore();
+        PG.drawPoint(ctx, tipX, tipY, '', { color: P.rose, r: 6.2, glow: true });
+        drawHaloStr(ctx, cx, cy + 16, `x/360 = ${Math.round(visDeg)}/360`, 10.6, P.primaryDark);
+        const applyDeg = (rawDeg) => {
+          let d = Math.max(30, Math.min(300, Math.round(rawDeg)));
+          for (let i = 0; i < specialAngles.length; i++) {
+            if (Math.abs(d - specialAngles[i]) <= 4) { d = specialAngles[i]; break; }
+          }
+          const prev = st.deg;
+          st.deg = d;
+          if (window.rbMotion && prev !== d && specialAngles.indexOf(d) >= 0) {
+            const radD = PG.deg(-d);
+            window.rbMotion.drawSnapRing(cx + Math.cos(radD) * r, cy + Math.sin(radD) * r, P.primary, `${d}°`);
+          }
+        };
+        if (!isPreview) {
+          eng.addHit({
+            shape: 'circle', cx: tipX, cy: tipY, r: 22, draggable: true, role: 'sec_tip_drag',
+            onDrag: (mx, my) => {
+              let deg = (-Math.atan2(my - cy, mx - cx) * 180) / Math.PI;
+              if (deg < 0) deg += 360;
+              applyDeg(deg);
+            }
+          });
+        }
+        if (!compact) {
+          const bw = 44, bgap = 5, sx = sub.x + sub.w - (bw * 4 + bgap * 3) - 10;
+          specialAngles.forEach((sv, idx) => {
+            drawBtn(eng, ctx, sx + idx * (bw + bgap), sub.y + 8, bw, 22, `${sv}°`, {
+              active: st.deg === sv, role: `sec_pre_${sv}`, fontSize: 9.8,
+              onClick: () => applyDeg(sv)
+            }, isPreview);
+          });
+        }
         const ty = sub.y + bodyH - (compact ? 14 : 29);
         drawTrackHandle(eng, ctx, sub.x + 28, sub.x + sub.w - 28, ty, 30, 300, st.deg, {
-          step: 15, color: P.primary, ticks: [30, 90, 180, 300], showTickLabels: !compact,
+          step: 15, color: P.primary, ticks: [60, 90, 120, 180, 300], showTickLabels: !compact,
           leftLabel: '중심각 x° 조절', rightLabel: `${st.deg}°`, role: 'sec_x',
-          onChange: (v) => { st.deg = v; }
+          onChange: applyDeg
         }, isPreview);
       } else if (st.tabIdx === 1) {
         const ox = cx - r * 0.5;
@@ -5693,14 +5860,17 @@ async function sendRemoteHintToSelectedStudent() {
         const fanCx = sub.x + sub.w * 0.5, fanCy = topPad;
         const rectW = (N / 2 + 0.5) * chordW;
         const rectX0 = sub.x + (sub.w - rectW) / 2, rectY0 = topPad;
-        const t = (eng.activeDrag || !window.rbMotion)
-          ? st.morph
-          : window.rbMotion.follow('u6_63_morph', st.morph, 680, 'inOutCubic', isPreview);
+        const t = (!isPreview && window.rbMotion)
+          ? (eng.activeDrag ? (window.rbMotion.snap('u6_63_morph', st.morph), st.morph) : window.rbMotion.follow('u6_63_morph', st.morph, 680, 'inOutCubic', isPreview))
+          : st.morph;
         if (!compact) {
           drawBtn(eng, ctx, sub.x + sub.w - 134, sub.y + 8, 124, 24, st.morph >= 0.5 ? '부채꼴로 접기 ↺' : '직사각형 변형 ▶', {
             active: st.morph < 0.5, bg: st.morph >= 0.5 ? '#ffffff' : P.emerald, border: P.emerald,
             color: st.morph >= 0.5 ? P.emeraldDark : '#ffffff', size: 10.2, role: 'auto_morph_63',
-            onClick: () => { st.morph = st.morph >= 0.5 ? 0 : 1; }
+            onClick: () => {
+              st.morph = st.morph >= 0.5 ? 0 : 1;
+              if (st.morph === 1 && window.rbMotion) window.rbMotion.burst(sub.x + sub.w / 2, rectY0 + hTri * 0.5, P.emerald, 'S = ½rl!');
+            }
           }, isPreview);
         }
 
@@ -6331,13 +6501,18 @@ async function sendRemoteHintToSelectedStudent() {
     // 7-11: Final 10 Bespoke Pizza Slice Comparator (A: r=12, 6 slices vs B: r=14, 8 slices) (p.207)
     u6_f10_pizza_lab(eng, ctx, area, st, isPreview) {
       if (st.hl == null) st.hl = 0; // 0: whole pizzas, 1: 1-slice side-by-side comparison!
+      if (st.pull == null) st.pull = 1; // 1 = featured slice pulled out, 0 = tucked in
       const sub = drawTabBar(eng, ctx, area, ['전체 피자 (6등분 vs 8등분)', '한 조각 직접 비교'], st.hl, (i) => { st.hl = i; }, isPreview);
       const compact = sub.h < 155;
       const footH = compact ? 0 : 28;
       const bodyH = Math.max(76, sub.h - footH - (footH ? 6 : 0));
       drawStage(ctx, sub.x, sub.y, sub.w, bodyH, { dots: true, bg: P.surfaceWarm, border: P.amberBorder });
 
-      const drawPizza = (cx, cy, r, slices, lbl, col) => {
+      const pullT = (!isPreview && window.rbMotion)
+        ? window.rbMotion.spring('u6_f10_pull', st.pull, { stiffness: 175, damping: 15 }, isPreview)
+        : st.pull;
+
+      const drawPizza = (cx, cy, r, slices, lbl, col, roleName) => {
         const g = window.RB_GFX;
         if (g && g.Art && g.Art.groundShadow) {
           g.Art.groundShadow(ctx, cx, cy + r * 0.88, r * 0.88, r * 0.22, 0.12);
@@ -6359,31 +6534,44 @@ async function sendRemoteHintToSelectedStudent() {
           ctx.beginPath(); ctx.arc(cx + Math.cos(am) * r * 0.56, cy + Math.sin(am) * r * 0.56, Math.max(2.8, r * 0.08), 0, Math.PI * 2); ctx.fill();
         }
         ctx.restore();
-        // Pulled-out featured slice rendered with RB_GFX.Art.drawPizzaSector!
-        const ox = cx + 6, oy = cy;
+        // Pulled-out featured slice rendered with RB_GFX.Art.drawPizzaSector + spring glide!
+        const ox = cx + 10 * pullT, oy = cy;
         if (g && g.Art && g.Art.drawPizzaSector) {
           g.Art.drawPizzaSector(ctx, ox, oy, r, -aCut, aCut);
         }
         PG.drawSector(ctx, ox, oy, r, -aCut, aCut, { color: col, fill: 'rgba(255,255,255,0.01)', stroke: col, lw: 2.5 });
         drawStr(ctx, cx, cy + r + 16, lbl, compact ? 9.6 : 11, col, 'center', '800');
+        if (!isPreview) {
+          eng.addHit({
+            shape: 'circle', cx, cy, r: r + 8, role: roleName,
+            onClick: () => {
+              st.pull = st.pull > 0.5 ? 0 : 1;
+              if (st.pull > 0.5 && window.rbMotion) window.rbMotion.drawSnapRing(ox + r * 0.7, oy, col, `${Math.round(360 / slices)}°`);
+            }
+          });
+        }
       };
 
       const cy = sub.y + bodyH * 0.46;
       const baseR = Math.min(sub.w * 0.16, bodyH * 0.34);
       if (st.hl === 0) {
-        drawPizza(sub.x + sub.w * 0.27, cy, baseR * (12 / 14), 6, 'A 피자 (r=12 cm, 6등분)', P.primaryDark);
-        drawPizza(sub.x + sub.w * 0.73, cy, baseR, 8, 'B 피자 (r=14 cm, 8등분)', P.roseDark);
+        drawPizza(sub.x + sub.w * 0.27, cy, baseR * (12 / 14), 6, 'A 피자 (r=12 cm, 6등분)', P.primaryDark, 'pizza_a');
+        drawPizza(sub.x + sub.w * 0.73, cy, baseR, 8, 'B 피자 (r=14 cm, 8등분)', P.roseDark, 'pizza_b');
       } else {
+        const sweepP = (!isPreview && window.rbMotion)
+          ? window.rbMotion.enter('u6_f10_cmp', 'slice_cmp', 480, 'outQuart', isPreview)
+          : 1;
         const yB = sub.y + bodyH * 0.72, sr = Math.min(sub.w * 0.32, bodyH * 0.52);
+        const angA = -60 * sweepP, angB = -45 * sweepP;
         const g = window.RB_GFX;
         if (g && g.Art && g.Art.drawPizzaSector) {
-          g.Art.drawPizzaSector(ctx, sub.x + sub.w * 0.14, yB, sr * (12 / 14), PG.deg(-60), PG.deg(0));
-          PG.drawSector(ctx, sub.x + sub.w * 0.14, yB, sr * (12 / 14), PG.deg(-60), PG.deg(0), { color: P.primary, fill: 'rgba(255,255,255,0.01)', stroke: P.primary, lw: 2.4 });
-          g.Art.drawPizzaSector(ctx, sub.x + sub.w * 0.56, yB, sr, PG.deg(-45), PG.deg(0));
-          PG.drawSector(ctx, sub.x + sub.w * 0.56, yB, sr, PG.deg(-45), PG.deg(0), { color: P.rose, fill: 'rgba(255,255,255,0.01)', stroke: P.rose, lw: 2.4 });
+          g.Art.drawPizzaSector(ctx, sub.x + sub.w * 0.14, yB, sr * (12 / 14), PG.deg(angA), PG.deg(0));
+          PG.drawSector(ctx, sub.x + sub.w * 0.14, yB, sr * (12 / 14), PG.deg(angA), PG.deg(0), { color: P.primary, fill: 'rgba(255,255,255,0.01)', stroke: P.primary, lw: 2.4 });
+          g.Art.drawPizzaSector(ctx, sub.x + sub.w * 0.56, yB, sr, PG.deg(angB), PG.deg(0));
+          PG.drawSector(ctx, sub.x + sub.w * 0.56, yB, sr, PG.deg(angB), PG.deg(0), { color: P.rose, fill: 'rgba(255,255,255,0.01)', stroke: P.rose, lw: 2.4 });
         } else {
-          PG.drawSector(ctx, sub.x + sub.w * 0.14, yB, sr * (12 / 14), PG.deg(-60), PG.deg(0), { color: P.primary, fill: 'rgba(253,230,138,0.85)', lw: 2.6 });
-          PG.drawSector(ctx, sub.x + sub.w * 0.56, yB, sr, PG.deg(-45), PG.deg(0), { color: P.rose, fill: 'rgba(253,230,138,0.85)', lw: 2.6 });
+          PG.drawSector(ctx, sub.x + sub.w * 0.14, yB, sr * (12 / 14), PG.deg(angA), PG.deg(0), { color: P.primary, fill: 'rgba(253,230,138,0.85)', lw: 2.6 });
+          PG.drawSector(ctx, sub.x + sub.w * 0.56, yB, sr, PG.deg(angB), PG.deg(0), { color: P.rose, fill: 'rgba(253,230,138,0.85)', lw: 2.6 });
         }
         drawStr(ctx, sub.x + sub.w * 0.26, yB + 18, 'A (r=12, 60°)', 10.6, P.primaryDark, 'center', '800');
         drawStr(ctx, sub.x + sub.w * 0.72, yB + 18, 'B (r=14, 45°)', 10.6, P.roseDark, 'center', '800');
@@ -6414,7 +6602,11 @@ async function sendRemoteHintToSelectedStudent() {
       PG.drawPoly(ctx, [[a2X, yL], [b2X, yL], [a2X + L / 2, yL - hTri]], 'rgba(225,29,72,0.08)', '#cbd5e1', 1.4);
 
       // Trace red circular arcs of vertex B!
-      const t1 = Math.min(1, st.t), t2 = Math.max(0, st.t - 1);
+      const dragging = !isPreview && !!eng.activeDrag;
+      const visT = (!isPreview && window.rbMotion)
+        ? (dragging ? (window.rbMotion.snap('u6_f11_t', st.t), st.t) : window.rbMotion.follow('u6_f11_t', st.t, 820, 'inOutCubic', isPreview))
+        : st.t;
+      const t1 = Math.min(1, visT), t2 = Math.max(0, visT - 1);
       if (t1 > 0.01) {
         ctx.save(); ctx.strokeStyle = P.rose; ctx.lineWidth = 3; ctx.setLineDash([5, 3]);
         ctx.beginPath(); ctx.arc(cX, yL, L, Math.PI, Math.PI + PG.deg(120 * t1), false); ctx.stroke(); ctx.restore();
@@ -6426,7 +6618,7 @@ async function sendRemoteHintToSelectedStudent() {
 
       // Compute current live triangle vertices!
       let pB, pC, pA;
-      if (st.t <= 1) {
+      if (visT <= 1) {
         const phi = PG.deg(120 * t1);
         pC = [cX, yL];
         pB = [cX + Math.cos(Math.PI + phi) * L, yL + Math.sin(Math.PI + phi) * L];
@@ -6440,6 +6632,15 @@ async function sendRemoteHintToSelectedStudent() {
       PG.drawPoly(ctx, [pA, pB, pC], 'rgba(225,29,72,0.18)', P.roseDark, 2.3);
       PG.drawPoint(ctx, pB[0], pB[1], 'B', { color: P.rose, r: 5.5, dy: -12 });
       drawHaloStr(ctx, x0 + L / 2, yL + 13, '12 cm', 10.2, P.sub);
+      if (!compact) {
+        drawBtn(eng, ctx, area.x + area.w - 116, area.y + 10, 104, 24, st.t >= 1.95 ? '처음으로 ↺' : '2회 굴리기 ▶', {
+          active: st.t < 1.95, role: 'roll_tri_auto', fontSize: 10.2,
+          onClick: () => {
+            st.t = st.t >= 1.95 ? 0 : 2;
+            if (st.t === 2 && window.rbMotion) window.rbMotion.burst(b2X, yL, P.rose, '120° × 2회!');
+          }
+        }, isPreview);
+      }
 
       const ty = area.y + bodyH - (compact ? 14 : 29);
       drawTrackHandle(eng, ctx, area.x + 28, area.x + area.w - 28, ty, 0, 2, st.t, {
@@ -6493,13 +6694,17 @@ async function sendRemoteHintToSelectedStudent() {
       const r4 = 4 * u, r2 = 2 * u, r1 = 1 * u;
 
       // 1) Main 270° sector (from -180° CW to +90°)
-      const mainAng = Math.min(270, st.sweep);
+      const dragging = !isPreview && !!eng.activeDrag;
+      const visSweep = (!isPreview && window.rbMotion)
+        ? (dragging ? (window.rbMotion.snap('u6_f13_sw', st.sweep), st.sweep) : window.rbMotion.follow('u6_f13_sw', st.sweep, 760, 'outQuart', isPreview))
+        : st.sweep;
+      const mainAng = Math.min(270, visSweep);
       if (mainAng > 0) {
         PG.drawSector(ctx, ox, oy, r4, PG.deg(-180), PG.deg(-180 + mainAng), { color: P.primary, fill: 'rgba(59,130,246,0.2)', lw: 2 });
       }
       // 2) Top-left corner wrap (center ox-2u, oy; radius 2m; 90° from 180° -> 90°)
-      if (st.sweep > 270) {
-        const subF = Math.min(1, (st.sweep - 270) / 90);
+      if (visSweep > 270) {
+        const subF = Math.min(1, (visSweep - 270) / 90);
         PG.drawSector(ctx, ox - 2 * u, oy, r2, PG.deg(180 - 90 * subF), PG.deg(180), { color: P.emerald, fill: 'rgba(16,185,129,0.28)', lw: 2 });
         // 3) Bottom-right corner wrap (center ox, oy+3u; radius 1m; 90° from 90° -> 180°)
         PG.drawSector(ctx, ox, oy + 3 * u, r1, PG.deg(90), PG.deg(90 + 90 * subF), { color: P.rose, fill: 'rgba(225,29,72,0.28)', lw: 2 });
@@ -6511,19 +6716,28 @@ async function sendRemoteHintToSelectedStudent() {
       PG.drawPoint(ctx, ox, oy, '', { color: P.ink, r: 4.5 });
 
       // Live taut rope line to goat!
-      if (st.sweep <= 270) {
-        const rad = PG.deg(-180 + st.sweep);
+      if (visSweep <= 270) {
+        const rad = PG.deg(-180 + visSweep);
         const gx = ox + Math.cos(rad) * r4, gy = oy + Math.sin(rad) * r4;
         PG.drawSeg(ctx, ox, oy, gx, gy, { color: '#78350f', lw: 2.4, dash: [4, 2] });
         PG.drawCircle(ctx, gx, gy, 7, '#ffffff', '#78350f', 2.4);
       } else {
-        const ang2 = PG.deg(180 - (st.sweep - 270));
+        const ang2 = PG.deg(180 - (visSweep - 270));
         const gx = ox - 2 * u + Math.cos(ang2) * r2, gy = oy + Math.sin(ang2) * r2;
         PG.drawSeg(ctx, ox, oy, ox - 2 * u, oy, { color: '#78350f', lw: 2.4 });
         PG.drawSeg(ctx, ox - 2 * u, oy, gx, gy, { color: '#78350f', lw: 2.4, dash: [4, 2] });
         PG.drawCircle(ctx, gx, gy, 7, '#ffffff', '#78350f', 2.4);
       }
       drawHaloStr(ctx, ox + r4 * 0.52, oy - r4 * 0.56, '4 m', 10.6, P.primaryDark);
+      if (!compact) {
+        drawBtn(eng, ctx, area.x + area.w - 114, area.y + 10, 102, 24, st.sweep >= 360 ? '되돌리기 ↺' : '360° 펼치기 ▶', {
+          active: st.sweep < 360, role: 'goat_auto', fontSize: 10.2,
+          onClick: () => {
+            st.sweep = st.sweep >= 360 ? 90 : 360;
+            if (st.sweep === 360 && window.rbMotion) window.rbMotion.burst(ox, oy, P.emerald, '전체 영역 완성!');
+          }
+        }, isPreview);
+      }
 
       const ty = area.y + bodyH - (compact ? 14 : 29);
       drawTrackHandle(eng, ctx, area.x + 28, area.x + area.w - 28, ty, 30, 360, st.sweep, {

@@ -4463,6 +4463,37 @@ async function sendRemoteHintToSelectedStudent() {
       else if (mode === 'mondrian_grid_lab') this.drawMondrianGridLab(ctx, area, lab, st, isPreview);
       else if (mode === 'journalist_project_lab') this.drawJournalistProjectLab(ctx, area, lab, st, isPreview);
       else this.drawCoordPlaneLab(ctx, area, lab, st, isPreview);
+
+      if (window.rbMotion && window.rbMotion.drawBursts) window.rbMotion.drawBursts(ctx, isPreview);
+    },
+
+    drawQuickActionBar(ctx, x, y, w, buttons, isPreview) {
+      if (!buttons || !buttons.length) return y;
+      const g = window.RB_GFX;
+      const h = 28, gap = 6;
+      const bw = Math.floor((w - gap * (buttons.length - 1)) / buttons.length);
+      buttons.forEach((btn, idx) => {
+        const bx = x + idx * (bw + gap);
+        const role = btn.role || `qbtn_${idx}`;
+        if (g && g.UI && g.UI.drawBtn) {
+          g.UI.drawBtn(this, ctx, bx, y, bw, h, btn.label, {
+            active: !!btn.active,
+            role,
+            r: 8,
+            size: 10.6,
+            weight: btn.active ? '800' : '700',
+            bg: btn.bg,
+            border: btn.border,
+            color: btn.color,
+            onClick: btn.onClick
+          }, isPreview);
+        } else {
+          fillStrokeBox(ctx, bx, y, bw, h, 8, btn.active ? P.primarySoft : '#ffffff', btn.active ? P.primary : P.border, btn.active ? 1.7 : 1.1);
+          drawMathStr(ctx, bx + bw / 2, y + h / 2, btn.label, 10.6, btn.active ? P.primaryDark : P.sub, 'center', btn.active ? '800' : '700');
+          if (!isPreview && btn.onClick) this.addHit({ x: bx, y, w: bw, h, role, onClick: btn.onClick });
+        }
+      });
+      return y + h + 8;
     },
 
     // =========================================================================
@@ -4659,6 +4690,104 @@ async function sendRemoteHintToSelectedStudent() {
       const yMax = cur.yMax != null ? cur.yMax : (lab.yMax != null ? lab.yMax : 5);
       const snap = cur.snap != null ? cur.snap : (lab.snap != null ? lab.snap : 1);
 
+      // Compact spoiler-free parameter shift/preset controls for linear graph variants (smooth rbMotion.follow)
+      if (!isPreview && (area.y + area.h - cy) >= 250) {
+        if (variant === 'parallel_shift') {
+          const curRawB = Math.max(yMin + 1, Math.min(yMax - 1, st.shiftB != null ? st.shiftB : 0));
+          const stepB = snap >= 1 ? 1 : snap;
+          cy = this.drawQuickActionBar(ctx, area.x, cy, area.w, [
+            {
+              label: `y축 −${fmtNum(stepB)}`,
+              role: 'shift_dec',
+              onClick: () => {
+                const nb = Math.max(yMin + 1, Math.min(yMax - 1, Math.round((curRawB - stepB) / stepB) * stepB));
+                if (nb !== st.shiftB) { st.shiftB = nb; st._pendingSnap = 'shift_b'; }
+                this.setReadout(`y축 방향 평행이동량: ${st.shiftB > 0 ? '+' : ''}${fmtNum(st.shiftB)}`);
+              }
+            },
+            {
+              label: '원래 위치 (0)',
+              role: 'shift_zero',
+              active: Math.abs(curRawB) < 1e-6,
+              onClick: () => {
+                if (Math.abs(st.shiftB || 0) > 1e-6) { st.shiftB = 0; st._pendingSnap = 'shift_b'; }
+                this.setReadout('기준 그래프 (평행이동 0)');
+              }
+            },
+            {
+              label: `y축 +${fmtNum(stepB)}`,
+              role: 'shift_inc',
+              onClick: () => {
+                const nb = Math.max(yMin + 1, Math.min(yMax - 1, Math.round((curRawB + stepB) / stepB) * stepB));
+                if (nb !== st.shiftB) { st.shiftB = nb; st._pendingSnap = 'shift_b'; }
+                this.setReadout(`y축 방향 평행이동량: ${st.shiftB > 0 ? '+' : ''}${fmtNum(st.shiftB)}`);
+              }
+            }
+          ], isPreview);
+        } else if (variant === 'ab_quadrant_lab') {
+          const curA = st.slopeA != null ? st.slopeA : 1;
+          const curB = st.bVal != null ? st.bVal : 1;
+          const presets = [
+            { label: 'a>0, b>0', a: 1, b: 2, role: 'ab_pp' },
+            { label: 'a>0, b<0', a: 1, b: -2, role: 'ab_pm' },
+            { label: 'a<0, b>0', a: -1, b: 2, role: 'ab_mp' },
+            { label: 'a<0, b<0', a: -1, b: -2, role: 'ab_mm' }
+          ];
+          cy = this.drawQuickActionBar(ctx, area.x, cy, area.w, presets.map((pr) => ({
+            label: pr.label,
+            role: pr.role,
+            active: (curA > 0) === (pr.a > 0) && curB !== 0 && (curB > 0) === (pr.b > 0),
+            onClick: () => {
+              st.slopeA = pr.a;
+              st.bVal = Math.max(yMin + 1, Math.min(yMax - 1, pr.b));
+              st._pendingSnap = 'ab';
+              this.setReadout(`기울기 a = ${fmtNum(st.slopeA)}, y절편 b = ${fmtNum(st.bVal)}`);
+            }
+          })), isPreview);
+        } else if (variant === 'two_lines_lab') {
+          const curA2 = st.slope2 != null ? st.slope2 : 1;
+          const curB2 = st.b2 != null ? st.b2 : -2;
+          cy = this.drawQuickActionBar(ctx, area.x, cy, area.w, [
+            {
+              label: '기울기 −0.5',
+              role: 'l2_a_dec',
+              onClick: () => {
+                const na = Math.max(-3, Math.round((curA2 - 0.5) * 2) / 2);
+                if (na !== st.slope2) { st.slope2 = na; st._pendingSnap = 'two_lines'; }
+                this.setReadout(`직선② 기울기 = ${fmtNum(st.slope2)}, y절편 = ${fmtNum(st.b2)}`);
+              }
+            },
+            {
+              label: '기울기 +0.5',
+              role: 'l2_a_inc',
+              onClick: () => {
+                const na = Math.min(3, Math.round((curA2 + 0.5) * 2) / 2);
+                if (na !== st.slope2) { st.slope2 = na; st._pendingSnap = 'two_lines'; }
+                this.setReadout(`직선② 기울기 = ${fmtNum(st.slope2)}, y절편 = ${fmtNum(st.b2)}`);
+              }
+            },
+            {
+              label: 'y절편 −1',
+              role: 'l2_b_dec',
+              onClick: () => {
+                const nb = Math.max(yMin + 1, Math.round(curB2 - 1));
+                if (nb !== st.b2) { st.b2 = nb; st._pendingSnap = 'two_lines'; }
+                this.setReadout(`직선② 기울기 = ${fmtNum(st.slope2)}, y절편 = ${fmtNum(st.b2)}`);
+              }
+            },
+            {
+              label: 'y절편 +1',
+              role: 'l2_b_inc',
+              onClick: () => {
+                const nb = Math.min(yMax - 1, Math.round(curB2 + 1));
+                if (nb !== st.b2) { st.b2 = nb; st._pendingSnap = 'two_lines'; }
+                this.setReadout(`직선② 기울기 = ${fmtNum(st.slope2)}, y절편 = ${fmtNum(st.b2)}`);
+              }
+            }
+          ], isPreview);
+        }
+      }
+
       const footerH = 36;
       const planeBoxH = Math.max(195, area.y + area.h - cy - footerH - 8);
       drawStageCard(ctx, area.x, cy, area.w, planeBoxH, { r: 14, bg: '#ffffff', border: 'rgba(148,163,184,0.38)' });
@@ -4737,7 +4866,14 @@ async function sendRemoteHintToSelectedStudent() {
         const rawB = Math.max(yMin + 1, Math.min(yMax - 1, st.shiftB != null ? st.shiftB : 0));
         const b = (this.activeDrag || !window.rbMotion)
           ? rawB
-          : window.rbMotion.follow('g2_u4_shiftB', rawB, 420, 'outBack', isPreview);
+          : window.rbMotion.follow('g2_u4_shiftB', rawB, 380, 'outQuart', isPreview);
+
+        if (!isPreview && st._pendingSnap === 'shift_b') {
+          st._pendingSnap = null;
+          if (window.rbMotion && Math.abs((baseB + rawB) - Math.round(baseB + rawB)) < 1e-6) {
+            window.rbMotion.drawSnapRing(pl.toX(0), pl.toY(baseB + rawB), P.primary, `y절편 ${fmtNum(baseB + rawB)}`);
+          }
+        }
 
         // Base line dashed
         pl.drawClippedLine((x) => a * x + baseB, '#94a3b8', 2, true);
@@ -4790,9 +4926,15 @@ async function sendRemoteHintToSelectedStudent() {
           this.addHit({
             x: pl.gx, y: pl.gy, w: pl.gw, h: pl.gh, draggable: true, priority: true, role: 'drag_shift', cx: hx, cy: hy,
             onDrag: (_mx, my) => {
+              const prevB = st.shiftB;
               const rawY = Math.round(pl.fromY(my) / snap) * snap;
               st.shiftB = Math.max(yMin + 1, Math.min(yMax - 1, rawY - baseB));
-              if (window.rbMotion) window.rbMotion.snap('g2_u4_shiftB', st.shiftB);
+              if (window.rbMotion) {
+                window.rbMotion.snap('g2_u4_shiftB', st.shiftB);
+                if (st.shiftB !== prevB && Math.abs((baseB + st.shiftB) - Math.round(baseB + st.shiftB)) < 1e-6) {
+                  window.rbMotion.drawSnapRing(pl.toX(0), pl.toY(baseB + st.shiftB), P.primary, `y절편 ${fmtNum(baseB + st.shiftB)}`);
+                }
+              }
               this.setReadout(`y축 방향 평행이동량: ${st.shiftB > 0 ? '+' : ''}${fmtNum(st.shiftB)}`);
             }
           });
@@ -4808,8 +4950,27 @@ async function sendRemoteHintToSelectedStudent() {
 
       // --- VARIANT C: Direct 2-Handle Slope (a) & y-Intercept (b) Quadrant Explorer ---
       else if (variant === 'ab_quadrant_lab') {
-        const a = st.slopeA != null ? st.slopeA : 1;
-        const b = st.bVal != null ? st.bVal : 1;
+        const rawA = st.slopeA != null ? st.slopeA : 1;
+        const rawB = st.bVal != null ? st.bVal : 1;
+        const a = (this.activeDrag || !window.rbMotion)
+          ? rawA
+          : window.rbMotion.follow('g2_u4_slopeA', rawA, 380, 'outQuart', isPreview);
+        const b = (this.activeDrag || !window.rbMotion)
+          ? rawB
+          : window.rbMotion.follow('g2_u4_bVal', rawB, 380, 'outQuart', isPreview);
+
+        if (!isPreview && st._pendingSnap === 'ab') {
+          st._pendingSnap = null;
+          if (window.rbMotion) {
+            if (Math.abs(rawB - Math.round(rawB)) < 1e-6) {
+              window.rbMotion.drawSnapRing(pl.toX(0), pl.toY(rawB), P.purple, `y절편 ${fmtNum(rawB)}`);
+            }
+            const xi = Math.abs(rawA) > 1e-6 ? (-rawB / rawA) : null;
+            if (xi != null && xi >= xMin && xi <= xMax && Math.abs(xi - Math.round(xi)) < 1e-6 && Math.abs(xi) > 1e-6) {
+              window.rbMotion.drawSnapRing(pl.toX(xi), pl.toY(0), P.primary, `x절편 ${fmtNum(xi)}`);
+            }
+          }
+        }
         pl.drawClippedLine((x) => a * x + b, P.primary, 2.8, false);
 
         // Handle 1: y-intercept handle on y-axis (0, b)
@@ -4851,25 +5012,45 @@ async function sendRemoteHintToSelectedStudent() {
           this.addHit({
             x: bX - 20, y: pl.gy, w: 40, h: pl.gh, draggable: true, priority: true, cx: bX, cy: bY, role: 'drag_b',
             onDrag: (_mx, my) => {
+              const prevB = st.bVal;
               const nb = Math.round(pl.fromY(my) * 2) / 2;
               st.bVal = Math.max(yMin + 1, Math.min(yMax - 1, nb));
+              if (window.rbMotion) {
+                window.rbMotion.snap('g2_u4_bVal', st.bVal);
+                if (st.bVal !== prevB && Math.abs(st.bVal - Math.round(st.bVal)) < 1e-6) {
+                  window.rbMotion.drawSnapRing(pl.toX(0), pl.toY(st.bVal), P.purple, `y절편 ${fmtNum(st.bVal)}`);
+                }
+              }
               this.setReadout(`y절편 b = ${fmtNum(st.bVal)}, 기울기 a = ${fmtNum(st.slopeA)}`);
             }
           });
           this.addHit({
             x: pl.gx, y: pl.gy, w: pl.gw, h: pl.gh, draggable: true, cx: sX, cy: sY, role: 'drag_a',
             onDrag: (mx, my) => {
+              const prevA = st.slopeA;
               const gxVal = pl.fromX(mx);
               const gyVal = pl.fromY(my);
               if (Math.abs(gxVal) < 0.4) return;
               let na = Math.round(((gyVal - st.bVal) / gxVal) * 2) / 2;
               if (Math.abs(na) < 0.25) na = na >= 0 ? 0.5 : -0.5;
               st.slopeA = Math.max(-3, Math.min(3, na));
+              if (window.rbMotion) {
+                window.rbMotion.snap('g2_u4_slopeA', st.slopeA);
+                if (st.slopeA !== prevA) {
+                  const xi = -st.bVal / st.slopeA;
+                  if (xi >= xMin && xi <= xMax && Math.abs(xi - Math.round(xi)) < 1e-6) {
+                    window.rbMotion.drawSnapRing(pl.toX(xi), pl.toY(0), P.primary, `x절편 ${fmtNum(xi)}`);
+                  } else if (Math.abs(st.slopeA - Math.round(st.slopeA)) < 1e-6) {
+                    const snapY = Math.max(yMin + 0.5, Math.min(yMax - 0.5, st.slopeA * 2 + st.bVal));
+                    window.rbMotion.drawSnapRing(pl.toX(2), pl.toY(snapY), P.primary, `a=${fmtNum(st.slopeA)}`);
+                  }
+                }
+              }
               this.setReadout(`기울기 a = ${fmtNum(st.slopeA)} (${st.slopeA > 0 ? '오른쪽 위 ↗' : '오른쪽 아래 ↘'}), y절편 b = ${fmtNum(st.bVal)}`);
             }
           });
         }
-        footerText = `a = ${fmtNum(a)} (${a > 0 ? '양수 ↗' : '음수 ↘'}), b = ${fmtNum(b)}  |  보라(↕)·파랑(↻) 핸들 직접 드래그`;
+        footerText = `a = ${fmtNum(rawA)} (${rawA > 0 ? '양수 ↗' : '음수 ↘'}), b = ${fmtNum(rawB)}  |  보라(↕)·파랑(↻) 핸들 직접 드래그`;
         footerBg = P.primarySoft; footerBorder = P.primaryBorder; footerColor = P.primaryDark;
       }
 
@@ -4877,8 +5058,36 @@ async function sendRemoteHintToSelectedStudent() {
       else if (variant === 'two_lines_lab') {
         const a1 = cur.a1 != null ? cur.a1 : (lab.a1 != null ? lab.a1 : 2);
         const b1 = cur.b1 != null ? cur.b1 : (lab.b1 != null ? lab.b1 : 1);
-        const a2 = st.slope2 != null ? st.slope2 : 1;
-        const b2 = st.b2 != null ? st.b2 : -2;
+        const rawA2 = st.slope2 != null ? st.slope2 : 1;
+        const rawB2 = st.b2 != null ? st.b2 : -2;
+        const a2 = (this.activeDrag || !window.rbMotion)
+          ? rawA2
+          : window.rbMotion.follow('g2_u4_slope2', rawA2, 360, 'outQuart', isPreview);
+        const b2 = (this.activeDrag || !window.rbMotion)
+          ? rawB2
+          : window.rbMotion.follow('g2_u4_b2', rawB2, 360, 'outQuart', isPreview);
+
+        const triggerTwoLinesSnap = (ta2, tb2) => {
+          if (!window.rbMotion) return;
+          if (Math.abs(a1 - ta2) > 1e-6) {
+            const ix0 = (tb2 - b1) / (a1 - ta2);
+            const iy0 = a1 * ix0 + b1;
+            if (ix0 >= xMin && ix0 <= xMax && iy0 >= yMin && iy0 <= yMax &&
+                Math.abs(ix0 - Math.round(ix0)) < 1e-5 && Math.abs(iy0 - Math.round(iy0)) < 1e-5) {
+              window.rbMotion.drawSnapRing(pl.toX(ix0), pl.toY(iy0), P.rose, `교점 (${fmtNum(ix0)}, ${fmtNum(iy0)})`);
+            } else if (Math.abs(tb2 - Math.round(tb2)) < 1e-6) {
+              window.rbMotion.drawSnapRing(pl.toX(0), pl.toY(tb2), P.purple, `b₂=${fmtNum(tb2)}`);
+            }
+          } else if (Math.abs(b1 - tb2) < 1e-6) {
+            window.rbMotion.drawSnapRing(pl.toX(0), pl.toY(b1), P.emerald, '일치!');
+          } else {
+            window.rbMotion.drawSnapRing(pl.toX(0), pl.toY(tb2), P.amber, '평행!');
+          }
+        };
+        if (!isPreview && st._pendingSnap === 'two_lines') {
+          st._pendingSnap = null;
+          triggerTwoLinesSnap(rawA2, rawB2);
+        }
 
         pl.drawClippedLine((x) => a1 * x + b1, P.emerald, 2.6, false);
         pl.drawClippedLine((x) => a2 * x + b2, P.primary, 2.6, false);
@@ -4892,9 +5101,13 @@ async function sendRemoteHintToSelectedStudent() {
             ctx.fillStyle = P.rose; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2;
             ctx.beginPath(); ctx.arc(pl.toX(ix), pl.toY(iy), 6.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
           }
-          status = `한 점 (${fmtNum(ix)}, ${fmtNum(iy)})에서 만남 → 해 1개`;
+        }
+        if (Math.abs(a1 - rawA2) > 1e-6) {
+          const ixR = (rawB2 - b1) / (a1 - rawA2);
+          const iyR = a1 * ixR + b1;
+          status = `한 점 (${fmtNum(ixR)}, ${fmtNum(iyR)})에서 만남 → 해 1개`;
           footerBg = P.primarySoft; footerBorder = P.primaryBorder; footerColor = P.primaryDark; footerAccent = P.primary;
-        } else if (Math.abs(b1 - b2) > 1e-6) {
+        } else if (Math.abs(b1 - rawB2) > 1e-6) {
           status = `기울기 같고 y절편 다름 → 평행 (교점·해 없음)`;
           footerBg = P.amberSoft; footerBorder = P.amberBorder; footerColor = '#92400e'; footerAccent = P.amber;
         } else {
@@ -4912,18 +5125,24 @@ async function sendRemoteHintToSelectedStudent() {
 
         if (!isPreview) {
           this.addHit({
-            x: h2x - 18, y: pl.gy, w: 36, h: pl.gh, draggable: true, priority: true, cx: h2x, cy: h2y,
+            x: h2x - 18, y: pl.gy, w: 36, h: pl.gh, draggable: true, priority: true, cx: h2x, cy: h2y, role: 'drag_b2',
             onDrag: (_mx, my) => {
+              const prevB2 = st.b2;
               st.b2 = Math.max(yMin + 1, Math.min(yMax - 1, Math.round(pl.fromY(my))));
+              if (window.rbMotion) window.rbMotion.snap('g2_u4_b2', st.b2);
+              if (st.b2 !== prevB2) triggerTwoLinesSnap(st.slope2, st.b2);
               this.setReadout(`직선② y절편 = ${fmtNum(st.b2)}, 기울기 = ${fmtNum(st.slope2)}`);
             }
           });
           this.addHit({
-            x: pl.gx, y: pl.gy, w: pl.gw, h: pl.gh, draggable: true, cx: r2x, cy: r2y,
+            x: pl.gx, y: pl.gy, w: pl.gw, h: pl.gh, draggable: true, cx: r2x, cy: r2y, role: 'drag_a2',
             onDrag: (mx, my) => {
+              const prevA2 = st.slope2;
               const gxV = pl.fromX(mx), gyV = pl.fromY(my);
               if (Math.abs(gxV) < 0.4) return;
               st.slope2 = Math.max(-3, Math.min(3, Math.round(((gyV - st.b2) / gxV) * 2) / 2));
+              if (window.rbMotion) window.rbMotion.snap('g2_u4_slope2', st.slope2);
+              if (st.slope2 !== prevA2) triggerTwoLinesSnap(st.slope2, st.b2);
               this.setReadout(`직선② 기울기 = ${fmtNum(st.slope2)}, y절편 = ${fmtNum(st.b2)}`);
             }
           });
@@ -4954,14 +5173,22 @@ async function sendRemoteHintToSelectedStudent() {
           this.addHit({
             x: vx - 20, y: pl.gy, w: 40, h: pl.gh, draggable: true, priority: true, cx: vx, cy: vy, role: 'drag_xline',
             onDrag: (mx) => {
+              const prevP = st.lineP;
               st.lineP = Math.max(xMin + 1, Math.min(xMax - 1, Math.round(pl.fromX(mx))));
+              if (st.lineP !== prevP && window.rbMotion) {
+                window.rbMotion.drawSnapRing(pl.toX(st.lineP), pl.toY(st.lineQ), P.rose, `(${fmtNum(st.lineP)}, ${fmtNum(st.lineQ)})`);
+              }
               this.setReadout(`y축에 평행한 직선: x = ${fmtNum(st.lineP)}`);
             }
           });
           this.addHit({
             x: pl.gx, y: hy - 20, w: pl.gw, h: 40, draggable: true, priority: true, cx: hx, cy: hy, role: 'drag_yline',
             onDrag: (_mx, my) => {
+              const prevQ = st.lineQ;
               st.lineQ = Math.max(yMin + 1, Math.min(yMax - 1, Math.round(pl.fromY(my))));
+              if (st.lineQ !== prevQ && window.rbMotion) {
+                window.rbMotion.drawSnapRing(pl.toX(st.lineP), pl.toY(st.lineQ), P.primary, `(${fmtNum(st.lineP)}, ${fmtNum(st.lineQ)})`);
+              }
               this.setReadout(`x축에 평행한 직선: y = ${fmtNum(st.lineQ)}`);
             }
           });
@@ -5123,6 +5350,11 @@ async function sendRemoteHintToSelectedStudent() {
               if (st.points.length >= 2) st.points = [{ x: gxV, y: gyV }];
               else if (st.points.length === 1 && st.points[0].x === gxV && st.points[0].y === gyV) return;
               else st.points.push({ x: gxV, y: gyV });
+              if (window.rbMotion) {
+                const isFirst = st.points.length === 1;
+                const snapLbl = (gxV === 0 && gyV !== 0) ? `y절편 ${fmtNum(gyV)}` : ((gyV === 0 && gxV !== 0) ? `x절편 ${fmtNum(gxV)}` : `(${fmtNum(gxV)}, ${fmtNum(gyV)})`);
+                window.rbMotion.drawSnapRing(pl.toX(gxV), pl.toY(gyV), isFirst ? P.primary : P.rose, snapLbl);
+              }
               this.setReadout(`찍은 점: ${st.points.map((q) => `(${fmtNum(q.x)}, ${fmtNum(q.y)})`).join(' , ')}`);
             }
           });
@@ -5211,16 +5443,34 @@ async function sendRemoteHintToSelectedStudent() {
       // --- 1-1 (p.100): Mountain Climbing Altitude vs Temperature ---
       if (v === 'mountain_temp') {
         const alt = Math.max(0, Math.min(600, Math.round((st.val != null ? st.val : 200) / 50) * 50));
-        let cy = this.drawStepperChip(ctx, area.x, area.y, area.w, '지면으로부터 높이 x (등산객 직접 끌기)', alt, 0, 600, 50, (nv) => { st.val = nv; }, isPreview, ' m');
+        let cy = this.drawStepperChip(ctx, area.x, area.y, area.w, '지면으로부터 높이 x (등산객 직접 끌기)', alt, 0, 600, 50, (nv) => {
+          if (nv !== st.val) { st.val = nv; if (nv % 200 === 0) st._pendingMtnSnap = nv; }
+        }, isPreview, ' m');
         const stageH = Math.max(205, area.y + area.h - cy);
         const rawVisAlt = (this.activeDrag || !window.rbMotion)
           ? alt
           : window.rbMotion.follow('g2_u4_mtn_alt', alt, 360, 'outCubic', isPreview);
         const visAlt = Math.round(rawVisAlt);
+        const targetTemp = 20 - 0.006 * alt;
+        const targetMercRatio = (targetTemp - 14) / 8;
+        const mercuryRatio = window.rbMotion
+          ? window.rbMotion.spring('merc', targetMercRatio, { stiffness: 180, damping: 16 }, isPreview)
+          : targetMercRatio;
 
         const geom = (window.RB_GFX && window.RB_GFX.Art && window.RB_GFX.Art.drawMountainScene)
-          ? window.RB_GFX.Art.drawMountainScene(ctx, { x: area.x, y: cy, w: area.w, h: stageH }, { alt: visAlt })
+          ? window.RB_GFX.Art.drawMountainScene(ctx, { x: area.x, y: cy, w: area.w, h: stageH }, { alt: visAlt, mercuryRatio })
           : { mLeft: area.x + 28, mRight: area.x + area.w - 106, mBase: cy + stageH - 52, mTop: cy + 36, hx: area.x + 120, hy: cy + stageH - 120 };
+
+        if (!isPreview && st._pendingMtnSnap != null) {
+          const mVal = st._pendingMtnSnap;
+          st._pendingMtnSnap = null;
+          if (window.rbMotion) {
+            const frac = mVal / 600;
+            const mx = geom.mLeft + frac * (geom.mRight - geom.mLeft - 10);
+            const my = geom.mBase - frac * (geom.mBase - geom.mTop - 10) - 18;
+            window.rbMotion.drawSnapRing(mx, my, P.emerald, `${mVal} m`);
+          }
+        }
 
         if (!isPreview) {
           this.addHit({
@@ -5234,11 +5484,20 @@ async function sendRemoteHintToSelectedStudent() {
             cx: geom.hx,
             cy: geom.hy,
             onDrag: (mx, my) => {
+              const prevAlt = st.val;
               const rx = (mx - geom.mLeft) / Math.max(1, geom.mRight - geom.mLeft - 10);
               const ry = (geom.mBase - 18 - my) / Math.max(1, geom.mBase - geom.mTop - 10);
               const r = Math.max(0, Math.min(1, (rx + ry) / 2));
               st.val = Math.round((r * 600) / 50) * 50;
-              if (window.rbMotion) window.rbMotion.snap('g2_u4_mtn_alt', st.val);
+              if (window.rbMotion) {
+                window.rbMotion.snap('g2_u4_mtn_alt', st.val);
+                if (st.val !== prevAlt && st.val % 200 === 0) {
+                  const frac = st.val / 600;
+                  const sx = geom.mLeft + frac * (geom.mRight - geom.mLeft - 10);
+                  const sy = geom.mBase - frac * (geom.mBase - geom.mTop - 10) - 18;
+                  window.rbMotion.drawSnapRing(sx, sy, P.emerald, `${st.val} m`);
+                }
+              }
               this.setReadout(`등산 높이 x = ${st.val} m → 기온 ${(20 - 0.006 * st.val).toFixed(1)} °C`);
             }
           });
@@ -5318,16 +5577,37 @@ async function sendRemoteHintToSelectedStudent() {
       // --- 2-1 (p.104): Deep-Sea Scuba Diver & Water Pressure (1 + 0.1x atm) ---
       if (v === 'scuba_pressure') {
         const depth = Math.max(0, Math.min(20, Math.round(st.val != null ? st.val : 4)));
-        let cy = this.drawStepperChip(ctx, area.x, area.y, area.w, '바다 수심 x (잠수부를 위아래로 직접 끌기)', depth, 0, 20, 1, (nv) => { st.val = nv; }, isPreview, ' m');
+        let cy = this.drawStepperChip(ctx, area.x, area.y, area.w, '바다 수심 x (잠수부를 위아래로 직접 끌기)', depth, 0, 20, 1, (nv) => {
+          if (nv !== st.val) {
+            st.val = nv;
+            if (window.rbMotion) window.rbMotion.kickWave('scuba_bubble', 0.78, 2.3, 2.4);
+            if (nv % 5 === 0) st._pendingScubaSnap = nv;
+          }
+        }, isPreview, ' m');
         const stageH = Math.max(205, area.y + area.h - cy);
         const rawVisDepth = (this.activeDrag || !window.rbMotion)
           ? depth
           : window.rbMotion.follow('g2_u4_scuba_depth', depth, 340, 'outCubic', isPreview);
         const visDepth = Number(rawVisDepth.toFixed(1));
+        const needleDepth = window.rbMotion
+          ? window.rbMotion.spring('gauge', depth, { stiffness: 170, damping: 14 }, isPreview)
+          : depth;
+        const bubbleShift = window.rbMotion
+          ? window.rbMotion.wave('scuba_bubble', isPreview)
+          : 0;
 
         const geom = (window.RB_GFX && window.RB_GFX.Art && window.RB_GFX.Art.drawOceanScene)
-          ? window.RB_GFX.Art.drawOceanScene(ctx, { x: area.x, y: cy, w: area.w, h: stageH }, { depth: visDepth })
+          ? window.RB_GFX.Art.drawOceanScene(ctx, { x: area.x, y: cy, w: area.w, h: stageH }, { depth: visDepth, needleDepth, bubbleShift })
           : { surfY: cy + 32, depthSpan: Math.max(96, stageH - 102), diverX: area.x + (area.w - 118) * 0.56, diverY: cy + 90 };
+
+        if (!isPreview && st._pendingScubaSnap != null) {
+          const dVal = st._pendingScubaSnap;
+          st._pendingScubaSnap = null;
+          if (window.rbMotion) {
+            const dy = geom.surfY + 14 + (dVal / 20) * geom.depthSpan;
+            window.rbMotion.drawSnapRing(geom.diverX, dy, '#0284c7', `${dVal} m`);
+          }
+        }
 
         if (!isPreview) {
           this.addHit({
@@ -5341,9 +5621,19 @@ async function sendRemoteHintToSelectedStudent() {
             cx: geom.diverX,
             cy: geom.diverY,
             onDrag: (_mx, my) => {
+              const prevDepth = st.val;
               const r = Math.max(0, Math.min(1, (my - (geom.surfY + 14)) / Math.max(1, geom.depthSpan)));
               st.val = Math.round(r * 20);
-              if (window.rbMotion) window.rbMotion.snap('g2_u4_scuba_depth', st.val);
+              if (window.rbMotion) {
+                window.rbMotion.snap('g2_u4_scuba_depth', st.val);
+                if (st.val !== prevDepth) {
+                  window.rbMotion.kickWave('scuba_bubble', 0.65, 2.4, 2.7);
+                  if (st.val % 5 === 0) {
+                    const dy = geom.surfY + 14 + (st.val / 20) * geom.depthSpan;
+                    window.rbMotion.drawSnapRing(geom.diverX, dy, '#0284c7', `${st.val} m`);
+                  }
+                }
+              }
               this.setReadout(`바다 수심 x = ${st.val} m → 수압 ${(1 + 0.1 * st.val).toFixed(1)} 기압`);
             }
           });
@@ -5409,10 +5699,13 @@ async function sendRemoteHintToSelectedStudent() {
         const stageH = Math.max(200, area.y + area.h - cy);
         drawStageCard(ctx, area.x, cy, area.w, stageH, { r: 14, bg: '#ffffff', border: 'rgba(148,163,184,0.38)' });
 
-        // Left: Interactive Mercury Thermometer
+        // Left: Interactive Mercury Thermometer (spring-damped mercury inertia)
         const thX = area.x + 56;
         const thTop = cy + 22, thH = stageH - 68;
-        LinVecArt.drawThermometer(ctx, thX, thTop, thH, (temp + 10) / 45, temp >= 20 ? '#ef4444' : '#2563eb');
+        const soundMerc = window.rbMotion
+          ? window.rbMotion.spring('g2_u4_sound_merc', (temp + 10) / 45, { stiffness: 180, damping: 16 }, isPreview)
+          : (temp + 10) / 45;
+        LinVecArt.drawThermometer(ctx, thX, thTop, thH, soundMerc, temp >= 20 ? '#ef4444' : '#2563eb');
         drawMathStr(ctx, thX, cy + stageH - 28, `${temp} °C`, 13, P.ink, 'center', '800');
 
         // Right: Triangle instrument + expanding soundwave arcs
@@ -5519,7 +5812,10 @@ async function sendRemoteHintToSelectedStudent() {
 
         const rw = Math.min(280, area.w - 78), rh = 112;
         const rx = area.x + (area.w - rw) / 2, ry = cy + 32;
-        const bpCm = 5 * sec, pcCm = 25 - bpCm;
+        const visSec = (this.activeDrag || !window.rbMotion)
+          ? sec
+          : window.rbMotion.follow('g2_u4_rect_sec', sec, 320, 'outCubic', isPreview);
+        const bpCm = 5 * visSec, pcCm = 25 - bpCm;
         const pPx = rx + (bpCm / 25) * rw;
 
         // Rectangle ABCD
@@ -5549,8 +5845,15 @@ async function sendRemoteHintToSelectedStudent() {
           this.addHit({
             x: rx - 10, y: ry + rh - 24, w: rw + 20, h: 48, draggable: true, cx: pPx, cy: ry + rh,
             onDrag: (mx) => {
+              const prevSec = st.val;
               const r = Math.max(0, Math.min(1, (mx - rx) / rw));
               st.val = Math.round(r * 10) / 2;
+              if (window.rbMotion) {
+                window.rbMotion.snap('g2_u4_rect_sec', st.val);
+                if (st.val !== prevSec && Math.abs(250 - 25 * st.val - 150) < 1e-6) {
+                  window.rbMotion.drawSnapRing(rx + ((5 * st.val) / 25) * rw, ry + rh, P.emerald, '150 cm²!');
+                }
+              }
               this.setReadout(`x = ${st.val}초 → BP = ${5 * st.val} cm, 사다리꼴 APCD 넓이 = ${250 - 25 * st.val} cm²`);
             }
           });
@@ -5577,8 +5880,18 @@ async function sendRemoteHintToSelectedStudent() {
         drawMathStr(ctx, pl.toX(4.5), pl.toY(4.05), '수진', 10, P.rose, 'center', '800');
 
         // Vertical time scrubber line
-        const tx = pl.toX(t);
-        const dKm = t / 8 + 5, sKm = t / 6 + 4;
+        const visT = (this.activeDrag || !window.rbMotion)
+          ? t
+          : window.rbMotion.follow('g2_u4_race_t', t, 340, 'outCubic', isPreview);
+        const tx = pl.toX(visT);
+        const dKm = visT / 8 + 5, sKm = visT / 6 + 4;
+        if (!isPreview) {
+          if (t !== 24) st._raceMeetBursted = false;
+          else if (Math.abs(visT - 24) < 0.35 && !st._raceMeetBursted) {
+            st._raceMeetBursted = true;
+            if (window.rbMotion) window.rbMotion.drawSnapRing(pl.toX(24), pl.toY(8), P.rose, '(24, 8) 교점!');
+          }
+        }
         ctx.save(); ctx.setLineDash([4, 3]); ctx.strokeStyle = P.primary; ctx.lineWidth = 2;
         ctx.beginPath(); ctx.moveTo(tx, pl.gy); ctx.lineTo(tx, pl.gy + pl.gh); ctx.stroke(); ctx.restore();
         ctx.fillStyle = P.emerald; ctx.beginPath(); ctx.arc(tx, pl.toY(dKm), 5.5, 0, Math.PI * 2); ctx.fill();
@@ -5591,6 +5904,7 @@ async function sendRemoteHintToSelectedStudent() {
             onDrag: (mx) => {
               const nt = Math.max(0, Math.min(30, Math.round(pl.fromX(mx))));
               st.val = nt;
+              if (window.rbMotion) window.rbMotion.snap('g2_u4_race_t', nt);
               this.setReadout(`${nt}분 후: 다빈 ${(nt / 8 + 5).toFixed(2)} km, 수진 ${(nt / 6 + 4).toFixed(2)} km`);
             }
           });
@@ -5685,8 +5999,11 @@ async function sendRemoteHintToSelectedStudent() {
         const tTop = cy + 26, tH = stageH - 76;
         const cX = area.x + area.w * 0.30;
         const fX = area.x + area.w * 0.70;
-        LinVecArt.drawThermometer(ctx, cX, tTop, tH, cDeg / 100, '#2563eb');
-        LinVecArt.drawThermometer(ctx, fX, tTop, tH, (fDeg - 32) / 180, '#ef4444');
+        const cfMerc = window.rbMotion
+          ? window.rbMotion.spring('g2_u4_cf_merc', cDeg / 100, { stiffness: 180, damping: 16 }, isPreview)
+          : cDeg / 100;
+        LinVecArt.drawThermometer(ctx, cX, tTop, tH, cfMerc, '#2563eb');
+        LinVecArt.drawThermometer(ctx, fX, tTop, tH, cfMerc, '#ef4444');
         drawMathStr(ctx, cX, cy + 15, '섭씨 (°C)', 11.5, P.primaryDark, 'center', '800');
         drawMathStr(ctx, fX, cy + 15, '화씨 (°F)', 11.5, P.rose, 'center', '800');
         drawMathStr(ctx, cX, cy + stageH - 32, `${cDeg} °C`, 14, P.primaryDark, 'center', '800');

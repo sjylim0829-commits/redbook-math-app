@@ -17,7 +17,7 @@
 (function (window) {
   'use strict';
 
-  if (window.RB_GFX && window.RB_GFX.__version === '2.1.0') return;
+  if (window.RB_GFX && window.RB_GFX.__version === '2.2.0') return;
 
   const FONT_SANS = "'Pretendard Variable', 'Pretendard', -apple-system, BlinkMacSystemFont, 'Malgun Gothic', sans-serif";
   const FONT_MATH = "'KaTeX_Math', 'STIX Two Text', 'Cambria Math', 'Georgia', 'Times New Roman', serif";
@@ -119,6 +119,483 @@
       window.matchMedia &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   }
+
+  // =========================================================================
+  // 0. Dynamic Mathematical Motion Engine v2.0 (window.rbMotion)
+  //    - 100% backwards-compatible drop-in upgrade for all 16 G1/G2 units
+  //    - Respects prefers-reduced-motion: reduce & isPreview (0 idle rAF)
+  //    - Adds interruptible 2nd-order damped spring, slosh waves, staggerProg
+  // =========================================================================
+  (function initRbMotionV2() {
+    const ENGINE_NAMES = [
+      'AlgebraLabEngine', 'IntegerLabEngine', 'PrimeLabEngine', 'CoordLabEngine',
+      'GeomBaseEngine', 'PlaneGeomEngine', 'SolidGeomEngine', 'StatsLabEngine',
+      'RationalLabEngine', 'PolyLabEngine', 'IneqSysLabEngine', 'LinearFuncLabEngine',
+      'TriGeomLabEngine', 'QuadGeomLabEngine', 'SimPythagLabEngine', 'ProbLabEngine'
+    ];
+
+    const EASINGS = {
+      linear: (t) => t,
+      outQuad: (t) => 1 - (1 - t) * (1 - t),
+      outCubic: (t) => 1 - Math.pow(1 - t, 3),
+      outQuart: (t) => 1 - Math.pow(1 - t, 4),
+      outQuint: (t) => 1 - Math.pow(1 - t, 5),
+      outExpo: (t) => (t >= 1 ? 1 : 1 - Math.pow(2, -10 * t)),
+      inOutCubic: (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2),
+      inOutQuart: (t) => (t < 0.5 ? 8 * t * t * t * t : 1 - Math.pow(-2 * t + 2, 4) / 2),
+      outBack: (t) => {
+        const c1 = 1.55, c3 = c1 + 1;
+        return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+      },
+      springDamped: (t) => 1 - Math.cos(t * Math.PI * 2.5) * Math.exp(-4.2 * t)
+    };
+
+    const _followMap = new Map();
+    const _tweens = new Map();
+    const _springs = new Map();
+    const _progs = new Map();
+    const _waves = new Map();
+    const _enters = new Map();
+    const _bursts = [];
+    let _rafId = 0;
+    let _lastTick = 0;
+    let _cachedReduced = prefersReducedMotion();
+
+    try {
+      if (typeof window !== 'undefined' && window.matchMedia) {
+        const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+        const onChange = () => { _cachedReduced = !!mq.matches; };
+        if (typeof mq.addEventListener === 'function') mq.addEventListener('change', onChange);
+        else if (typeof mq.addListener === 'function') mq.addListener(onChange);
+      }
+    } catch (_e) {}
+
+    function isReducedMotion() {
+      return !!(window.__RB_INSTANT_MOTION__ || _cachedReduced);
+    }
+
+    function _curSub() {
+      try {
+        if (typeof state !== 'undefined' && state && state.subStep) return String(state.subStep);
+      } catch (_e) {}
+      try {
+        if (typeof window.state !== 'undefined' && window.state && window.state.subStep) return String(window.state.subStep);
+      } catch (_e) {}
+      try {
+        // Fallback: inspect active engine's currentCode
+        for (let i = 0; i < ENGINE_NAMES.length; i++) {
+          const eng = window[ENGINE_NAMES[i]];
+          if (eng && eng.currentCode) return String(eng.currentCode);
+        }
+      } catch (_e) {}
+      return 'g';
+    }
+
+    function _sk(key) {
+      return _curSub() + '::' + String(key);
+    }
+
+    function _notifyRender() {
+      for (let i = 0; i < ENGINE_NAMES.length; i++) {
+        const eng = window[ENGINE_NAMES[i]];
+        if (eng) {
+          if (typeof eng.scheduleRender === 'function') { eng.scheduleRender(); return; }
+          if (typeof eng.render === 'function') { eng.render(); return; }
+        }
+      }
+    }
+
+    function _tick(now) {
+      _rafId = 0;
+      const dt = _lastTick ? Math.min(0.032, Math.max(0.004, (now - _lastTick) / 1000)) : 0.016;
+      _lastTick = now;
+      let active = false;
+
+      _tweens.forEach((tw, k) => {
+        const raw = Math.min(1, Math.max(0, (now - tw.start) / tw.dur));
+        const fn = EASINGS[tw.ease] || EASINGS.outCubic;
+        const e = raw >= 1 ? 1 : fn(raw);
+        tw.rec.cur = tw.from + (tw.to - tw.from) * e;
+        if (raw >= 1) {
+          tw.rec.cur = tw.to;
+          _tweens.delete(k);
+        } else {
+          active = true;
+        }
+      });
+
+      _springs.forEach((sp) => {
+        if (!sp.active) return;
+        // 2-substep semi-implicit Euler for unconditional stability
+        const subDt = dt * 0.5;
+        for (let s = 0; s < 2; s++) {
+          const force = -sp.stiffness * (sp.cur - sp.target) - sp.damping * sp.vel;
+          sp.vel += (force / sp.mass) * subDt;
+          sp.cur += sp.vel * subDt;
+        }
+        if (Math.abs(sp.cur - sp.target) < sp.eps && Math.abs(sp.vel) < sp.velEps) {
+          sp.cur = sp.target;
+          sp.vel = 0;
+          sp.active = false;
+        } else {
+          active = true;
+        }
+      });
+
+      _progs.forEach((pr) => {
+        if (pr.done) return;
+        const raw = Math.min(1, Math.max(0, (now - pr.start) / pr.dur));
+        const fn = EASINGS[pr.ease] || EASINGS.outCubic;
+        pr.val = raw >= 1 ? 1 : fn(raw);
+        if (raw >= 1) {
+          pr.val = 1;
+          pr.done = true;
+        } else {
+          active = true;
+        }
+      });
+
+      _waves.forEach((w, k) => {
+        const tSec = Math.max(0, (now - w.start) / 1000);
+        const env = Math.exp(-w.decay * tSec);
+        if (env < 0.015 || tSec > 3.2) {
+          w.val = 0;
+          _waves.delete(k);
+        } else {
+          w.val = w.amp * Math.sin(tSec * Math.PI * 2 * w.freq) * env;
+          active = true;
+        }
+      });
+
+      for (let i = _bursts.length - 1; i >= 0; i--) {
+        const b = _bursts[i];
+        if (now - b.start >= b.dur) _bursts.splice(i, 1);
+        else active = true;
+      }
+
+      _notifyRender();
+      if (active) _rafId = requestAnimationFrame(_tick);
+      else _lastTick = 0;
+    }
+
+    function _ensureLoop() {
+      if (!_rafId) {
+        _lastTick = performance.now();
+        _rafId = requestAnimationFrame(_tick);
+      }
+    }
+
+    window.rbMotion = {
+      __version: '2.0.0',
+      easings: EASINGS,
+      isReducedMotion,
+
+      follow(key, targetVal, durMs, easeName, isPreview) {
+        const tgt = Number(targetVal);
+        if (!Number.isFinite(tgt)) return 0;
+        if (isPreview || isReducedMotion()) return tgt;
+        const k = _sk(key);
+        if (!_followMap.has(k)) {
+          _followMap.set(k, { cur: tgt, target: tgt });
+          return tgt;
+        }
+        const rec = _followMap.get(k);
+        if (Math.abs(rec.target - tgt) > 1e-5) {
+          rec.target = tgt;
+          _tweens.set(k, {
+            from: rec.cur,
+            to: tgt,
+            start: performance.now(),
+            dur: Math.max(80, durMs || 380),
+            ease: easeName || 'outQuart',
+            rec
+          });
+          _ensureLoop();
+        }
+        return rec.cur;
+      },
+
+      // Interruptible 2nd-order damped spring (preserves momentum on retarget)
+      spring(key, targetVal, opts, isPreview) {
+        const tgt = Number(targetVal);
+        if (!Number.isFinite(tgt)) return 0;
+        if (isPreview || isReducedMotion()) return tgt;
+        const o = opts || {};
+        const k = _sk(key);
+        const stiffness = o.stiffness || 210;
+        const damping = o.damping || 20;
+        const mass = o.mass || 1;
+        const eps = o.precision || 0.002;
+        const velEps = o.velPrecision || 0.012;
+        let sp = _springs.get(k);
+        if (!sp) {
+          sp = { cur: tgt, target: tgt, vel: 0, stiffness, damping, mass, eps, velEps, active: false };
+          _springs.set(k, sp);
+          return tgt;
+        }
+        sp.stiffness = stiffness;
+        sp.damping = damping;
+        sp.mass = mass;
+        sp.eps = eps;
+        sp.velEps = velEps;
+        if (Math.abs(sp.target - tgt) > eps * 0.25) {
+          sp.target = tgt;
+          sp.active = true;
+          _ensureLoop();
+        }
+        return sp.cur;
+      },
+
+      impulse(key, deltaVel, opts) {
+        if (isReducedMotion()) return;
+        const k = _sk(key);
+        const sp = _springs.get(k);
+        if (sp) {
+          sp.vel += Number(deltaVel) || 0;
+          sp.active = true;
+          _ensureLoop();
+        } else if (opts && Number.isFinite(opts.base)) {
+          _springs.set(k, {
+            cur: opts.base,
+            target: opts.base,
+            vel: Number(deltaVel) || 0,
+            stiffness: opts.stiffness || 210,
+            damping: opts.damping || 16,
+            mass: opts.mass || 1,
+            eps: opts.precision || 0.002,
+            velEps: opts.velPrecision || 0.012,
+            active: true
+          });
+          _ensureLoop();
+        }
+      },
+
+      kickWave(key, amp, freqHz, decay) {
+        if (isReducedMotion()) return;
+        const k = _sk(key);
+        _waves.set(k, {
+          amp: Number(amp) || 1,
+          freq: Number(freqHz) || 2.6,
+          decay: Number(decay) || 3.4,
+          start: performance.now(),
+          val: 0
+        });
+        _ensureLoop();
+      },
+
+      wave(key, isPreview) {
+        if (isPreview || isReducedMotion()) return 0;
+        const w = _waves.get(_sk(key));
+        return w ? w.val : 0;
+      },
+
+      snap(key, val) {
+        const tgt = Number(val) || 0;
+        const k = _sk(key);
+        _tweens.delete(k);
+        _followMap.set(k, { cur: tgt, target: tgt });
+        const sp = _springs.get(k);
+        if (sp) { sp.cur = tgt; sp.target = tgt; sp.vel = 0; sp.active = false; }
+      },
+
+      trigger(key, durMs, easeName) {
+        if (isReducedMotion()) return;
+        const k = _sk(key);
+        _progs.set(k, {
+          val: 0,
+          start: performance.now(),
+          dur: Math.max(90, durMs || 460),
+          ease: easeName || 'outQuart',
+          done: false
+        });
+        _ensureLoop();
+        _notifyRender();
+      },
+
+      prog(key, settledVal, isPreview) {
+        const def = settledVal != null ? settledVal : 1;
+        if (isPreview || isReducedMotion()) return def;
+        const k = _sk(key);
+        const pr = _progs.get(k);
+        if (!pr) return def;
+        return pr.done ? def : pr.val;
+      },
+
+      // Crisp short stagger (30-50ms per item, non-blocking) for bars/cards/diagonals
+      staggerProg(key, idx, total, staggerMs, durMs, isPreview) {
+        if (isPreview || isReducedMotion()) return 1;
+        const k = _sk(key);
+        const pr = _progs.get(k);
+        if (!pr || pr.done) return 1;
+        const stg = Math.max(18, Math.min(60, staggerMs || 38));
+        const itemDur = Math.max(140, durMs || 280);
+        const elapsed = performance.now() - pr.start;
+        // Slight non-uniform taper so later items finish cleanly
+        const delay = idx * stg * (1 - Math.min(0.25, idx * 0.025));
+        const raw = clamp((elapsed - delay) / itemDur, 0, 1);
+        return EASINGS.outQuart(raw);
+      },
+
+      // Auto-trigger once per unique tag (e.g., dataset/tab/substep switch)
+      enter(key, tag, durMs, easeName, isPreview) {
+        if (isPreview || isReducedMotion()) return 1;
+        const k = _sk(key);
+        const prev = _enters.get(k);
+        if (prev !== tag) {
+          _enters.set(k, tag);
+          this.trigger(key, durMs || 360, easeName || 'outQuart');
+          return 0.01;
+        }
+        return this.prog(key, 1, isPreview);
+      },
+
+      isRunning(key) {
+        const k = _sk(key);
+        if (_tweens.has(k)) return true;
+        const sp = _springs.get(k);
+        if (sp && sp.active) return true;
+        const pr = _progs.get(k);
+        if (pr && !pr.done) return true;
+        if (_waves.has(k)) return true;
+        return false;
+      },
+
+      burst(x, y, color, label, durMs) {
+        if (isReducedMotion()) return;
+        if (_bursts.length > 14) _bursts.shift();
+        _bursts.push({
+          sub: _curSub(),
+          x, y,
+          color: color || '#2563eb',
+          label: label || '',
+          start: performance.now(),
+          dur: Math.max(200, durMs || 480)
+        });
+        _ensureLoop();
+      },
+
+      drawSnapRing(x, y, color, label) {
+        this.burst(x, y, color || P.primary, label || '', 380);
+      },
+
+      drawBursts(ctx, isPreview) {
+        if (isPreview || !_bursts.length) return;
+        const now = performance.now();
+        const sub = _curSub();
+        ctx.save();
+        for (let i = 0; i < _bursts.length; i++) {
+          const b = _bursts[i];
+          if (b.sub !== sub) continue;
+          const t = Math.min(1, Math.max(0, (now - b.start) / b.dur));
+          const e = EASINGS.outQuart(t);
+          const alpha = Math.max(0, 1 - t);
+          const rad = 8 + 28 * e;
+          ctx.save();
+          ctx.globalAlpha = alpha * 0.7;
+          ctx.strokeStyle = b.color;
+          ctx.lineWidth = 2.4 * (1 - 0.5 * t);
+          ctx.beginPath();
+          ctx.arc(b.x, b.y, rad, 0, Math.PI * 2);
+          ctx.stroke();
+          if (b.label) {
+            ctx.globalAlpha = Math.min(1, alpha * 1.25);
+            const fz = fontPx(ctx, 12);
+            ctx.font = `800 ${fz}px ${FONT_SANS}`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.lineWidth = 4;
+            ctx.strokeStyle = 'rgba(255,255,255,0.95)';
+            ctx.lineJoin = 'round';
+            const ly = b.y - 12 - 16 * e;
+            ctx.strokeText(b.label, b.x, ly);
+            ctx.fillStyle = b.color;
+            ctx.fillText(b.label, b.x, ly);
+          }
+          ctx.restore();
+        }
+        ctx.restore();
+      },
+
+      quadPt(x0, y0, cx, cy, x1, y1, t) {
+        const u = Math.max(0, Math.min(1, t));
+        const m = 1 - u;
+        return {
+          x: m * m * x0 + 2 * m * u * cx + u * u * x1,
+          y: m * m * y0 + 2 * m * u * cy + u * u * y1
+        };
+      },
+
+      drawPartialQuad(ctx, x0, y0, cx, cy, x1, y1, tEnd, opts) {
+        const u = Math.max(0, Math.min(1, tEnd));
+        if (u <= 0.01) return null;
+        const o = opts || {};
+        const q0x = x0 + (cx - x0) * u;
+        const q0y = y0 + (cy - y0) * u;
+        const m = 1 - u;
+        const ex = m * m * x0 + 2 * m * u * cx + u * u * x1;
+        const ey = m * m * y0 + 2 * m * u * cy + u * u * y1;
+        ctx.save();
+        ctx.strokeStyle = o.color || '#e11d48';
+        ctx.lineWidth = o.lw || 2.4;
+        if (o.dash) ctx.setLineDash(o.dash);
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(x0, y0);
+        ctx.quadraticCurveTo(q0x, q0y, ex, ey);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        if (o.arrow !== false && u > 0.07) {
+          const ang = Math.atan2(ey - q0y, ex - q0x);
+          const ah = o.arrowSize || 7.5;
+          ctx.fillStyle = o.color || '#e11d48';
+          ctx.beginPath();
+          ctx.moveTo(ex, ey);
+          ctx.lineTo(ex - ah * Math.cos(ang - 0.45), ey - ah * Math.sin(ang - 0.45));
+          ctx.lineTo(ex - ah * Math.cos(ang + 0.45), ey - ah * Math.sin(ang + 0.45));
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.restore();
+        return { x: ex, y: ey };
+      },
+
+      drawFlipToken(ctx, cx, cy, w, h, flipT, front, back, opts) {
+        const p = Math.max(0, Math.min(1, flipT));
+        const o = opts || {};
+        const face = p < 0.5 ? front : back;
+        const sx = Math.max(0.08, Math.abs(Math.cos(Math.PI * p)));
+        const lift = Math.sin(Math.PI * p) * (o.liftPx != null ? o.liftPx : 6);
+        const r = o.r != null ? o.r : 9;
+        ctx.save();
+        if (lift > 0.6 || o.dragging) {
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.13)';
+          rrect(ctx, cx - (w * sx) / 2 + 1.5, cy - h / 2 + 3.5, w * sx, h, r);
+          ctx.fill();
+        }
+        ctx.translate(cx, cy - lift);
+        ctx.scale(sx, 1);
+        rrect(ctx, -w / 2, -h / 2, w, h, r);
+        ctx.fillStyle = face.bg || '#ffffff';
+        ctx.fill();
+        const midFlash = p > 0.34 && p < 0.66;
+        ctx.strokeStyle = midFlash ? (o.flashColor || '#f59e0b') : (face.border || '#2563eb');
+        ctx.lineWidth = midFlash ? 2.6 : (o.lw || 1.8);
+        ctx.stroke();
+
+        const fz = fontPx(ctx, o.fontSize || 13.8);
+        ctx.font = `800 ${fz}px ${FONT_SANS}`;
+        ctx.fillStyle = face.color || '#0f172a';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        if (typeof window.rbFillTextSafe === 'function') {
+          window.rbFillTextSafe(ctx, face.text || '', 0, 0, w - 10);
+        } else {
+          ctx.fillText(face.text || '', 0, 0);
+        }
+        ctx.restore();
+      }
+    };
+  })();
 
   // =========================================================================
   // 1. Non-Invasive Micro-Interaction Tracker (Hover & Press States)
@@ -425,7 +902,7 @@
       ctx.restore();
     },
 
-    // Segmented editorial tab bar (Desmos/Apple clean floating pill inside track)
+    // Segmented editorial tab bar (Desmos/Apple clean floating pill with 210ms outQuart glide)
     drawSegTabs(engine, ctx, area, tabs, activeIdx, onSelect, isPreview) {
       if (engine) trackEngine(engine);
       const compact = area.h < 195;
@@ -438,31 +915,54 @@
 
       const innerW = area.w - pad * 2;
       const bw = innerW / n;
+      const ty = area.y + pad;
+      const th = h - pad * 2;
+      const safeActive = clamp(activeIdx || 0, 0, n - 1);
+      const segKey = `seg_${n}_${Math.round(area.y)}`;
+      const animIdx = (!isPreview && window.rbMotion)
+        ? window.rbMotion.follow(segKey, safeActive, 210, 'outQuart', isPreview)
+        : safeActive;
+      const pillX = area.x + pad + animIdx * bw;
+
+      // Hover highlights under non-active segments
+      tabs.forEach((item, i) => {
+        if (i === safeActive) return;
+        const tx = area.x + pad + i * bw;
+        const role = `seg_tab_${i}`;
+        if (!isPreview && isHovered(engine, role)) {
+          fillStrokeBox(ctx, tx + 1, ty + 1, bw - 2, th - 2, 7, 'rgba(255,255,255,0.65)', null, 0);
+        }
+      });
+
+      // Smoothly gliding active floating pill
+      ctx.save();
+      const activePressed = !isPreview && isPressed(engine, `seg_tab_${safeActive}`);
+      if (activePressed) {
+        ctx.translate(pillX + bw / 2, ty + th / 2);
+        ctx.scale(0.98, 0.96);
+        ctx.translate(-(pillX + bw / 2), -(ty + th / 2));
+      }
+      ctx.shadowColor = 'rgba(15, 23, 42, 0.10)';
+      ctx.shadowBlur = 6;
+      ctx.shadowOffsetY = 1.5;
+      fillStrokeBox(ctx, pillX, ty, bw, th, 7.5, '#ffffff', 'rgba(37, 99, 235, 0.28)', 1.15);
+      ctx.shadowBlur = 0;
+      ctx.shadowOffsetY = 0;
+      ctx.restore();
+
       tabs.forEach((item, i) => {
         const lbl = typeof item === 'string' ? item : (item.chipLabel || item.label || String(i + 1));
         const tx = area.x + pad + i * bw;
-        const ty = area.y + pad;
-        const th = h - pad * 2;
         const role = `seg_tab_${i}`;
-        const active = i === activeIdx;
+        const active = i === safeActive;
         const hov = !isPreview && isHovered(engine, role);
         const prs = !isPreview && isPressed(engine, role);
 
         ctx.save();
-        if (prs) {
+        if (prs && !active) {
           ctx.translate(tx + bw / 2, ty + th / 2);
           ctx.scale(0.98, 0.96);
           ctx.translate(-(tx + bw / 2), -(ty + th / 2));
-        }
-        if (active) {
-          ctx.shadowColor = 'rgba(15, 23, 42, 0.10)';
-          ctx.shadowBlur = 6;
-          ctx.shadowOffsetY = 1.5;
-          fillStrokeBox(ctx, tx, ty, bw, th, 7.5, '#ffffff', 'rgba(37, 99, 235, 0.28)', 1.15);
-          ctx.shadowBlur = 0;
-          ctx.shadowOffsetY = 0;
-        } else if (hov) {
-          fillStrokeBox(ctx, tx + 1, ty + 1, bw - 2, th - 2, 7, 'rgba(255,255,255,0.65)', null, 0);
         }
         MathText.draw(ctx, tx + bw / 2, ty + th / 2 + 0.5, lbl, {
           size: compact ? 9.8 : (n >= 5 ? 10.2 : 11.2),
@@ -551,10 +1051,13 @@
       const role = o.role || 'track_handle';
       const span = Math.max(1e-6, maxV - minV);
       const cy = Math.max(16, Math.min((engine.height || 500) - 16, y));
-      const t = clamp((val - minV) / span, 0, 1);
-      const hx = x0 + t * (x1 - x0);
+      const tRaw = clamp((val - minV) / span, 0, 1);
       const hov = !isPreview && (isHovered(engine, role) || isHovered(engine, role + '_rail'));
       const dragging = !isPreview && !!(engine && (engine.activeDrag || engine.dragging || engine.dragTarget));
+      const t = (!isPreview && window.rbMotion)
+        ? (dragging ? (window.rbMotion.snap('sl_' + role, tRaw), tRaw) : window.rbMotion.follow('sl_' + role, tRaw, 150, 'outQuart', isPreview))
+        : tRaw;
+      const hx = x0 + t * (x1 - x0);
 
       ctx.save();
       // Background rail with subtle inner depression
@@ -1669,7 +2172,8 @@
       ctx.shadowOffsetY = 3;
       fillStrokeBox(ctx, cardX, cardY, cardW, cardH, 12, 'rgba(255,255,255,0.95)', 'rgba(203,213,225,0.75)', 1.1);
       ctx.restore();
-      this.drawGlassThermometer(ctx, cardX + cardW / 2 - 4, cardY + 18, cardH - 54, (temp - 14) / 8, temp);
+      const mercR = o.mercuryRatio != null ? o.mercuryRatio : (temp - 14) / 8;
+      this.drawGlassThermometer(ctx, cardX + cardW / 2 - 4, cardY + 18, cardH - 54, mercR, temp);
       MathText.draw(ctx, cardX + cardW / 2, cardY + cardH - 18, `${temp.toFixed(1)} °C`, {
         size: 12, weight: '800', color: temp >= 18 ? P.roseDark : P.primaryDark, align: 'center'
       });
@@ -1820,7 +2324,7 @@
       // Detailed Scuba Diver
       const diverX = x + (w - 118) * 0.56;
       const diverY = surfY + 14 + (depth / 20) * depthSpan;
-      this.drawScubaDiver(ctx, diverX, diverY);
+      this.drawScubaDiver(ctx, diverX, diverY, o.bubbleShift || 0);
       UI.drawDragPill(ctx, diverX, diverY + 26, '⇅ 끌기', { color: P.primary, size: 9.8, h: 22 });
 
       // Precision Analog Pressure Gauge Card
@@ -1831,11 +2335,12 @@
       ctx.restore();
       MathText.draw(ctx, gx + gw / 2, gy + 17, '수압계', { size: 11, weight: '800', color: P.sub, align: 'center' });
 
-      // Gauge arc + graduated ticks + needle
+      // Gauge arc + graduated ticks + needle (supports spring-damped needleDepth)
       const dcx = gx + gw / 2, dcy = gy + 68, dr = 28;
+      const needleDepth = o.needleDepth != null ? clamp(o.needleDepth, 0, 21) : depth;
       ctx.strokeStyle = '#e2e8f0'; ctx.lineWidth = 6; ctx.lineCap = 'round';
       ctx.beginPath(); ctx.arc(dcx, dcy, dr, Math.PI, 0); ctx.stroke();
-      const dialAng = Math.PI + (depth / 20) * Math.PI;
+      const dialAng = Math.PI + (clamp(needleDepth, 0, 20) / 20) * Math.PI;
       ctx.strokeStyle = depth >= 14 ? P.rose : P.sky; ctx.lineWidth = 6;
       ctx.beginPath(); ctx.arc(dcx, dcy, dr, Math.PI, dialAng); ctx.stroke();
 
@@ -1873,12 +2378,15 @@
       return { surfY, depthSpan, diverX, diverY };
     },
 
-    drawScubaDiver(ctx, cx, cy) {
+    drawScubaDiver(ctx, cx, cy, bubbleShift) {
+      const bs = Number(bubbleShift) || 0;
       ctx.save();
       ctx.translate(cx, cy);
-      // Rising glass bubbles
+      // Rising glass bubbles (subtle buoyant oscillation when moving)
       [
-        [20, -12, 2.8], [26, -21, 3.8], [21, -31, 2.2]
+        [20 + Math.sin(bs * 2.1) * 1.6, -12 - bs * 6, 2.8],
+        [26 - Math.sin(bs * 1.7) * 1.8, -21 - bs * 9, 3.8],
+        [21 + Math.cos(bs * 2.4) * 1.4, -31 - bs * 12, 2.2]
       ].forEach(([bx, by, br]) => {
         ctx.fillStyle = 'rgba(255,255,255,0.34)';
         ctx.strokeStyle = 'rgba(255,255,255,0.78)';
@@ -1984,13 +2492,27 @@
       ctx.restore();
     },
 
-    // --- 3D Beveled Die (g2_ch8) ---
-    drawBevelDie(ctx, cx, cy, sz, val, tint) {
-      const x = cx - sz / 2, y = cy - sz / 2, r = Math.max(5, sz * 0.2);
+    // --- 3D Beveled Die (g2_ch8) with optional tumble/hop roll physics ---
+    drawBevelDie(ctx, cx, cy, sz, val, tint, opts) {
+      const opt = opts || {};
+      const t = opt.tumbleT != null ? clamp(opt.tumbleT, 0, 1) : 1;
+      const airborne = t < 0.995;
+      const hopY = airborne ? Math.sin(Math.PI * t) * Math.min(26, sz * 0.45) : 0;
+      const spinAng = airborne ? (1 - t) * (1 - t) * Math.PI * 2.2 * (opt.dir || 1) : 0;
+      const sc = airborne ? (1 + Math.sin(Math.PI * t) * 0.08) : 1;
+
       ctx.save();
+      if (airborne) {
+        this.groundShadow(ctx, cx, cy + sz * 0.56, sz * 0.46 * (1 - 0.32 * Math.sin(Math.PI * t)), 5.5, 0.16 * (1 - 0.45 * Math.sin(Math.PI * t)));
+      }
+      ctx.translate(cx, cy - hopY);
+      if (spinAng) ctx.rotate(spinAng);
+      if (sc !== 1) ctx.scale(sc, sc);
+
+      const x = -sz / 2, y = -sz / 2, r = Math.max(5, sz * 0.2);
       ctx.shadowColor = 'rgba(15, 23, 42, 0.16)';
-      ctx.shadowBlur = 10;
-      ctx.shadowOffsetY = 3;
+      ctx.shadowBlur = airborne ? 14 : 10;
+      ctx.shadowOffsetY = airborne ? 6 : 3;
       const dg = ctx.createLinearGradient(x, y, x + sz, y + sz);
       dg.addColorStop(0, tint || '#ffffff');
       dg.addColorStop(1, tint ? tint : '#f1f5f9');
@@ -2013,50 +2535,74 @@
       };
       (pipMap[val] || pipMap[1]).forEach(([dx, dy]) => {
         ctx.fillStyle = val === 1 ? P.rose : P.ink;
-        ctx.beginPath(); ctx.arc(cx + dx, cy + dy, pr, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(dx, dy, pr, 0, Math.PI * 2); ctx.fill();
         ctx.fillStyle = 'rgba(255,255,255,0.28)';
-        ctx.beginPath(); ctx.arc(cx + dx - pr * 0.28, cy + dy - pr * 0.28, pr * 0.34, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(dx - pr * 0.28, dy - pr * 0.28, pr * 0.34, 0, Math.PI * 2); ctx.fill();
       });
       ctx.restore();
     },
 
-    // --- Metallic Embossed Coin (g2_ch8 & g1_unit3) ---
-    drawEmbossedCoin(ctx, cx, cy, r, isHead, label) {
+    // --- Metallic Embossed Coin (g2_ch8 & g1_unit3) with optional 3D parabolic flip ---
+    drawEmbossedCoin(ctx, cx, cy, r, isHead, label, opts) {
+      const opt = opts || {};
+      const ft = opt.flipT != null ? clamp(opt.flipT, 0, 1) : 1;
+      const flipping = ft < 0.995;
+      const turns = opt.turns || 3;
+      const hopY = flipping ? Math.sin(Math.PI * ft) * Math.min(30, r * 1.15) : 0;
+      const cosPhase = flipping ? Math.cos(Math.PI * turns * ft) : 1;
+      const sy = flipping ? Math.max(0.14, Math.abs(cosPhase)) : 1;
+      const showHead = flipping ? (cosPhase >= 0 ? isHead : !isHead) : isHead;
+      const showLbl = flipping ? (showHead ? '앞' : '뒤') : (label || (isHead ? '앞' : '뒤'));
+
       ctx.save();
+      if (flipping) {
+        this.groundShadow(ctx, cx, cy + r + 5, r * 0.9 * (1 - 0.35 * Math.sin(Math.PI * ft)), 4.5, 0.16 * (1 - 0.4 * Math.sin(Math.PI * ft)));
+      }
+      ctx.translate(cx, cy - hopY);
+      ctx.scale(1, sy);
+
       ctx.shadowColor = 'rgba(15, 23, 42, 0.16)';
-      ctx.shadowBlur = 7; ctx.shadowOffsetY = 2;
-      const cg = ctx.createRadialGradient(cx - r * 0.32, cy - r * 0.32, r * 0.08, cx, cy, r);
-      if (isHead) {
+      ctx.shadowBlur = flipping ? 11 : 7; ctx.shadowOffsetY = flipping ? 4 : 2;
+      const cg = ctx.createRadialGradient(-r * 0.32, -r * 0.32, r * 0.08, 0, 0, r);
+      if (showHead) {
         cg.addColorStop(0, '#fef9c3'); cg.addColorStop(0.6, '#facc15'); cg.addColorStop(1, '#ca8a04');
       } else {
         cg.addColorStop(0, '#ffffff'); cg.addColorStop(0.6, '#cbd5e1'); cg.addColorStop(1, '#64748b');
       }
       ctx.fillStyle = cg;
-      ctx.strokeStyle = isHead ? '#a16207' : '#475569';
+      ctx.strokeStyle = showHead ? '#a16207' : '#475569';
       ctx.lineWidth = 1.8;
-      ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
       ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
 
       // Milled inner rim
-      ctx.strokeStyle = isHead ? 'rgba(133, 77, 14, 0.42)' : 'rgba(51, 65, 85, 0.36)';
+      ctx.strokeStyle = showHead ? 'rgba(133, 77, 14, 0.42)' : 'rgba(51, 65, 85, 0.36)';
       ctx.lineWidth = 1.15;
       ctx.setLineDash([2.2, 2.2]);
-      ctx.beginPath(); ctx.arc(cx, cy, r * 0.78, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.arc(0, 0, r * 0.78, 0, Math.PI * 2); ctx.stroke();
       ctx.setLineDash([]);
 
-      MathText.draw(ctx, cx, cy + 0.5, label || (isHead ? '앞' : '뒤'), {
-        size: Math.max(8.5, r * 0.54),
-        weight: '800',
-        color: isHead ? '#713f12' : '#1e293b',
-        align: 'center'
-      });
+      // Edge-on metallic specular flash during flip
+      if (flipping && sy < 0.38) {
+        ctx.fillStyle = 'rgba(255,255,255,0.65)';
+        ctx.beginPath(); ctx.arc(0, 0, r * 0.9, 0, Math.PI * 2); ctx.fill();
+      } else {
+        MathText.draw(ctx, 0, 0.5, showLbl, {
+          size: Math.max(8.5, r * 0.54),
+          weight: '800',
+          color: showHead ? '#713f12' : '#1e293b',
+          align: 'center'
+        });
+      }
       ctx.restore();
     },
 
-    // --- Studio Spinner Wheel (g2_ch8) ---
-    drawStudioSpinner(ctx, cx, cy, R, sectors, angleRad, needleCol) {
+    // --- Studio Spinner Wheel (g2_ch8) with optional motion sheen & tick kick ---
+    drawStudioSpinner(ctx, cx, cy, R, sectors, angleRad, needleCol, opts) {
+      const opt = opts || {};
       const n = sectors.length;
       const step = (Math.PI * 2) / n;
+      const spinAng = angleRad + (opt.tickDeflect || 0);
       ctx.save();
       this.groundShadow(ctx, cx, cy + R + 7, R * 0.72, 7, 0.13);
 
@@ -2076,6 +2622,9 @@
         MathText.draw(ctx, cx + Math.cos(mid) * lr, cy + Math.sin(mid) * lr, sectors[i].label, {
           size: n >= 6 ? 10.2 : 11.8, weight: '800', color: P.ink, align: 'center', halo: true
         });
+        // Brass peg at sector divider rim
+        ctx.fillStyle = '#e2e8f0'; ctx.strokeStyle = '#475569'; ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.arc(cx + Math.cos(a0) * (R - 2), cy + Math.sin(a0) * (R - 2), 2.3, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
       }
       // Subtle radial dome gloss
       const dome = ctx.createRadialGradient(cx - R * 0.25, cy - R * 0.25, R * 0.1, cx, cy, R);
@@ -2084,16 +2633,28 @@
       ctx.fillStyle = dome;
       ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.fill();
 
+      // Trailing motion arc glint when actively spinning
+      if (opt.isSpinning) {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(225, 29, 72, 0.24)';
+        ctx.lineWidth = 6;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.arc(cx, cy, R * 0.56, spinAng - 0.55, spinAng - 0.04);
+        ctx.stroke();
+        ctx.restore();
+      }
+
       // Tapered pointer needle with shadow
-      const tipX = cx + Math.cos(angleRad) * (R * 0.84);
-      const tipY = cy + Math.sin(angleRad) * (R * 0.84);
-      const perpX = -Math.sin(angleRad) * 4.5, perpY = Math.cos(angleRad) * 4.5;
+      const tipX = cx + Math.cos(spinAng) * (R * 0.84);
+      const tipY = cy + Math.sin(spinAng) * (R * 0.84);
+      const perpX = -Math.sin(spinAng) * 4.5, perpY = Math.cos(spinAng) * 4.5;
       ctx.shadowColor = 'rgba(15,23,42,0.24)'; ctx.shadowBlur = 5; ctx.shadowOffsetY = 2;
       ctx.fillStyle = needleCol || P.rose;
       ctx.beginPath();
       ctx.moveTo(tipX, tipY);
       ctx.lineTo(cx + perpX, cy + perpY);
-      ctx.lineTo(cx - Math.cos(angleRad) * 12, cy - Math.sin(angleRad) * 12);
+      ctx.lineTo(cx - Math.cos(spinAng) * 12, cy - Math.sin(spinAng) * 12);
       ctx.lineTo(cx - perpX, cy - perpY);
       ctx.closePath();
       ctx.fill();
@@ -2144,8 +2705,9 @@
 
     // --- Wave 2 Shared Editorial Vector Assets ---
 
-    // Gravity-vertical Ferris Wheel (g1_coordinate 2-4)
-    drawFerrisWheel(ctx, cx, cy, r, angleRad) {
+    // Gravity-vertical Ferris Wheel (g1_coordinate 2-4) with optional pendulum gondola sway
+    drawFerrisWheel(ctx, cx, cy, r, angleRad, opts) {
+      const sway = (opts && opts.swayRad) ? clamp(opts.swayRad, -0.35, 0.35) : 0;
       ctx.save();
       this.groundShadow(ctx, cx, cy + r * 1.24, r * 0.92, 6, 0.14);
       // Steel A-frame support legs
@@ -2173,22 +2735,26 @@
         ctx.lineWidth = isA ? 2.1 : 1.15;
         ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(px, py); ctx.stroke();
 
-        // Gravity-vertical hanging gondola suspended below pin (px, py)
+        // Gravity-vertical hanging gondola with subtle pendulum sway on acceleration
+        ctx.save();
+        ctx.translate(px, py);
+        if (sway) ctx.rotate(sway);
         ctx.strokeStyle = '#64748b'; ctx.lineWidth = 1.2;
-        ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(px, py + 4); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, 4); ctx.stroke();
         const gw = 16, gh = 13;
         ctx.save();
         ctx.shadowColor = 'rgba(15,23,42,0.14)'; ctx.shadowBlur = 4; ctx.shadowOffsetY = 1.5;
-        fillStrokeBox(ctx, px - gw / 2, py + 3, gw, gh, 4.5, isA ? P.rose : '#eff6ff', isA ? P.roseDark : P.primary, isA ? 1.5 : 1.2);
+        fillStrokeBox(ctx, -gw / 2, 3, gw, gh, 4.5, isA ? P.rose : '#eff6ff', isA ? P.roseDark : P.primary, isA ? 1.5 : 1.2);
         ctx.restore();
         if (!isA) {
           ctx.fillStyle = 'rgba(255,255,255,0.85)';
-          ctx.fillRect(px - 4.5, py + 5.5, 9, 4.5);
+          ctx.fillRect(-4.5, 5.5, 9, 4.5);
         } else {
-          MathText.draw(ctx, px, py + 9.8, 'A', { size: 8.6, weight: '800', color: '#ffffff', align: 'center' });
+          MathText.draw(ctx, 0, 9.8, 'A', { size: 8.6, weight: '800', color: '#ffffff', align: 'center' });
         }
         ctx.fillStyle = isA ? P.roseDark : '#475569';
-        ctx.beginPath(); ctx.arc(px, py, 2.2, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(0, 0, 2.2, 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
       }
       // Center hub
       ctx.fillStyle = '#ffffff'; ctx.strokeStyle = '#1e293b'; ctx.lineWidth = 2.4;
@@ -2196,9 +2762,25 @@
       ctx.restore();
     },
 
-    // Glass Water Bottle with Liquid Gradient, Specular Sheen & Meniscus (g1_coordinate)
-    drawGlassBottle(ctx, cx, yBot, w, h, kind, pct) {
+    // Glass Water Bottle with Liquid Gradient, Specular Sheen & Sloshing Meniscus (g1_coordinate)
+    _bottleLastPct: {},
+    drawGlassBottle(ctx, cx, yBot, w, h, kind, pct, opts) {
+      const opt = opts || {};
+      const isPrev = !!opt.isPreview;
       const p = clamp(pct, 0, 1);
+      const sloshKey = opt.sloshKey || `bottle_${kind}_${Math.round(cx)}`;
+      if (!isPrev && window.rbMotion) {
+        const prev = this._bottleLastPct[sloshKey];
+        if (prev != null && Math.abs(prev - p) > 0.008) {
+          const impulse = clamp((p - prev) * 26, -5.5, 5.5);
+          window.rbMotion.kickWave(sloshKey, impulse, 3.1, 3.2);
+        }
+        this._bottleLastPct[sloshKey] = p;
+      }
+      const slosh = (!isPrev && opt.sloshAmp != null)
+        ? opt.sloshAmp
+        : ((!isPrev && window.rbMotion) ? window.rbMotion.wave(sloshKey, isPrev) : 0);
+
       ctx.save();
       this.groundShadow(ctx, cx, yBot + 4, w * 0.62, 5, 0.13);
 
@@ -2253,12 +2835,32 @@
         wg.addColorStop(0.45, '#38bdf8');
         wg.addColorStop(1, '#0284c7');
         ctx.fillStyle = wg;
-        ctx.fillRect(cx - w, wy, w * 2, waterH + 2);
-        // Meniscus highlight band
-        ctx.fillStyle = 'rgba(224, 242, 254, 0.85)';
+
+        // Sloshing water polygon with damped meniscus wave
+        const leftX = cx - w * 0.7, rightX = cx + w * 0.7;
         ctx.beginPath();
-        ctx.ellipse(cx, wy, w * 0.6, 3.2, 0, 0, Math.PI * 2);
+        ctx.moveTo(leftX, yBot + 2);
+        ctx.lineTo(leftX, wy - slosh * 0.85);
+        ctx.bezierCurveTo(
+          cx - w * 0.25, wy + slosh * 1.35,
+          cx + w * 0.25, wy - slosh * 1.35,
+          rightX, wy + slosh * 0.85
+        );
+        ctx.lineTo(rightX, yBot + 2);
+        ctx.closePath();
         ctx.fill();
+
+        // Shimmering meniscus highlight curve
+        ctx.strokeStyle = 'rgba(224, 242, 254, 0.92)';
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.moveTo(leftX, wy - slosh * 0.85);
+        ctx.bezierCurveTo(
+          cx - w * 0.25, wy + slosh * 1.35,
+          cx + w * 0.25, wy - slosh * 1.35,
+          rightX, wy + slosh * 0.85
+        );
+        ctx.stroke();
       }
       // Vertical glass highlight stripe
       ctx.fillStyle = 'rgba(255, 255, 255, 0.42)';
@@ -2601,7 +3203,7 @@
   };
 
   window.RB_GFX = {
-    __version: '2.1.0',
+    __version: '2.2.0',
     FONT_SANS,
     FONT_MATH,
     P,
@@ -2619,6 +3221,7 @@
     S3D,
     Art,
     Plane,
-    Geom
+    Geom,
+    Motion: window.rbMotion
   };
 })(window);

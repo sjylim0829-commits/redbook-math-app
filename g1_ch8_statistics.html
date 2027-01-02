@@ -3353,10 +3353,22 @@ async function sendRemoteHintToSelectedStudent() {
 
       const slotW = pw / Math.max(1, n);
       const barW = slotW * (cfg.barRatio || 0.54);
+      const chartKey = cfg.animId || (cfg.title || 'bar');
+      const enterTag = `${eng.curCode || 'u8'}|${chartKey}|${labels.join(',')}`;
+      if (!isPreview && window.rbMotion) {
+        window.rbMotion.enter('bar_in_' + chartKey, enterTag, Math.min(660, Math.max(360, n * 42 + 280)), 'outQuart', isPreview);
+      }
       for (let i = 0; i < n; i++) {
         const cx = px + (i + 0.5) * slotW;
         const v = vals[i] || 0;
-        const bh = Math.max(0, ((v - yMin) / (yMax - yMin)) * ph);
+        const stg = (!isPreview && window.rbMotion)
+          ? window.rbMotion.staggerProg('bar_in_' + chartKey, i, n, 40, 270, isPreview)
+          : 1;
+        const followV = (!isPreview && window.rbMotion)
+          ? window.rbMotion.follow('bar_v_' + chartKey + '_' + i, v, 320, 'outQuart', isPreview)
+          : v;
+        const animV = yMin + (followV - yMin) * stg;
+        const bh = Math.max(0, ((animV - yMin) / (yMax - yMin)) * ph);
         const by = py + ph - bh;
         const role = `bar_${i}`;
         const sel = cfg.selIdx === i;
@@ -3414,7 +3426,14 @@ async function sendRemoteHintToSelectedStudent() {
           }
         }
         if (!isPreview && cfg.onSelect) {
-          eng.addHit({ x: cx - slotW * 0.45, y: py, w: slotW * 0.9, h: ph + 20, role, onClick: () => cfg.onSelect(i) });
+          const hitBy = Math.max(py + 16, by + 4);
+          eng.addHit({
+            x: cx - slotW * 0.45, y: py, w: slotW * 0.9, h: ph + 20, role,
+            onClick: () => {
+              if (window.rbMotion) window.rbMotion.burst(cx, hitBy, col, '', 380);
+              cfg.onSelect(i);
+            }
+          });
         }
       }
     },
@@ -3467,15 +3486,32 @@ async function sendRemoteHintToSelectedStudent() {
         drawStr(ctx, colXs[ci] + w / 2, ty + headH / 2, c, compact ? 9 : 11.4, '#1e293b', 'center', '800', w - 8);
       });
 
+      const tblKey = cfg.animId || ((cfg.title || 'tbl') + '_' + totalRows);
+      const tblTag = `${eng.curCode || 'u8'}|${tblKey}|${cols.join(',')}|${rows[0] ? rows[0][0] : ''}`;
+      if (!isPreview && window.rbMotion) {
+        window.rbMotion.enter('tbl_in_' + tblKey, tblTag, Math.min(540, Math.max(300, totalRows * 32 + 220)), 'outQuart', isPreview);
+      }
+      const tblPulse = (!isPreview && window.rbMotion)
+        ? (1 - window.rbMotion.prog('tbl_pulse_' + tblKey, 1, isPreview))
+        : 0;
+
       rows.forEach((row, ri) => {
         const ry = ty + headH + ri * rowH;
         const isLast = ri === totalRows - 1 && cfg.hasTotal;
         const role = `row_${ri}`;
         const isSel = cfg.selRow === ri;
         const isHov = !isPreview && !isLast && window.RB_GFX && RB_GFX.isHovered && RB_GFX.isHovered(eng, role);
+        const rp = (!isPreview && window.rbMotion)
+          ? window.rbMotion.staggerProg('tbl_in_' + tblKey, ri, totalRows, 28, 210, isPreview)
+          : 1;
         const bg = isSel ? P.primarySoft : (isHov ? '#f1f7ff' : (isLast ? '#f1f5f9' : (ri % 2 === 0 ? '#ffffff' : '#fafbfc')));
         ctx.fillStyle = bg;
         ctx.fillRect(box.x, ry, box.w, rowH);
+
+        if (isSel && tblPulse > 0.01) {
+          ctx.fillStyle = `rgba(37, 99, 235, ${(tblPulse * 0.22).toFixed(3)})`;
+          ctx.fillRect(box.x, ry, box.w, rowH);
+        }
 
         // Horizontal row hairline (stronger above total row)
         ctx.strokeStyle = isLast ? '#94a3b8' : '#e2e8f0';
@@ -3485,9 +3521,14 @@ async function sendRemoteHintToSelectedStudent() {
         // Crisp cobalt left accent bar on selected or hovered row
         if (isSel || isHov) {
           ctx.fillStyle = isSel ? P.primary : '#93c5fd';
-          ctx.fillRect(box.x, ry + 1, 3.5, rowH - 2);
+          ctx.fillRect(box.x, ry + 1, isSel ? (3.5 + tblPulse * 3.5) : 3.5, rowH - 2);
         }
 
+        ctx.save();
+        if (rp < 0.999) {
+          ctx.globalAlpha = 0.28 + 0.72 * rp;
+          ctx.translate((1 - rp) * 8, 0);
+        }
         row.forEach((cell, ci) => {
           const w = colXs[ci + 1] - colXs[ci];
           const cx = colXs[ci] + w / 2;
@@ -3501,8 +3542,18 @@ async function sendRemoteHintToSelectedStudent() {
           const col = isBlank ? P.roseDark : (isSel ? P.primaryDark : P.ink);
           drawStr(ctx, cx, ry + rowH / 2, s, compact ? 9 : 11.4, col, 'center', (isBlank || isLast || isSel) ? '800' : '600', w - 8);
         });
+        ctx.restore();
         if (!isPreview && cfg.onRowClick && !isLast) {
-          eng.addHit({ x: box.x, y: ry, w: box.w, h: rowH, role, onClick: () => cfg.onRowClick(ri) });
+          eng.addHit({
+            x: box.x, y: ry, w: box.w, h: rowH, role,
+            onClick: () => {
+              if (window.rbMotion) {
+                window.rbMotion.trigger('tbl_pulse_' + tblKey, 340, 'outQuart');
+                window.rbMotion.burst(box.x + 18, ry + rowH / 2, P.primary, '', 360);
+              }
+              cfg.onRowClick(ri);
+            }
+          });
         }
       });
 
@@ -3560,6 +3611,15 @@ async function sendRemoteHintToSelectedStudent() {
       rr(ctx, box.x, ty, box.w, tableH, 10);
       ctx.clip();
 
+      const slKey = cfg.animId || ((cfg.title || 'sl') + '_' + stems.length);
+      const slTag = `${eng.curCode || 'u8'}|${slKey}|${cfg.unsorted ? 'u' : 's'}|${cfg.backToBack ? 'b' : 'n'}`;
+      if (!isPreview && window.rbMotion) {
+        window.rbMotion.enter('sl_in_' + slKey, slTag, Math.min(540, Math.max(300, stems.length * 36 + 220)), 'outQuart', isPreview);
+      }
+      const slPulse = (!isPreview && window.rbMotion)
+        ? (1 - window.rbMotion.prog('sl_pulse_' + slKey, 1, isPreview))
+        : 0;
+
       if (cfg.backToBack) {
         const stemW = Math.min(62, box.w * 0.16);
         const sideW = (box.w - stemW) / 2;
@@ -3578,19 +3638,38 @@ async function sendRemoteHintToSelectedStudent() {
           const role = `stem_${ri}`;
           const sel = cfg.selRow === ri;
           const hov = !isPreview && window.RB_GFX && RB_GFX.isHovered && RB_GFX.isHovered(eng, role);
+          const rp = (!isPreview && window.rbMotion)
+            ? window.rbMotion.staggerProg('sl_in_' + slKey, ri, stems.length, 32, 220, isPreview)
+            : 1;
           ctx.fillStyle = sel ? P.amberSoft : (hov ? '#f8fbff' : (ri % 2 === 0 ? '#ffffff' : '#fafbfc'));
           ctx.fillRect(box.x, ry, box.w, rowH);
+          if (sel && slPulse > 0.01) {
+            ctx.fillStyle = `rgba(217, 119, 6, ${(slPulse * 0.22).toFixed(3)})`;
+            ctx.fillRect(box.x, ry, box.w, rowH);
+          }
           ctx.strokeStyle = '#e2e8f0'; ctx.lineWidth = 0.9;
           ctx.beginPath(); ctx.moveTo(box.x, ry); ctx.lineTo(box.x + box.w, ry); ctx.stroke();
           if (sel || hov) {
             ctx.fillStyle = sel ? P.amber : '#93c5fd';
-            ctx.fillRect(box.x, ry + 1, 3.5, rowH - 2);
+            ctx.fillRect(box.x, ry + 1, sel ? (3.5 + slPulse * 3.5) : 3.5, rowH - 2);
           }
-          drawStr(ctx, sx - 12, ry + rowH / 2, stItem.left.join('   '), compact ? 9 : 11.6, sel ? P.primaryDark : P.ink, 'right', '700', sideW - 18);
+          ctx.save();
+          if (rp < 0.999) ctx.globalAlpha = 0.25 + 0.75 * rp;
+          drawStr(ctx, sx - 12 - (1 - rp) * 10, ry + rowH / 2, stItem.left.join('   '), compact ? 9 : 11.6, sel ? P.primaryDark : P.ink, 'right', '700', sideW - 18);
           drawStr(ctx, sx + stemW / 2, ry + rowH / 2, String(stItem.stem), compact ? 9.4 : 12.2, P.ink, 'center', '800');
-          drawStr(ctx, sx + stemW + 12, ry + rowH / 2, stItem.right.join('   '), compact ? 9 : 11.6, sel ? P.emeraldDark : P.ink, 'left', '700', sideW - 18);
+          drawStr(ctx, sx + stemW + 12 + (1 - rp) * 10, ry + rowH / 2, stItem.right.join('   '), compact ? 9 : 11.6, sel ? P.emeraldDark : P.ink, 'left', '700', sideW - 18);
+          ctx.restore();
           if (!isPreview && cfg.onRowClick) {
-            eng.addHit({ x: box.x, y: ry, w: box.w, h: rowH, role, onClick: () => cfg.onRowClick(ri) });
+            eng.addHit({
+              x: box.x, y: ry, w: box.w, h: rowH, role,
+              onClick: () => {
+                if (window.rbMotion) {
+                  window.rbMotion.trigger('sl_pulse_' + slKey, 340, 'outQuart');
+                  window.rbMotion.burst(box.x + 18, ry + rowH / 2, P.amber, '', 360);
+                }
+                cfg.onRowClick(ri);
+              }
+            });
           }
         });
         ctx.strokeStyle = '#334155'; ctx.lineWidth = 2;
@@ -3611,19 +3690,38 @@ async function sendRemoteHintToSelectedStudent() {
           const role = `stem_${ri}`;
           const sel = cfg.selRow === ri;
           const hov = !isPreview && window.RB_GFX && RB_GFX.isHovered && RB_GFX.isHovered(eng, role);
+          const rp = (!isPreview && window.rbMotion)
+            ? window.rbMotion.staggerProg('sl_in_' + slKey, ri, stems.length, 32, 220, isPreview)
+            : 1;
           ctx.fillStyle = sel ? P.primarySoft : (hov ? '#f1f7ff' : (ri % 2 === 0 ? '#ffffff' : '#fafbfc'));
           ctx.fillRect(box.x, ry, box.w, rowH);
+          if (sel && slPulse > 0.01) {
+            ctx.fillStyle = `rgba(37, 99, 235, ${(slPulse * 0.22).toFixed(3)})`;
+            ctx.fillRect(box.x, ry, box.w, rowH);
+          }
           ctx.strokeStyle = '#e2e8f0'; ctx.lineWidth = 0.9;
           ctx.beginPath(); ctx.moveTo(box.x, ry); ctx.lineTo(box.x + box.w, ry); ctx.stroke();
           if (sel || hov) {
             ctx.fillStyle = sel ? P.primary : '#93c5fd';
-            ctx.fillRect(box.x, ry + 1, 3.5, rowH - 2);
+            ctx.fillRect(box.x, ry + 1, sel ? (3.5 + slPulse * 3.5) : 3.5, rowH - 2);
           }
+          ctx.save();
+          if (rp < 0.999) ctx.globalAlpha = 0.25 + 0.75 * rp;
           drawStr(ctx, box.x + stemW / 2, ry + rowH / 2, String(stItem.stem), compact ? 9.4 : 12.4, sel ? P.primaryDark : P.ink, 'center', '800');
           const leafStr = (stItem.leaves || []).join('    ');
-          drawStr(ctx, box.x + stemW + 18, ry + rowH / 2, leafStr, compact ? 9.2 : 12.2, sel ? P.primaryDark : (cfg.unsorted ? P.roseDark : P.ink), 'left', '700', box.w - stemW - 28);
+          drawStr(ctx, box.x + stemW + 18 + (1 - rp) * 10, ry + rowH / 2, leafStr, compact ? 9.2 : 12.2, sel ? P.primaryDark : (cfg.unsorted ? P.roseDark : P.ink), 'left', '700', box.w - stemW - 28);
+          ctx.restore();
           if (!isPreview && cfg.onRowClick) {
-            eng.addHit({ x: box.x, y: ry, w: box.w, h: rowH, role, onClick: () => cfg.onRowClick(ri) });
+            eng.addHit({
+              x: box.x, y: ry, w: box.w, h: rowH, role,
+              onClick: () => {
+                if (window.rbMotion) {
+                  window.rbMotion.trigger('sl_pulse_' + slKey, 340, 'outQuart');
+                  window.rbMotion.burst(box.x + 18, ry + rowH / 2, P.primary, '', 360);
+                }
+                cfg.onRowClick(ri);
+              }
+            });
           }
         });
         ctx.strokeStyle = '#334155'; ctx.lineWidth = 2;
@@ -3710,18 +3808,40 @@ async function sendRemoteHintToSelectedStudent() {
         drawStr(ctx, lx, py + ph + (compact ? 11 : 15), String(edges[i]), compact ? 8 : 9.4, P.ink, 'center', '600');
       }
 
-      // 1) Histogram bars (soft vertical gradient + tactile drag handles!)
+      // 1) Histogram bars (soft vertical gradient + staggered load + 1:1 drag + spring release!)
+      const hpKey = cfg.animId || ((cfg.title || 'hp') + '_' + Math.round(box.x));
       if (Array.isArray(cfg.bars)) {
         const rawStroke = cfg.barStroke || P.primary;
         const barAccent = rawStroke === '#93c5fd' ? P.primary : rawStroke;
         const barRgb = hexToRgb(barAccent);
+        const barEnterTag = `${eng.curCode || 'u8'}|${hpKey}|bars|${edges.join(',')}`;
+        if (!isPreview && window.rbMotion) {
+          window.rbMotion.enter('hp_bar_in_' + hpKey, barEnterTag, Math.min(680, Math.max(360, cfg.bars.length * 42 + 280)), 'outQuart', isPreview);
+        }
 
         cfg.bars.forEach((bv, i) => {
           const bx = xForBinEdge(i);
-          const by = yForVal(Math.max(yMin, bv));
-          const bh = Math.max(0, yForVal(yMin) - by);
           const isDragBar = Array.isArray(cfg.draggableBars) ? cfg.draggableBars.includes(i) : !!cfg.draggableBars;
           const role = isDragBar ? `hbar_${i}` : `bar_${i}`;
+          const spKey = 'hp_dbar_' + hpKey + '_' + i;
+          let animV = bv;
+          if (!isPreview && window.rbMotion) {
+            if (isDragBar) {
+              const direct = typeof eng.isDirectDragging === 'function' && eng.isDirectDragging(role);
+              if (direct) {
+                window.rbMotion.snap(spKey, bv);
+                animV = bv;
+              } else {
+                animV = window.rbMotion.spring(spKey, bv, { stiffness: 260, damping: 18 }, isPreview);
+              }
+            } else {
+              const stg = window.rbMotion.staggerProg('hp_bar_in_' + hpKey, i, cfg.bars.length, 40, 270, isPreview);
+              const fol = window.rbMotion.follow('hp_bar_v_' + hpKey + '_' + i, bv, 320, 'outQuart', isPreview);
+              animV = yMin + (Math.max(yMin, fol) - yMin) * stg;
+            }
+          }
+          const by = yForVal(Math.max(yMin, animV));
+          const bh = Math.max(0, yForVal(yMin) - by);
           const isSel = cfg.selIdx === i;
           const isHov = !isPreview && window.RB_GFX && RB_GFX.isHovered && RB_GFX.isHovered(eng, role);
 
@@ -3793,16 +3913,37 @@ async function sendRemoteHintToSelectedStudent() {
               x: bx + 2, y: py - 8, w: Math.max(18, binW - 4), h: ph + 18,
               draggable: true, role,
               onDrag: (mx, my) => cfg.onBarChange(i, snapVal(my)),
-              onClick: (mx, my) => cfg.onBarChange(i, snapVal(my))
+              onClick: (mx, my) => cfg.onBarChange(i, snapVal(my)),
+              onRelease: (mx, my, moved) => {
+                const v = snapVal(my);
+                cfg.onBarChange(i, v);
+                if (window.rbMotion) {
+                  window.rbMotion.drawSnapRing(bx + binW / 2, yForVal(v), barAccent, String(v));
+                  if (moved) {
+                    window.rbMotion.impulse(spKey, Math.max(0.4, (yMax - yMin) * 0.08), { base: v, stiffness: 260, damping: 16 });
+                  }
+                }
+              }
             });
           } else if (!isPreview && cfg.onBarClick) {
-            eng.addHit({ x: bx, y: py, w: binW, h: ph, role, onClick: () => cfg.onBarClick(i) });
+            const hitY = Math.max(py + 16, by + 6);
+            eng.addHit({
+              x: bx, y: py, w: binW, h: ph, role,
+              onClick: () => {
+                if (window.rbMotion) window.rbMotion.burst(bx + binW / 2, hitY, barAccent, '', 380);
+                cfg.onBarClick(i);
+              }
+            });
           }
         });
       }
 
-      // 2) Frequency / Relative-Frequency Polygon series (soft gradient glow + crisp white-ringed dots)
+      // 2) Frequency / Relative-Frequency Polygon series (smooth vertex interpolation + focus bursts)
       const seriesList = cfg.series || (cfg.poly ? [{ vals: cfg.poly, color: cfg.polyColor || P.rose, label: cfg.polyLabel }] : []);
+      if (!isPreview && window.rbMotion && seriesList.length > 0 && !cfg.draggablePoly) {
+        const polyTag = `${eng.curCode || 'u8'}|${hpKey}|poly|${edges.join(',')}`;
+        window.rbMotion.enter('hp_poly_in_' + hpKey, polyTag, Math.min(680, Math.max(360, m * 42 + 280)), 'outQuart', isPreview);
+      }
       seriesList.forEach((ser, si) => {
         const serCol = ser.color || P.rose;
         const serRgb = hexToRgb(serCol);
@@ -3810,7 +3951,27 @@ async function sendRemoteHintToSelectedStudent() {
         if (cfg.padEnds) pts.push({ x: xForBinCenter(-1), y: yForVal(yMin), v: yMin, isEnd: true });
         ser.vals.forEach((v, i) => {
           if (v == null) pts.push(null);
-          else pts.push({ x: xForBinCenter(i), y: yForVal(v), v, i });
+          else {
+            let animV = v;
+            if (!isPreview && window.rbMotion) {
+              if (cfg.draggablePoly && si === 0) {
+                const ptRole = `ppt_${i}`;
+                const spKey = 'hp_dpoly_' + hpKey + '_' + i;
+                const direct = typeof eng.isDirectDragging === 'function' && eng.isDirectDragging(ptRole);
+                if (direct) {
+                  window.rbMotion.snap(spKey, v);
+                  animV = v;
+                } else {
+                  animV = window.rbMotion.spring(spKey, v, { stiffness: 260, damping: 18 }, isPreview);
+                }
+              } else {
+                const stg = window.rbMotion.staggerProg('hp_poly_in_' + hpKey, i, m, 36, 260, isPreview);
+                const fol = window.rbMotion.follow('hp_poly_v_' + hpKey + '_' + si + '_' + i, v, 340, 'outQuart', isPreview);
+                animV = yMin + (Math.max(yMin, fol) - yMin) * stg;
+              }
+            }
+            pts.push({ x: xForBinCenter(i), y: yForVal(animV), v, i });
+          }
         });
         if (cfg.padEnds) pts.push({ x: xForBinCenter(m), y: yForVal(yMin), v: yMin, isEnd: true });
 
@@ -3898,6 +4059,7 @@ async function sendRemoteHintToSelectedStudent() {
         if (!isPreview && cfg.draggablePoly && si === 0 && cfg.onPolyChange) {
           ser.vals.forEach((v, i) => {
             const cx = xForBinCenter(i);
+            const spKey = 'hp_dpoly_' + hpKey + '_' + i;
             const snapVal = (my) => {
               const raw = yMin + ((py + ph - my) / Math.max(1, ph)) * (yMax - yMin);
               return Math.max(yMin, Math.min(yMax, Math.round(raw)));
@@ -3906,7 +4068,17 @@ async function sendRemoteHintToSelectedStudent() {
               x: cx - binW * 0.45, y: py - 8, w: Math.max(22, binW * 0.9), h: ph + 16,
               draggable: true, role: `ppt_${i}`,
               onDrag: (mx, my) => cfg.onPolyChange(i, snapVal(my)),
-              onClick: (mx, my) => cfg.onPolyChange(i, snapVal(my))
+              onClick: (mx, my) => cfg.onPolyChange(i, snapVal(my)),
+              onRelease: (mx, my, moved) => {
+                const nv = snapVal(my);
+                cfg.onPolyChange(i, nv);
+                if (window.rbMotion) {
+                  window.rbMotion.drawSnapRing(cx, yForVal(nv), serCol, String(nv));
+                  if (moved) {
+                    window.rbMotion.impulse(spKey, Math.max(0.35, (yMax - yMin) * 0.08), { base: nv, stiffness: 260, damping: 16 });
+                  }
+                }
+              }
             });
           });
         }
@@ -3915,7 +4087,19 @@ async function sendRemoteHintToSelectedStudent() {
       // Clickable bin inspector for multi-series polygons
       if (!isPreview && cfg.onBinClick) {
         for (let i = 0; i < m; i++) {
-          eng.addHit({ x: xForBinEdge(i), y: py, w: binW, h: ph, role: `bin_${i}`, onClick: () => cfg.onBinClick(i) });
+          eng.addHit({
+            x: xForBinEdge(i), y: py, w: binW, h: ph, role: `bin_${i}`,
+            onClick: () => {
+              if (window.rbMotion && seriesList.length > 0) {
+                const firstSer = seriesList[0];
+                const v0 = firstSer.vals && firstSer.vals[i];
+                if (v0 != null) {
+                  window.rbMotion.burst(xForBinCenter(i), yForVal(v0), firstSer.color || P.rose, '', 380);
+                }
+              }
+              cfg.onBinClick(i);
+            }
+          });
         }
       }
 
@@ -3989,13 +4173,32 @@ async function sendRemoteHintToSelectedStudent() {
       this.activeDrag = null;
       this.hoverRole = null;
       this.resizeObserver = null;
+      this._rafPending = false;
       this.modes = {};
       this.P = P;
       this.D3S = D3S;
       this.helpers = { rr, fillStrokeBox, drawStageBox, drawStr, drawHaloStr, drawBtn, drawTabBar, drawFooter, drawTrackHandle };
     }
 
+    get currentCode() { return this.curCode; }
     get hitRegions() { return this.hits; }
+
+    isDirectDragging(role) {
+      if (!this.activeDrag || !this.activeDrag.hit) return false;
+      const r = this.activeDrag.hit.role;
+      const roleMatch = !role || r === role || r === role + '_rail';
+      if (!roleMatch) return false;
+      return !!(this.activeDrag.moved || this.activeDrag.hit.shape === 'circle');
+    }
+
+    scheduleRender() {
+      if (this._rafPending) return;
+      this._rafPending = true;
+      requestAnimationFrame(() => {
+        this._rafPending = false;
+        this.render();
+      });
+    }
 
     registerModes(map) { Object.assign(this.modes, map); }
     addHit(hit) { this.hits.push(hit); }
@@ -4082,7 +4285,9 @@ async function sendRemoteHintToSelectedStudent() {
       c.addEventListener('pointermove', (e) => {
         const pt = this.toCanvasXY(e);
         if (this.activeDrag && this.activeDrag.hit.onDrag) {
-          this.activeDrag.moved = true;
+          if (!this.activeDrag.moved && Math.hypot(pt.x - this.activeDrag.startX, pt.y - this.activeDrag.startY) > 2.5) {
+            this.activeDrag.moved = true;
+          }
           this.activeDrag.hit.onDrag(pt.x, pt.y, false);
           this.render();
           if (typeof updateStatsStatusUI === 'function') updateStatsStatusUI(this.curCode);
@@ -4099,11 +4304,14 @@ async function sendRemoteHintToSelectedStudent() {
         const d = this.activeDrag;
         this.activeDrag = null;
         try { c.releasePointerCapture(e.pointerId); } catch (err) {}
+        const pt = this.toCanvasXY(e);
         if (!d.moved && d.hit.onClick) {
-          const pt = this.toCanvasXY(e);
           d.hit.onClick(pt.x, pt.y);
-          this.render();
         }
+        if (d.hit && typeof d.hit.onRelease === 'function') {
+          d.hit.onRelease(pt.x, pt.y, d.moved);
+        }
+        this.scheduleRender();
         if (typeof updateStatsStatusUI === 'function') updateStatsStatusUI(this.curCode);
       };
       c.addEventListener('pointerup', endDrag);
@@ -4150,6 +4358,7 @@ async function sendRemoteHintToSelectedStudent() {
         fillStrokeBox(ctx, area.x, area.y, area.w, area.h, 12, P.surface, P.borderLight, 1.2);
         drawStr(ctx, area.x + area.w / 2, area.y + area.h / 2, '통계·자료 해석 실험실', 14, P.sub);
       }
+      if (window.rbMotion && window.rbMotion.drawBursts) window.rbMotion.drawBursts(ctx, false);
       ctx.restore();
     }
 
@@ -4178,6 +4387,7 @@ async function sendRemoteHintToSelectedStudent() {
       const fn = modeName && this.modes[modeName];
       const area = { x: 8, y: 8, w: cw - 16, h: ch - 16 };
       if (fn) fn(this, ctx, area, this.getStepState(code), true);
+      if (window.rbMotion && window.rbMotion.drawBursts) window.rbMotion.drawBursts(ctx, true);
       ctx.restore();
     }
   }
@@ -4333,7 +4543,12 @@ async function sendRemoteHintToSelectedStudent() {
       ticks.forEach((tk) => drawStr(ctx, mapX(tk), lineY + 14, String(tk), 9, P.sub, 'center', '700'));
 
       // Movable fulcrum triangle (purely visual — NO auto-mean spoiler!)
-      const fx = mapX(st.fulc);
+      const dispFulc = (!isPreview && window.rbMotion)
+        ? (eng.isDirectDragging('mean_fulc')
+          ? (window.rbMotion.snap('mean_fulc', st.fulc), st.fulc)
+          : window.rbMotion.follow('mean_fulc', st.fulc, 280, 'outQuart', isPreview))
+        : st.fulc;
+      const fx = mapX(dispFulc);
       ctx.save(); ctx.beginPath(); ctx.moveTo(fx, lineY + 2); ctx.lineTo(fx - 9, lineY + 17); ctx.lineTo(fx + 9, lineY + 17); ctx.closePath();
       ctx.fillStyle = P.amber; ctx.fill(); ctx.restore();
 
@@ -4371,12 +4586,20 @@ async function sendRemoteHintToSelectedStudent() {
       const sx = sub.x + (sub.w - totalW) / 2;
       const cy = sub.y + bodyH * 0.42;
 
+      if (!isPreview && window.rbMotion) {
+        window.rbMotion.enter('med_cards', `${st.tabIdx}|${st.sorted ? 's' : 'r'}`, Math.min(500, n * 38 + 240), 'outQuart', isPreview);
+      }
       arr.forEach((v, i) => {
+        const sp = (!isPreview && window.rbMotion) ? window.rbMotion.staggerProg('med_cards', i, n, 34, 220, isPreview) : 1;
         const x = sx + i * (cw + 6);
+        const yOff = (1 - sp) * 10;
         const isMid = st.sorted && (n % 2 === 1 ? i === Math.floor(n / 2) : (i === n / 2 - 1 || i === n / 2));
-        fillStrokeBox(ctx, x, cy - ch / 2, cw, ch, 9, isMid ? P.emeraldSoft : '#ffffff', isMid ? P.emerald : P.border, isMid ? 2.4 : 1.3);
-        drawStr(ctx, x + cw / 2, cy, String(v), compact ? 11 : 14, isMid ? P.emeraldDark : P.ink, 'center', '800');
-        drawStr(ctx, x + cw / 2, cy + ch / 2 + 12, `${i + 1}번째`, 8.6, isMid ? P.emeraldDark : P.muted, 'center', '700');
+        ctx.save();
+        if (sp < 0.999) ctx.globalAlpha = 0.25 + 0.75 * sp;
+        fillStrokeBox(ctx, x, cy - ch / 2 + yOff, cw, ch, 9, isMid ? P.emeraldSoft : '#ffffff', isMid ? P.emerald : P.border, isMid ? 2.4 : 1.3);
+        drawStr(ctx, x + cw / 2, cy + yOff, String(v), compact ? 11 : 14, isMid ? P.emeraldDark : P.ink, 'center', '800');
+        drawStr(ctx, x + cw / 2, cy + ch / 2 + 12 + yOff * 0.5, `${i + 1}번째`, 8.6, isMid ? P.emeraldDark : P.muted, 'center', '700');
+        ctx.restore();
       });
 
       const btnW = 176, btnH = compact ? 26 : 32;
@@ -4425,7 +4648,13 @@ async function sendRemoteHintToSelectedStudent() {
         const match = selVal != null && v === selVal;
         fillStrokeBox(ctx, x, y, cw, ch, 10, match ? P.roseSoft : '#ffffff', match ? P.rose : P.border, match ? 2.2 : 1.4);
         drawStr(ctx, x + cw / 2, y + ch / 2, String(v), compact ? 11.4 : 16, match ? P.roseDark : P.ink, 'center', '800');
-        if (!isPreview) eng.addHit({ x, y, w: cw, h: ch, role: `mcard_${i}`, onClick: () => { st.sel = (selVal === v) ? -1 : i; } });
+        if (!isPreview) eng.addHit({
+          x, y, w: cw, h: ch, role: `mcard_${i}`,
+          onClick: () => {
+            if (window.rbMotion) window.rbMotion.burst(x + cw / 2, y + ch / 2, P.rose, String(v), 360);
+            st.sel = (selVal === v) ? -1 : i;
+          }
+        });
       });
       const msg = selVal != null ? `선택한 값 ${selVal}: 같은 값 강조 중` : '카드를 클릭하면 같은 값이 모두 강조됩니다';
       drawStr(ctx, sub.x + sub.w / 2, sub.y + bodyH - 18, msg, compact ? 9.6 : 11.4, selVal != null ? P.roseDark : P.sub, 'center', '700');
@@ -4720,7 +4949,10 @@ async function sendRemoteHintToSelectedStudent() {
           color: '#ffffff',
           size: compact ? 9.2 : 10.6,
           role: 'aqi_sort',
-          onClick: () => { st.sorted = !st.sorted; }
+          onClick: () => {
+            st.sorted = !st.sorted;
+            if (window.rbMotion) window.rbMotion.burst(bx + bw / 2, by + btnH / 2, st.sorted ? P.emerald : P.primary, '', 380);
+          }
         }, isPreview);
       } else {
         D3S.drawStemLeaf(eng, ctx, { x: sub.x + 16, y: sub.y + 10, w: sub.w - 32, h: bodyH - 20 }, {
@@ -4796,7 +5028,10 @@ async function sendRemoteHintToSelectedStudent() {
         color: '#ffffff',
         size: compact ? 9.2 : 10.6,
         role: 'hr_sort',
-        onClick: () => { st.sorted = !st.sorted; }
+        onClick: () => {
+          st.sorted = !st.sorted;
+          if (window.rbMotion) window.rbMotion.burst(bx + bw / 2, by + btnH / 2, st.sorted ? P.emerald : P.amber, '', 380);
+        }
       }, isPreview);
       if (footH > 0) drawFooter(ctx, area, area.y + bodyH + 8, footH, P.amberSoft, P.amberBorder,
         '잎을 크기순으로 정렬해 줄기와 잎 그림을 완성한 뒤 홈런 3위 기록을 찾으세요!', P.amberDark, isPreview);
@@ -4997,8 +5232,12 @@ async function sendRemoteHintToSelectedStudent() {
         ? [[0, 0.3], [0.3, 0.5], [0.5, 1.0], [1.0, 2.0], [2.0, 2.7]]
         : [[0, 0.3], [0.4, 0.7], [0.8, 1.1], [1.2, 1.5], [1.6, 1.9], [2.0, 2.3], [2.4, 2.7]];
       const cols = ['#2563eb', '#059669', '#d97706', '#7c3aed', '#db2777', '#0284c7', '#ea580c'];
+      if (!isPreview && window.rbMotion) {
+        window.rbMotion.enter('water_segs', 't' + st.tabIdx, Math.min(540, segs.length * 42 + 240), 'outQuart', isPreview);
+      }
       segs.forEach(([a, b], i) => {
-        const xA = mapX(a), xB = mapX(b), wSeg = Math.max(2, xB - xA);
+        const sp = (!isPreview && window.rbMotion) ? window.rbMotion.staggerProg('water_segs', i, segs.length, 38, 220, isPreview) : 1;
+        const xA = mapX(a), xB = mapX(b), wSeg = Math.max(2, (xB - xA) * sp);
         fillStrokeBox(ctx, xA, sy - 9, wSeg, 18, 2, cols[i % cols.length], '#ffffff', 1);
         if (!compact && wSeg >= 32) {
           const wLbl = st.tabIdx === 0 ? String(Math.round((b - a) * 10) / 10) : `${a}~${b}`;
@@ -5813,14 +6052,15 @@ async function sendRemoteHintToSelectedStudent() {
       }, isPreview);
 
       // Proportional visual bar strip comparing 180 vs 120 students (without leaking 45/48/93!)
+      const stripP = (!isPreview && window.rbMotion) ? window.rbMotion.enter('sit_strip', '7-12', 420, 'outQuart', isPreview) : 1;
       const sy = area.y + bodyH * 0.62, sx = area.x + 24, sw = area.w - 48, bh = compact ? 24 : 38;
       const boyW = sw * (180 / 300), girlW = sw * (120 / 300);
       fillStrokeBox(ctx, sx, sy, boyW, bh, 7, 'rgba(37,99,235,0.2)', P.primary, 1.5);
-      fillStrokeBox(ctx, sx, sy, boyW * 0.25, bh, 7, P.primary, P.primaryDark, 1.2);
+      fillStrokeBox(ctx, sx, sy, Math.max(2, boyW * 0.25 * stripP), bh, 7, P.primary, P.primaryDark, 1.2);
       drawStr(ctx, sx + boyW / 2, sy + bh + 18, '남학생 180명 (0.25)', compact ? 9.4 : 11.4, P.primaryDark, 'center', '700');
 
       fillStrokeBox(ctx, sx + boyW + 4, sy, girlW - 4, bh, 7, 'rgba(225,29,72,0.18)', P.rose, 1.5);
-      fillStrokeBox(ctx, sx + boyW + 4, sy, (girlW - 4) * 0.4, bh, 7, P.rose, P.roseDark, 1.2);
+      fillStrokeBox(ctx, sx + boyW + 4, sy, Math.max(2, (girlW - 4) * 0.4 * stripP), bh, 7, P.rose, P.roseDark, 1.2);
       drawStr(ctx, sx + boyW + girlW / 2, sy + bh + 18, '여학생 120명 (0.4)', compact ? 9.4 : 11.4, P.roseDark, 'center', '700');
 
       if (!isPreview) eng.addHit({ x: area.x, y: area.y, w: area.w, h: bodyH, role: 'sit_tap', onClick: () => { st.selRow = st.selRow === 0 ? -1 : 0; } });

@@ -3670,6 +3670,57 @@ async function sendRemoteHintToSelectedStudent() {
       ctx.restore();
     },
 
+    drawAnimCompassArc(ctx, cx, cy, r, a1, a2, color, lw, prog, showTool) {
+      const p = prog == null ? 1 : Math.max(0, Math.min(1, prog));
+      if (p <= 0.008) return;
+      const aEnd = a1 + (a2 - a1) * p;
+      const ccw = a2 < a1;
+      ctx.save();
+      ctx.strokeStyle = color || P.sky;
+      ctx.lineWidth = lw || 1.75;
+      ctx.lineCap = 'round';
+      ctx.setLineDash([4.5, 3.5]);
+      ctx.beginPath(); ctx.arc(cx, cy, r, a1, aEnd, ccw); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+      if (showTool !== false && p > 0.02 && p < 0.99) {
+        const px = cx + Math.cos(aEnd) * r, py = cy + Math.sin(aEnd) * r;
+        this.drawCompassTool(ctx, cx, cy, px, py);
+      }
+    },
+
+    drawAnimSeg(ctx, x1, y1, x2, y2, opts, prog) {
+      const p = prog == null ? 1 : Math.max(0, Math.min(1, prog));
+      if (p <= 0.008) return;
+      const o = opts || {};
+      const ex = x1 + (x2 - x1) * p;
+      const ey = y1 + (y2 - y1) * p;
+      const drawOpts = p < 0.72 ? Object.assign({}, o, { label: null, ticks: null }) : o;
+      this.drawSeg(ctx, x1, y1, ex, ey, drawOpts);
+      if (p < 0.985) {
+        ctx.save();
+        ctx.fillStyle = o.color || P.primary;
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath(); ctx.arc(ex, ey, 3.8, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.restore();
+      }
+    },
+
+    drawAnimRay(ctx, x1, y1, x2, y2, opts, prog) {
+      const p = prog == null ? 1 : Math.max(0, Math.min(1, prog));
+      if (p <= 0.008) return;
+      const o = opts || {};
+      const ext = o.ext != null ? o.ext : 52;
+      const dx = x2 - x1, dy = y2 - y1;
+      const len = Math.hypot(dx, dy) || 1;
+      const ux = dx / len, uy = dy / len;
+      const ex = x1 + (x2 + ux * ext - x1) * p;
+      const ey = y1 + (y2 + uy * ext - y1) * p;
+      this.drawSeg(ctx, x1, y1, ex, ey, o);
+      if (p > 0.14) this.drawArrowHead(ctx, ex, ey, Math.atan2(uy, ux), 9, o.color || '#1e293b');
+    },
+
     drawCompassTool(ctx, cx, cy, px, py) {
       const mx = (cx + px) / 2, my = (cy + py) / 2;
       const ang = Math.atan2(py - cy, px - cx) - Math.PI / 2;
@@ -3702,7 +3753,11 @@ async function sendRemoteHintToSelectedStudent() {
       const midW = area.w - bw * 2 - gap * 2;
       drawBtn(eng, ctx, area.x, yBtn, bw, barH, '◀ 이전 단계', {
         role: 'step_prev', fontSize: compact ? 10 : 11.2, disabled: st.step <= 0,
-        onClick: () => { st.step = Math.max(0, st.step - 1); if (typeof updateGeomStatusUI === 'function') updateGeomStatusUI(eng.currentCode); }
+        onClick: () => {
+          st.step = Math.max(0, st.step - 1);
+          st._justStepped = true;
+          if (typeof updateGeomStatusUI === 'function') updateGeomStatusUI(eng.currentCode);
+        }
       }, isPreview);
       fillStrokeBox(ctx, area.x + bw + gap, yBtn, midW, barH, 8.5, '#ffffff', 'rgba(203,213,225,0.75)', 1.1);
       drawStr(ctx, area.x + bw + gap + midW / 2, yBtn + barH / 2, `작도 ${st.step} / ${maxStep}단계`, compact ? 10 : 11.4, P.primaryDark, 'center', '800');
@@ -3710,6 +3765,7 @@ async function sendRemoteHintToSelectedStudent() {
         active: st.step < maxStep, role: 'step_next', fontSize: compact ? 10 : 11.2,
         onClick: () => {
           st.step = st.step >= maxStep ? 1 : st.step + 1;
+          st._justStepped = true;
           if (typeof updateGeomStatusUI === 'function') updateGeomStatusUI(eng.currentCode);
         }
       }, isPreview);
@@ -3718,7 +3774,10 @@ async function sendRemoteHintToSelectedStudent() {
         drawFooter(ctx, area, area.y + area.h - footH, footH, st.step >= maxStep ? P.emeraldSoft : P.primarySoft,
           st.step >= maxStep ? P.emeraldBorder : P.primaryBorder, msg, st.step >= maxStep ? P.emeraldDark : P.primaryDark, isPreview);
       }
-      return { x: area.x, y: area.y, w: area.w, h: Math.max(60, yBtn - area.y - 8), compact };
+      const stepProg = (!isPreview && window.rbMotion)
+        ? window.rbMotion.enter(`u5_step_${eng.currentCode || 'c'}_${st.tabIdx || 0}`, `s${st.step}`, 460, 'outQuart', isPreview)
+        : 1;
+      return { x: area.x, y: area.y, w: area.w, h: Math.max(60, yBtn - area.y - 8), compact, stepProg };
     }
   };
 
@@ -4068,7 +4127,9 @@ async function sendRemoteHintToSelectedStudent() {
 
     onPointerUp(e) {
       if (this.activeDrag) {
+        const ended = this.activeDrag;
         this.activeDrag = null;
+        if (ended.onDragEnd) ended.onDragEnd();
         try { this.canvas.releasePointerCapture(e.pointerId); } catch (err) {}
         this.scheduleRender();
       }
@@ -4131,6 +4192,7 @@ async function sendRemoteHintToSelectedStudent() {
         drawStage(ctx, area.x, area.y, area.w, area.h, { dots: true });
         drawStr(ctx, w / 2, h / 2, `기하 탐구 보드 (${modeName || this.currentCode})`, 13, P.muted, 'center', '700');
       }
+      if (window.rbMotion && window.rbMotion.drawBursts) window.rbMotion.drawBursts(ctx, false);
       ctx.restore();
     },
 
@@ -4291,10 +4353,15 @@ async function sendRemoteHintToSelectedStudent() {
       const bodyH = Math.max(82, area.h - footH - (footH ? 8 : 0));
       drawStage(ctx, area.x, area.y, area.w, bodyH, { dots: true });
 
+      const dragging = !isPreview && !!eng.activeDrag;
+      const visShift = (!isPreview && window.rbMotion)
+        ? (dragging ? (window.rbMotion.snap('u5_rev3_sh', st.shift), st.shift) : window.rbMotion.spring('u5_rev3_sh', st.shift, { stiffness: 175, damping: 16 }, isPreview))
+        : st.shift;
+
       const baseY = area.y + bodyH * (compact ? 0.62 : 0.62);
       const s = Math.min(area.w * 0.28, bodyH * 0.44);
       const xA = area.x + area.w * 0.16, xB = area.x + area.w * 0.56;
-      const curX = xA + st.shift * (xB - xA);
+      const curX = xA + visShift * (xB - xA);
 
       const drawT = (ox, fill, stroke, lbls) => {
         const pts = [[ox + s * 0.62, baseY - s * 0.85], [ox, baseY], [ox + s, baseY]];
@@ -4309,10 +4376,27 @@ async function sendRemoteHintToSelectedStudent() {
       drawT(xB, 'rgba(5, 150, 105, 0.15)', P.emerald, ['ㄹ', 'ㅁ', 'ㅂ']);
       drawT(curX, 'rgba(37, 99, 235, 0.18)', P.primary, ['ㄱ', 'ㄴ', 'ㄷ']);
 
+      if (!compact) {
+        drawBtn(eng, ctx, area.x + area.w - 116, area.y + 10, 104, 26, st.shift >= 0.95 ? '원래 위치 ↺' : '겹쳐보기 ▶', {
+          active: st.shift < 0.95, role: 'rev3_toggle', fontSize: 10.6,
+          onClick: () => {
+            st.shift = st.shift >= 0.95 ? 0 : 1;
+            if (st.shift === 1 && window.rbMotion) window.rbMotion.burst(xB + s * 0.5, baseY - s * 0.35, P.emerald, '합동 포개짐!');
+          }
+        }, isPreview);
+      }
+
       const ty = area.y + bodyH - (compact ? 14 : 29);
       drawTrackHandle(eng, ctx, area.x + 28, area.x + area.w - 28, ty, 0, 1, st.shift, {
         step: 0.05, color: P.primary, leftLabel: '삼각형 ㄱㄴㄷ 겹치기', rightLabel: st.shift >= 0.95 ? '완전히 포개어짐!' : `${Math.round(st.shift * 100)}%`,
-        role: 'rev3_shift', onChange: (v) => { st.shift = v; }
+        role: 'rev3_shift',
+        onChange: (v) => {
+          const prev = st.shift;
+          st.shift = v >= 0.95 ? 1 : v;
+          if (st.shift >= 0.95 && prev < 0.95 && window.rbMotion) {
+            window.rbMotion.burst(xB + s * 0.5, baseY - s * 0.35, P.emerald, '합동 포개짐!');
+          }
+        }
       }, isPreview);
 
       if (footH > 0) drawFooter(ctx, area, area.y + bodyH + 8, footH, P.emeraldSoft, P.emeraldBorder,
@@ -4705,22 +4789,72 @@ async function sendRemoteHintToSelectedStudent() {
       const r = Math.min(sub.w * 0.36, bodyH * 0.52);
 
       if (st.tabIdx === 0) {
-        const rad = (-st.deg * Math.PI) / 180;
+        const dragging = !isPreview && !!eng.activeDrag;
+        const visDeg = (!isPreview && window.rbMotion)
+          ? (dragging ? (window.rbMotion.snap('u5_22_deg', st.deg), st.deg) : window.rbMotion.follow('u5_22_deg', st.deg, 320, 'outQuart', isPreview))
+          : st.deg;
+        const rad = (-visDeg * Math.PI) / 180;
+        const isRight = Math.abs(visDeg - 90) < 0.8;
+        const isStraight = Math.abs(visDeg - 180) < 0.8;
         const kind = st.deg === 180 ? '평각 (180°)' : (st.deg === 90 ? '직각 (90°)' : (st.deg < 90 ? '예각 (0°~90°)' : '둔각 (90°~180°)'));
+        const tipX = ox + Math.cos(rad) * r, tipY = oy + Math.sin(rad) * r;
         Geom2D.drawSeg(ctx, ox, oy, ox + r, oy, { color: P.ink, lw: 2.4 });
-        Geom2D.drawSeg(ctx, ox, oy, ox + Math.cos(rad) * r, oy + Math.sin(rad) * r, { color: P.primary, lw: 2.8 });
-        if (st.deg === 90) Geom2D.drawRightAngle(ctx, ox, oy, 0, -Math.PI / 2, 13, P.emerald);
-        else Geom2D.drawAngleArc(ctx, ox, oy, 30, rad, 0, { color: P.primary, label: `${st.deg}°` });
+        Geom2D.drawSeg(ctx, ox, oy, tipX, tipY, { color: isRight ? P.emerald : P.primary, lw: 2.8 });
+        if (isRight) Geom2D.drawRightAngle(ctx, ox, oy, 0, -Math.PI / 2, 13, P.emerald);
+        else Geom2D.drawAngleArc(ctx, ox, oy, 30, rad, 0, { color: isStraight ? P.rose : P.primary, label: `${Math.round(visDeg)}°` });
         Geom2D.drawPoint(ctx, ox, oy, 'O', { dy: 15 });
-        drawStr(ctx, ox, sub.y + (compact ? 12 : 20), kind, compact ? 11 : 13.5, P.primaryDark, 'center', '800');
+        Geom2D.drawPoint(ctx, tipX, tipY, '', { eng, role: 'ang22_ray_tip', color: isRight ? P.emerald : P.primary, r: 6.2, draggable: true });
+        if (!isPreview) {
+          eng.addHit({
+            shape: 'circle', cx: tipX, cy: tipY, r: 22, draggable: true, role: 'ang22_ray_tip',
+            onDrag: (px, py) => {
+              let d = Math.round((-Math.atan2(py - oy, px - ox) * 180) / Math.PI);
+              if (d < 0) d = px < ox ? 180 : 15;
+              d = Math.max(15, Math.min(180, d));
+              if (Math.abs(d - 90) <= 4) d = 90;
+              else if (Math.abs(d - 180) <= 4) d = 180;
+              const prev = st.deg;
+              st.deg = d;
+              if (window.rbMotion && prev !== d) {
+                if (d === 90) window.rbMotion.drawSnapRing(ox, oy, P.emerald, '90° 직각!');
+                else if (d === 180) window.rbMotion.drawSnapRing(ox, oy, P.rose, '180° 평각!');
+              }
+            }
+          });
+        }
+        drawStr(ctx, ox, sub.y + (compact ? 12 : 18), kind, compact ? 11 : 13.5, isRight ? P.emeraldDark : P.primaryDark, 'center', '800');
+        if (!compact) {
+          const presets = [{ v: 45, t: '45°' }, { v: 90, t: '90° 직각' }, { v: 135, t: '135°' }, { v: 180, t: '180° 평각' }];
+          const pw = 62, pgap = 5, pStartX = sub.x + sub.w - (pw * 4 + pgap * 3) - 10;
+          presets.forEach((pr, idx) => {
+            drawBtn(eng, ctx, pStartX + idx * (pw + pgap), sub.y + 8, pw, 22, pr.t, {
+              active: st.deg === pr.v, role: `ang22_pre_${pr.v}`, fontSize: 9.8,
+              onClick: () => {
+                const prev = st.deg;
+                st.deg = pr.v;
+                if (window.rbMotion && prev !== pr.v) {
+                  if (pr.v === 90) window.rbMotion.drawSnapRing(ox, oy, P.emerald, '90° 직각!');
+                  else if (pr.v === 180) window.rbMotion.drawSnapRing(ox, oy, P.rose, '180° 평각!');
+                }
+              }
+            }, isPreview);
+          });
+        }
         const ty = sub.y + bodyH - (compact ? 13 : 28);
         drawTrackHandle(eng, ctx, sub.x + 28, sub.x + sub.w - 28, ty, 15, 180, st.deg, {
-          step: 5, color: P.primary, ticks: [45, 90, 135, 180], showTickLabels: !compact,
+          step: 5, color: isRight ? P.emerald : P.primary, ticks: [45, 90, 135, 180], showTickLabels: !compact,
           leftLabel: '각도 조절', rightLabel: `${st.deg}°`, role: 'ang22_deg',
-          onChange: (v) => { st.deg = v; }
+          onChange: (v) => {
+            const prev = st.deg;
+            st.deg = v;
+            if (window.rbMotion && prev !== v) {
+              if (v === 90) window.rbMotion.drawSnapRing(ox, oy, P.emerald, '90° 직각!');
+              else if (v === 180) window.rbMotion.drawSnapRing(ox, oy, P.rose, '180° 평각!');
+            }
+          }
         }, isPreview);
         if (footH > 0) drawFooter(ctx, sub, sub.y + bodyH + 6, footH, P.primarySoft, P.primaryBorder,
-          '각도 손잡이를 움직여 예각, 직각(90°), 둔각, 평각(180°)의 범위를 확인하세요!', P.primaryDark, isPreview);
+          '각도 손잡이나 반직선 끝점을 움직여 예각, 직각(90°), 둔각, 평각(180°)의 범위를 확인하세요!', P.primaryDark, isPreview);
       } else {
         Geom2D.drawSeg(ctx, ox - r, oy, ox + r, oy, { color: P.ink, lw: 2.4 });
         const aB = (-145 * Math.PI) / 180; // 35° above left ray OA (180° - 35° = 145°)
@@ -4754,16 +4888,43 @@ async function sendRemoteHintToSelectedStudent() {
       const r = Math.min(sub.w * 0.36, bodyH * 0.44);
 
       if (st.tabIdx === 0) {
-        const rad = (-st.deg * Math.PI) / 180;
+        const dragging = !isPreview && !!eng.activeDrag;
+        const visDeg = (!isPreview && window.rbMotion)
+          ? (dragging ? (window.rbMotion.snap('u5_23_deg', st.deg), st.deg) : window.rbMotion.follow('u5_23_deg', st.deg, 320, 'outQuart', isPreview))
+          : st.deg;
+        const rad = (-visDeg * Math.PI) / 180;
+        const isRight = Math.abs(visDeg - 90) < 0.8;
+        const tipX = cx + Math.cos(rad) * r, tipY = cy + Math.sin(rad) * r;
         Geom2D.drawSeg(ctx, cx - r, cy, cx + r, cy, { color: P.ink, lw: 2.2 });
-        Geom2D.drawSeg(ctx, cx - Math.cos(rad) * r, cy - Math.sin(rad) * r, cx + Math.cos(rad) * r, cy + Math.sin(rad) * r, { color: P.primary, lw: 2.4 });
-        Geom2D.drawAngleArc(ctx, cx, cy, 28, rad, 0, { color: P.rose, label: `${st.deg}°` });
-        Geom2D.drawAngleArc(ctx, cx, cy, 28, Math.PI + rad, Math.PI, { color: P.rose, label: `${st.deg}°` });
-        Geom2D.drawAngleArc(ctx, cx, cy, 22, -Math.PI, rad, { color: P.emerald, label: `${180 - st.deg}°` });
+        Geom2D.drawSeg(ctx, cx - Math.cos(rad) * r, cy - Math.sin(rad) * r, tipX, tipY, { color: isRight ? P.emerald : P.primary, lw: 2.4 });
+        if (isRight) Geom2D.drawRightAngle(ctx, cx, cy, 0, -Math.PI / 2, 12, P.emerald);
+        Geom2D.drawAngleArc(ctx, cx, cy, 28, rad, 0, { color: P.rose, label: `${Math.round(visDeg)}°` });
+        Geom2D.drawAngleArc(ctx, cx, cy, 28, Math.PI + rad, Math.PI, { color: P.rose, label: `${Math.round(visDeg)}°` });
+        Geom2D.drawAngleArc(ctx, cx, cy, 22, -Math.PI, rad, { color: P.emerald, label: `${Math.round(180 - visDeg)}°` });
+        Geom2D.drawPoint(ctx, tipX, tipY, '', { eng, role: 'vert_ray_tip', color: isRight ? P.emerald : P.primary, r: 5.8, draggable: true });
+        if (!isPreview) {
+          eng.addHit({
+            shape: 'circle', cx: tipX, cy: tipY, r: 22, draggable: true, role: 'vert_ray_tip',
+            onDrag: (px, py) => {
+              let d = Math.round((-Math.atan2(py - cy, px - cx) * 180) / Math.PI);
+              if (d < 0) d += 180;
+              d = Math.max(25, Math.min(155, d));
+              if (Math.abs(d - 90) <= 4) d = 90;
+              const prev = st.deg;
+              st.deg = d;
+              if (window.rbMotion && prev !== 90 && d === 90) window.rbMotion.drawSnapRing(cx, cy, P.emerald, '90° 직교!');
+            }
+          });
+        }
         const ty = sub.y + bodyH - (compact ? 13 : 28);
         drawTrackHandle(eng, ctx, sub.x + 28, sub.x + sub.w - 28, ty, 25, 155, st.deg, {
-          step: 5, color: P.rose, leftLabel: '직선 회전', rightLabel: `맞꼭지각 = ${st.deg}°`, role: 'vert_deg',
-          onChange: (v) => { st.deg = v; }
+          step: 5, color: P.rose, ticks: [45, 90, 135], showTickLabels: !compact,
+          leftLabel: '직선 회전', rightLabel: `맞꼭지각 = ${st.deg}°`, role: 'vert_deg',
+          onChange: (v) => {
+            const prev = st.deg;
+            st.deg = v;
+            if (window.rbMotion && prev !== 90 && v === 90) window.rbMotion.drawSnapRing(cx, cy, P.emerald, '90° 직교!');
+          }
         }, isPreview);
         if (footH > 0) drawFooter(ctx, sub, sub.y + bodyH + 6, footH, P.roseSoft, P.roseBorder,
           '두 직선이 만나면 마주 보는 맞꼭지각의 크기가 항상 서로 같습니다!', P.roseDark, isPreview);
@@ -4806,7 +4967,12 @@ async function sendRemoteHintToSelectedStudent() {
         const lx = sub.x + 28, rx = sub.x + sub.w - 28;
         const yL = sub.y + bodyH * 0.62;
         const px = sub.x + sub.w * 0.55, py = sub.y + bodyH * 0.22;
-        const qx = lx + st.hx * (rx - lx);
+        const hTarget = (px - lx) / Math.max(1, rx - lx);
+        const dragging = !isPreview && !!eng.activeDrag;
+        const visHx = (!isPreview && window.rbMotion)
+          ? (dragging ? (window.rbMotion.snap('u5_24_hx', st.hx), st.hx) : window.rbMotion.follow('u5_24_hx', st.hx, 300, 'outQuart', isPreview))
+          : st.hx;
+        const qx = lx + visHx * (rx - lx);
         const isPerp = Math.abs(qx - px) < 10;
         const dist = Math.hypot(qx - px, yL - py) / 22;
         Geom2D.drawLine(ctx, lx, yL, rx, yL, { color: P.ink, lw: 2.2, ext: 10, arrows: false });
@@ -4815,12 +4981,24 @@ async function sendRemoteHintToSelectedStudent() {
         if (isPerp) Geom2D.drawRightAngle(ctx, px, yL, 0, -Math.PI / 2, 11, P.emerald);
         Geom2D.drawPoint(ctx, px, py, 'P', { color: P.primary, dy: -13 });
         Geom2D.drawPoint(ctx, px, yL, 'H', { color: P.emerald, dy: 15 });
-        Geom2D.drawPoint(ctx, qx, yL, '', { color: isPerp ? P.emerald : P.rose, r: 5.5 });
-
+        Geom2D.drawPoint(ctx, qx, yL, '', { eng, role: 'foot_q_drag', color: isPerp ? P.emerald : P.rose, r: 6.2, draggable: true });
+        const applyHx = (v) => {
+          const prevPerp = Math.abs((lx + st.hx * (rx - lx)) - px) < 10;
+          const nv = Math.abs(v - hTarget) < 0.03 ? hTarget : v;
+          st.hx = Math.max(0, Math.min(1, nv));
+          const nowPerp = Math.abs((lx + st.hx * (rx - lx)) - px) < 10;
+          if (!prevPerp && nowPerp && window.rbMotion) window.rbMotion.drawSnapRing(px, yL, P.emerald, '90° 수선의 발!');
+        };
+        if (!isPreview) {
+          eng.addHit({
+            shape: 'circle', cx: qx, cy: yL, r: 22, draggable: true, role: 'foot_q_drag',
+            onDrag: (mx) => applyHx((mx - lx) / Math.max(1, rx - lx))
+          });
+        }
         const ty = sub.y + bodyH - (compact ? 13 : 28);
         drawTrackHandle(eng, ctx, lx, rx, ty, 0, 1, st.hx, {
           step: 0.02, color: isPerp ? P.emerald : P.rose, leftLabel: '직선 위 점 이동', rightLabel: isPerp ? '수선의 발 H (최단!)' : `길이 ${fmtNum(dist)}`,
-          role: 'foot_hx', onChange: (v) => { st.hx = v; }
+          role: 'foot_hx', onChange: applyHx
         }, isPreview);
         if (footH > 0) drawFooter(ctx, sub, sub.y + bodyH + 6, footH, P.emeraldSoft, P.emeraldBorder,
           '점 P에서 직선 l에 내린 수선의 발 H와 이은 선분 PH의 길이가 가장 짧습니다!', P.emeraldDark, isPreview);
@@ -4937,10 +5115,13 @@ async function sendRemoteHintToSelectedStudent() {
       Geom2D.drawAngleArc(ctx, cx, cy, 30, -Math.PI, (-148 * Math.PI) / 180, { color: P.primary, label: 'a', labelOff: 13 });
       Geom2D.drawAngleArc(ctx, cx, cy, 30, (-31 * Math.PI) / 180, 0, { color: P.emerald, label: 'c', labelOff: 13 });
       Geom2D.drawAngleArc(ctx, cx, cy, 28, 0, (32 * Math.PI) / 180, { color: P.amberDark, label: '31°', labelOff: 16 });
-      if (!st.moved) {
-        Geom2D.drawAngleArc(ctx, cx, cy, 30, (72 * Math.PI) / 180, (149 * Math.PI) / 180, { color: P.rose, label: 'b', labelOff: 14 });
-      } else {
-        Geom2D.drawAngleArc(ctx, cx, cy, 30, (-148 * Math.PI) / 180, (-108 * Math.PI) / 180, { color: P.rose, label: 'b(이동)', labelOff: 18 });
+      const moveT = (!isPreview && window.rbMotion)
+        ? window.rbMotion.follow('u5_c52_3_mv', st.moved ? 1 : 0, 440, 'inOutCubic', isPreview)
+        : (st.moved ? 1 : 0);
+      const bStart = ((72 + (-148 - 72) * moveT) * Math.PI) / 180;
+      const bEnd = ((149 + (-108 - 149) * moveT) * Math.PI) / 180;
+      Geom2D.drawAngleArc(ctx, cx, cy, 30, bStart, bEnd, { color: P.rose, label: moveT > 0.5 ? 'b(이동)' : 'b', labelOff: moveT > 0.5 ? 18 : 14 });
+      if (moveT > 0.72) {
         Geom2D.drawAngleArc(ctx, cx, cy, 24, (-108 * Math.PI) / 180, (-31 * Math.PI) / 180, { color: P.amberDark, label: '31°?', labelOff: 15 });
       }
       if (footH > 0) drawFooter(ctx, sub, sub.y + bodyH + 6, footH, P.primarySoft, P.primaryBorder,
@@ -5081,7 +5262,15 @@ async function sendRemoteHintToSelectedStudent() {
       const ty = area.y + bodyH - (compact ? 14 : 29);
       drawTrackHandle(eng, ctx, area.x + 28, area.x + area.w - 28, ty, 0.05, 0.95, st.t, {
         step: 0.02, color: isMin ? P.emerald : P.rose, leftLabel: '벨트 도착 지점', rightLabel: isMin ? `최단 거리 ${fmtNum(dist)} m (직각!)` : `거리 ${fmtNum(dist)} m`,
-        role: 'robot_t', onChange: (v) => { st.t = v; }
+        role: 'robot_t',
+        onChange: (v) => {
+          const prevMin = Math.abs(st.t - tPerp) < 0.04;
+          st.t = Math.abs(v - tPerp) < 0.035 ? tPerp : v;
+          const nowMin = Math.abs(st.t - tPerp) < 0.04;
+          if (!prevMin && nowMin && window.rbMotion) {
+            window.rbMotion.drawSnapRing(x1 + st.t * dx, y1 + st.t * dy, P.emerald, '90° 최단 거리!');
+          }
+        }
       }, isPreview);
 
       if (footH > 0) drawFooter(ctx, area, area.y + bodyH + 8, footH, isMin ? P.emeraldSoft : P.amberSoft, isMin ? P.emeraldBorder : P.amberBorder,
@@ -5406,19 +5595,46 @@ async function sendRemoteHintToSelectedStudent() {
       const y1 = sub.y + bodyH * 0.3, y2 = sub.y + bodyH * 0.68;
 
       if (st.tabIdx === 0) {
-        const isPara = st.tilt === 0;
-        const dy = Math.tan((st.tilt * Math.PI) / 180) * ((xR - xL) / 2);
+        const dragging = !isPreview && !!eng.activeDrag;
+        const visTilt = (!isPreview && window.rbMotion)
+          ? (dragging ? (window.rbMotion.snap('u5_42_tilt', st.tilt), st.tilt) : window.rbMotion.follow('u5_42_tilt', st.tilt, 320, 'outQuart', isPreview))
+          : st.tilt;
+        const isPara = Math.abs(visTilt) < 0.5;
+        const dy = Math.tan((visTilt * Math.PI) / 180) * ((xR - xL) / 2);
         Geom2D.drawSeg(ctx, xL, y1, xR, y1, { color: P.ink, lw: 2.2 });
         Geom2D.drawSeg(ctx, xL, y2 + dy, xR, y2 - dy, { color: isPara ? P.emerald : P.rose, lw: 2.6 });
         const cx = sub.x + sub.w * 0.5;
         Geom2D.drawLine(ctx, cx + 22, y1 - 22, cx - 22, y2 + 22, { color: P.primary, lw: 2.2, ext: 12, arrows: false });
         drawHaloStr(ctx, cx + 24, y1 - 12, '80°', 11.5, P.primaryDark);
-        drawHaloStr(ctx, cx + 20, y2 - 12, `${80 - st.tilt}°`, 11.5, isPara ? P.emeraldDark : P.roseDark);
+        drawHaloStr(ctx, cx + 20, y2 - 12, `${Math.round(80 - visTilt)}°`, 11.5, isPara ? P.emeraldDark : P.roseDark);
+        Geom2D.drawPoint(ctx, xR, y2 - dy, '', { eng, role: 'para_m_end', color: isPara ? P.emerald : P.rose, r: 5.8, draggable: true });
+        const applyTilt = (v) => {
+          const prev = st.tilt;
+          const nv = Math.abs(v) <= 1.5 ? 0 : Math.max(-15, Math.min(15, Math.round(v)));
+          st.tilt = nv;
+          if (window.rbMotion && prev !== 0 && nv === 0) window.rbMotion.drawSnapRing(cx, y2, P.emerald, 'l // m 평행!');
+        };
+        if (!isPreview) {
+          eng.addHit({
+            shape: 'circle', cx: xR, cy: y2 - dy, r: 22, draggable: true, role: 'para_m_end',
+            onDrag: (_mx, my) => {
+              const deg = (Math.atan2(y2 - my, (xR - xL) / 2) * 180) / Math.PI;
+              applyTilt(deg);
+            }
+          });
+        }
+        if (!compact) {
+          drawBtn(eng, ctx, sub.x + sub.w - 108, sub.y + 8, 98, 22, st.tilt === 0 ? '기울이기 ↺' : '평행 맞추기', {
+            active: st.tilt !== 0, role: 'para_snap_btn', fontSize: 10,
+            onClick: () => applyTilt(st.tilt === 0 ? 12 : 0)
+          }, isPreview);
+        }
 
         const ty = sub.y + bodyH - (compact ? 13 : 28);
         drawTrackHandle(eng, ctx, xL, xR, ty, -15, 15, st.tilt, {
-          step: 3, color: isPara ? P.emerald : P.rose, leftLabel: '직선 m 기울기', rightLabel: isPara ? '평행 (동위각 80° 일치!)' : `동위각 차이 ${Math.abs(st.tilt)}°`,
-          role: 'para_tilt', onChange: (v) => { st.tilt = v; }
+          step: 3, color: isPara ? P.emerald : P.rose, ticks: [-15, -6, 0, 6, 15], showTickLabels: !compact,
+          leftLabel: '직선 m 기울기', rightLabel: isPara ? '평행 (동위각 80° 일치!)' : `동위각 차이 ${Math.abs(st.tilt)}°`,
+          role: 'para_tilt', onChange: applyTilt
         }, isPreview);
         if (footH > 0) drawFooter(ctx, sub, sub.y + bodyH + 6, footH, isPara ? P.emeraldSoft : P.amberSoft, isPara ? P.emeraldBorder : P.amberBorder,
           isPara ? '두 직선이 평행할 때만 동위각의 크기가 서로 같습니다!' : '기울기 손잡이를 0으로 맞춰 두 직선을 평행하게 만들어 보세요!', isPara ? P.emeraldDark : P.amberDark, isPreview);
@@ -5578,10 +5794,17 @@ async function sendRemoteHintToSelectedStudent() {
       Geom2D.drawSeg(ctx, xL, y2, xR, y2, { color: P.ink, lw: 2.3 });
       Geom2D.drawLine(ctx, cx + 32, y1, cx - 24, y2, { color: P.primary, lw: 2.4, ext: 22, arrows: false });
       drawHaloStr(ctx, xL - 12, y1, 'l', 11.5, P.ink); drawHaloStr(ctx, xL - 12, y2, 'm', 11.5, P.ink);
+      const shT = (!isPreview && window.rbMotion)
+        ? window.rbMotion.follow('u5_c54_3_sh', st.shift ? 1 : 0, 400, 'outQuart', isPreview)
+        : (st.shift ? 1 : 0);
       drawHaloStr(ctx, cx + 48, y1 + 16, '6x+15°', 11.6, P.roseDark);
       drawHaloStr(ctx, cx + 22, y2 - 14, '2x+5°', 11.6, P.emeraldDark);
-      if (st.shift) {
-        drawHaloStr(ctx, cx + 52, y1 - 14, '2x+5° (동위각)', 11, P.emeraldDark);
+      if (shT > 0.04) {
+        const sx = cx + 22 + (cx + 52 - (cx + 22)) * shT;
+        const sy = (y2 - 14) + ((y1 - 14) - (y2 - 14)) * shT;
+        ctx.save(); ctx.globalAlpha = Math.min(1, shT * 1.4);
+        drawHaloStr(ctx, sx, sy, shT > 0.8 ? '2x+5° (동위각)' : '2x+5°', 11, P.emeraldDark);
+        ctx.restore();
       }
       if (footH > 0) drawFooter(ctx, sub, sub.y + bodyH + 6, footH, P.emeraldSoft, P.emeraldBorder,
         '2x+5°를 위쪽 동위각으로 옮기면 (6x+15°) + (2x+5°) = 180°가 됩니다!', P.emeraldDark, isPreview);
@@ -5636,9 +5859,12 @@ async function sendRemoteHintToSelectedStudent() {
       Geom2D.drawSeg(ctx, xL, y2, xR, y2, { color: P.ink, lw: 2.3 });
       drawHaloStr(ctx, xL - 12, y1, 'l', 11.5, P.ink); drawHaloStr(ctx, xL - 12, y2, 'm', 11.5, P.ink);
 
-      if (st.aux) {
-        Geom2D.drawSeg(ctx, xL, yM, xR, yM, { color: P.emerald, lw: 2, dash: [6, 4] });
-        drawHaloStr(ctx, xL - 12, yM, 'n', 11.5, P.emeraldDark);
+      const auxT = (!isPreview && window.rbMotion)
+        ? window.rbMotion.follow('u5_c54_5_aux', st.aux ? 1 : 0, 380, 'outQuart', isPreview)
+        : (st.aux ? 1 : 0);
+      if (auxT > 0.02) {
+        Geom2D.drawAnimSeg(ctx, xL, yM, xR, yM, { color: P.emerald, lw: 2, dash: [6, 4] }, auxT);
+        if (auxT > 0.25) drawHaloStr(ctx, xL - 12, yM, 'n', 11.5, P.emeraldDark);
       }
 
       if (st.tabIdx === 0) {
@@ -5782,20 +6008,30 @@ async function sendRemoteHintToSelectedStudent() {
           { k: '사슴', d: 88, ang: -2.45 }, { k: '낙타', d: 78, ang: -1.52 }, { k: '호랑이', d: 74, ang: 0.52 }
         ];
         // Live compass circle
+        const dragging = !isPreview && !!eng.activeDrag;
+        const visRad = (!isPreview && window.rbMotion)
+          ? (dragging ? (window.rbMotion.snap('u5_51_rad', st.rad), st.rad) : window.rbMotion.follow('u5_51_rad', st.rad, 280, 'outQuart', isPreview))
+          : st.rad;
         ctx.save();
         ctx.strokeStyle = P.primary; ctx.lineWidth = 2.2; ctx.setLineDash([5, 3]);
-        ctx.beginPath(); ctx.arc(cx, cy, st.rad * sc, 0, Math.PI * 2); ctx.stroke();
+        ctx.beginPath(); ctx.arc(cx, cy, visRad * sc, 0, Math.PI * 2); ctx.stroke();
         ctx.setLineDash([]); ctx.restore();
         Geom2D.drawPoint(ctx, cx, cy, '광장', { color: P.rose, r: 5.5, dy: 14 });
         animals.forEach((a) => {
           const ax = cx + Math.cos(a.ang) * a.d * sc, ay = cy + Math.sin(a.ang) * a.d * sc;
-          const hit = Math.abs(st.rad - a.d) <= 3;
+          const hit = Math.abs(visRad - a.d) <= 3;
           Geom2D.drawPoint(ctx, ax, ay, a.k, { color: hit ? P.rose : P.emeraldDark, r: hit ? 6.5 : 4.8, dy: -12 });
         });
         const ty = sub.y + bodyH - (compact ? 13 : 28);
         drawTrackHandle(eng, ctx, sub.x + 28, sub.x + sub.w - 28, ty, 35, 95, st.rad, {
           step: 1, color: P.primary, leftLabel: '컴퍼스 반지름 조절', rightLabel: `반지름 ${st.rad}`,
-          role: 'zoo_rad', onChange: (v) => { st.rad = v; }
+          role: 'zoo_rad',
+          onChange: (v) => {
+            const prevHit = Math.abs(st.rad - 62) <= 2;
+            st.rad = v;
+            const nowHit = Math.abs(v - 62) <= 2;
+            if (!prevHit && nowHit && window.rbMotion) window.rbMotion.drawSnapRing(cx, cy, P.rose, '같은 거리 일치!');
+          }
         }, isPreview);
         if (footH > 0) drawFooter(ctx, sub, sub.y + bodyH + 6, footH, P.emeraldSoft, P.emeraldBorder,
           '컴퍼스 반지름을 늘려 광장에서 정확히 같은 원 위에 놓이는 두 동물사를 찾으세요!', P.emeraldDark, isPreview);
@@ -5807,21 +6043,28 @@ async function sendRemoteHintToSelectedStudent() {
           '3단계: 점 0을 중심으로 반지름이 0~2인 호를 왼쪽으로 그려 점 -2를 작도합니다!'
         ];
         const stage = Geom2D.drawStepBar(eng, ctx, sub, st, 3, labels, isPreview);
+        const sp = stage.stepProg;
         drawStage(ctx, stage.x, stage.y, stage.w, stage.h, { dots: true });
         const cx = stage.x + stage.w / 2, cy = stage.y + stage.h * 0.56;
         const u = Math.min(stage.w * 0.16, 62);
         Geom2D.drawLine(ctx, cx - u * 2.5, cy, cx + u * 2.5, cy, { color: P.ink, lw: 2.2, ext: 8 });
         Geom2D.drawPoint(ctx, cx, cy, '0', { dy: 16 });
         Geom2D.drawPoint(ctx, cx + u, cy, '1', { color: P.primary, dy: 16 });
-        if (st.step >= 1) Geom2D.drawCompassArc(ctx, cx, cy, u, -0.35, 0.35, P.primary, 2.2);
+        if (st.step >= 1) Geom2D.drawAnimCompassArc(ctx, cx, cy, u, -0.35, 0.35, P.primary, 2.2, st.step === 1 ? sp : 1, st.step === 1);
         if (st.step >= 2) {
-          Geom2D.drawCompassArc(ctx, cx + u, cy, u, -0.35, 0.35, P.emerald, 2.2);
-          Geom2D.drawPoint(ctx, cx + 2 * u, cy, '2', { color: P.emerald, r: 5.5, dy: 16 });
+          const p2 = st.step === 2 ? sp : 1;
+          Geom2D.drawAnimCompassArc(ctx, cx + u, cy, u, -0.35, 0.35, P.emerald, 2.2, p2, st.step === 2);
+          if (p2 > 0.45) Geom2D.drawPoint(ctx, cx + 2 * u, cy, '2', { color: P.emerald, r: 5.5, dy: 16 });
         }
         if (st.step >= 3) {
-          Geom2D.drawCompassArc(ctx, cx, cy, 2 * u, Math.PI - 0.25, Math.PI + 0.25, P.rose, 2.4);
-          Geom2D.drawPoint(ctx, cx - 2 * u, cy, '-2', { color: P.rose, r: 5.5, dy: 16 });
-          Geom2D.drawCompassTool(ctx, cx, cy, cx - 2 * u, cy);
+          const p3 = st.step === 3 ? sp : 1;
+          Geom2D.drawAnimCompassArc(ctx, cx, cy, 2 * u, Math.PI - 0.25, Math.PI + 0.25, P.rose, 2.4, p3, st.step === 3);
+          if (p3 > 0.45) Geom2D.drawPoint(ctx, cx - 2 * u, cy, '-2', { color: P.rose, r: 5.5, dy: 16 });
+          if (p3 >= 0.99) Geom2D.drawCompassTool(ctx, cx, cy, cx - 2 * u, cy);
+          if (st._justStepped && !isPreview && window.rbMotion) {
+            st._justStepped = false;
+            window.rbMotion.burst(cx - 2 * u, cy, P.rose, '점 -2 작도!');
+          }
         }
       }
     },
@@ -5865,23 +6108,32 @@ async function sendRemoteHintToSelectedStudent() {
       const cx = px + rArc, cy = py;
       const dx = px + Math.cos(rad) * rArc, dy = py + Math.sin(rad) * rArc;
 
+      const sp = stage.stepProg;
       if (st.step >= 1) {
-        Geom2D.drawCompassArc(ctx, ox, oy, rArc, rad - 0.15, 0.15, P.primary, 2);
-        Geom2D.drawPoint(ctx, ax, ay, 'A', { color: P.primary, dx: -10, dy: -10, r: 4 });
-        Geom2D.drawPoint(ctx, bx, by, 'B', { color: P.primary, dy: 14, r: 4 });
+        const p1 = st.step === 1 ? sp : 1;
+        Geom2D.drawAnimCompassArc(ctx, ox, oy, rArc, 0.15, rad - 0.15, P.primary, 2, p1, st.step === 1);
+        if (p1 > 0.2) Geom2D.drawPoint(ctx, bx, by, 'B', { color: P.primary, dy: 14, r: 4 });
+        if (p1 > 0.78) Geom2D.drawPoint(ctx, ax, ay, 'A', { color: P.primary, dx: -10, dy: -10, r: 4 });
       }
       if (st.step >= 2) {
-        Geom2D.drawCompassArc(ctx, px, py, rArc, rad - 0.18, 0.15, P.primary, 2);
-        Geom2D.drawPoint(ctx, cx, cy, 'C', { color: P.primary, dy: 14, r: 4 });
+        const p2 = st.step === 2 ? sp : 1;
+        Geom2D.drawAnimCompassArc(ctx, px, py, rArc, 0.15, rad - 0.18, P.primary, 2, p2, st.step === 2);
+        if (p2 > 0.2) Geom2D.drawPoint(ctx, cx, cy, 'C', { color: P.primary, dy: 14, r: 4 });
       }
       if (st.step >= 3) {
+        const p3 = st.step === 3 ? sp : 1;
         const angCD = Math.atan2(dy - cy, dx - cx);
-        Geom2D.drawCompassArc(ctx, cx, cy, chord, angCD - 0.25, angCD + 0.25, P.rose, 2.2);
-        Geom2D.drawPoint(ctx, dx, dy, 'D', { color: P.rose, dx: -10, dy: -11, r: 4.8 });
-        if (st.step === 3) Geom2D.drawCompassTool(ctx, cx, cy, dx, dy);
+        Geom2D.drawAnimCompassArc(ctx, cx, cy, chord, angCD - 0.25, angCD + 0.25, P.rose, 2.2, p3, st.step === 3);
+        if (p3 > 0.5) Geom2D.drawPoint(ctx, dx, dy, 'D', { color: P.rose, dx: -10, dy: -11, r: 4.8 });
+        if (st.step === 3 && p3 >= 0.99) Geom2D.drawCompassTool(ctx, cx, cy, dx, dy);
       }
       if (st.step >= 4) {
-        Geom2D.drawRay(ctx, px, py, px + Math.cos(rad) * rayL, py + Math.sin(rad) * rayL, { color: P.rose, lw: 2.8, ext: 6 });
+        const p4 = st.step === 4 ? sp : 1;
+        Geom2D.drawAnimRay(ctx, px, py, px + Math.cos(rad) * rayL, py + Math.sin(rad) * rayL, { color: P.rose, lw: 2.8, ext: 6 }, p4);
+        if (st._justStepped && !isPreview && window.rbMotion) {
+          st._justStepped = false;
+          window.rbMotion.burst(dx, dy, P.emerald, '작도 완성!');
+        }
       }
     },
 
@@ -5972,24 +6224,31 @@ async function sendRemoteHintToSelectedStudent() {
       Geom2D.drawAngleArc(ctx, bx0, by0, 18, (-bDeg * Math.PI) / 180, 0, { color: P.rose, label: 'b', labelOff: 10 });
 
       // Main target construction on right
+      const sp = stage.stepProg;
       const ox = stage.x + stage.w * 0.52, oy = stage.y + stage.h * 0.78;
       const radA = (-aDeg * Math.PI) / 180, radAB = (-(aDeg + bDeg) * Math.PI) / 180;
-      if (st.step >= 1) Geom2D.drawRay(ctx, ox, oy, ox + r * 1.8, oy, { color: P.ink, lw: 2.2, ext: 8 });
-      if (st.step >= 2) Geom2D.drawCompassArc(ctx, ox, oy, r, radAB - 0.15, 0.15, P.sky, 2);
+      if (st.step >= 1) Geom2D.drawAnimRay(ctx, ox, oy, ox + r * 1.8, oy, { color: P.ink, lw: 2.2, ext: 8 }, st.step === 1 ? sp : 1);
+      if (st.step >= 2) Geom2D.drawAnimCompassArc(ctx, ox, oy, r, 0.15, radAB - 0.15, P.sky, 2, st.step === 2 ? sp : 1, st.step === 2);
       if (st.step >= 3) {
-        Geom2D.drawRay(ctx, ox, oy, ox + Math.cos(radA) * r * 1.65, oy + Math.sin(radA) * r * 1.65, { color: P.primary, lw: 2.3, ext: 6 });
-        Geom2D.drawAngleArc(ctx, ox, oy, r * 0.55, radA, 0, { color: P.primary, label: 'a', labelOff: 11 });
+        const p3 = st.step === 3 ? sp : 1;
+        Geom2D.drawAnimRay(ctx, ox, oy, ox + Math.cos(radA) * r * 1.65, oy + Math.sin(radA) * r * 1.65, { color: P.primary, lw: 2.3, ext: 6 }, p3);
+        if (p3 > 0.5) Geom2D.drawAngleArc(ctx, ox, oy, r * 0.55, radA, 0, { color: P.primary, label: 'a', labelOff: 11 });
       }
       if (st.step >= 4) {
         const pAx = ox + Math.cos(radA) * r, pAy = oy + Math.sin(radA) * r;
         const pBx = ox + Math.cos(radAB) * r, pBy = oy + Math.sin(radAB) * r;
         const ch = Math.hypot(pBx - pAx, pBy - pAy);
         const angC = Math.atan2(pBy - pAy, pBx - pAx);
-        Geom2D.drawCompassArc(ctx, pAx, pAy, ch, angC - 0.25, angC + 0.25, P.rose, 2.2);
+        Geom2D.drawAnimCompassArc(ctx, pAx, pAy, ch, angC - 0.25, angC + 0.25, P.rose, 2.2, st.step === 4 ? sp : 1, st.step === 4);
       }
       if (st.step >= 5) {
-        Geom2D.drawRay(ctx, ox, oy, ox + Math.cos(radAB) * r * 1.65, oy + Math.sin(radAB) * r * 1.65, { color: P.rose, lw: 2.8, ext: 6 });
-        Geom2D.drawAngleArc(ctx, ox, oy, r * 0.65, radAB, radA, { color: P.rose, label: 'b', labelOff: 11 });
+        const p5 = st.step === 5 ? sp : 1;
+        Geom2D.drawAnimRay(ctx, ox, oy, ox + Math.cos(radAB) * r * 1.65, oy + Math.sin(radAB) * r * 1.65, { color: P.rose, lw: 2.8, ext: 6 }, p5);
+        if (p5 > 0.5) Geom2D.drawAngleArc(ctx, ox, oy, r * 0.65, radAB, radA, { color: P.rose, label: 'b', labelOff: 11 });
+        if (st._justStepped && !isPreview && window.rbMotion) {
+          st._justStepped = false;
+          window.rbMotion.burst(ox + Math.cos(radAB) * r, oy + Math.sin(radAB) * r, P.emerald, '∠a+∠b 완성!');
+        }
       }
     },
 
@@ -6017,23 +6276,31 @@ async function sendRemoteHintToSelectedStudent() {
       Geom2D.drawPoint(ctx, px, yP, 'P', { color: P.rose, dx: -14, dy: -8 });
 
       const r = Math.min(stage.h * 0.24, 34);
+      const sp = stage.stepProg;
       const angT = Math.atan2(yP - yL, px - ox);
-      if (st.step >= 1) Geom2D.drawLine(ctx, ox, yL, px, yP, { color: P.primary, lw: 2.1, ext: 26, arrows: false });
+      if (st.step >= 1) {
+        const p1 = st.step === 1 ? sp : 1;
+        Geom2D.drawAnimSeg(ctx, ox - Math.cos(angT) * 26, yL - Math.sin(angT) * 26, px + Math.cos(angT) * 26, yP + Math.sin(angT) * 26, { color: P.primary, lw: 2.1 }, p1);
+      }
       if (st.step >= 2) {
-        if (st.tabIdx === 0) Geom2D.drawCompassArc(ctx, ox, yL, r, angT - 0.15, 0.15, P.sky, 2);
-        else Geom2D.drawCompassArc(ctx, ox, yL, r, angT - 0.15, 0.15, P.sky, 2);
+        Geom2D.drawAnimCompassArc(ctx, ox, yL, r, 0.15, angT - 0.15, P.sky, 2, st.step === 2 ? sp : 1, st.step === 2);
       }
       if (st.step >= 3) {
-        if (st.tabIdx === 0) Geom2D.drawCompassArc(ctx, px, yP, r, angT - 0.15, 0.15, P.sky, 2);
-        else Geom2D.drawCompassArc(ctx, px, yP, r, Math.PI - 0.15, Math.PI + angT + 0.15, P.sky, 2);
+        if (st.tabIdx === 0) Geom2D.drawAnimCompassArc(ctx, px, yP, r, 0.15, angT - 0.15, P.sky, 2, st.step === 3 ? sp : 1, st.step === 3);
+        else Geom2D.drawAnimCompassArc(ctx, px, yP, r, Math.PI - 0.15, Math.PI + angT + 0.15, P.sky, 2, st.step === 3 ? sp : 1, st.step === 3);
       }
       if (st.step >= 5) {
         const tx = st.tabIdx === 0 ? (px + r) : (px - r);
         Geom2D.drawPoint(ctx, tx, yP, st.tabIdx === 0 ? 'ㄷ' : 'D', { color: P.rose, dy: -12, r: 4 });
       }
       if (st.step >= 6) {
-        Geom2D.drawSeg(ctx, xL, yP, xR, yP, { color: P.rose, lw: 2.8 });
-        drawHaloStr(ctx, xR - 12, yP - 12, st.tabIdx === 0 ? 'ㄹ (평행!)' : '평행선 완성!', 10.6, P.roseDark);
+        const p6 = st.step === 6 ? sp : 1;
+        Geom2D.drawAnimSeg(ctx, xL, yP, xR, yP, { color: P.rose, lw: 2.8 }, p6);
+        if (p6 > 0.6) drawHaloStr(ctx, xR - 12, yP - 12, st.tabIdx === 0 ? 'ㄹ (평행!)' : '평행선 완성!', 10.6, P.roseDark);
+        if (st._justStepped && !isPreview && window.rbMotion) {
+          st._justStepped = false;
+          window.rbMotion.burst(px, yP, P.emerald, '평행선 완성!');
+        }
       }
     }
 
@@ -6168,6 +6435,7 @@ async function sendRemoteHintToSelectedStudent() {
           '4단계: AB, AC를 이으면 세 변의 길이가 a, b, c인 △ABC 완성!'
         ];
         const stage = Geom2D.drawStepBar(eng, ctx, sub, st, 4, labels, isPreview);
+        const sp = stage.stepProg;
         drawStage(ctx, stage.x, stage.y, stage.w, stage.h, { dots: true });
         const aL = Math.min(stage.w * 0.48, 180), cL = aL * 0.64, bL = aL * 0.82;
         const bx = stage.x + (stage.w - aL) / 2, by = stage.y + stage.h * 0.78, cx = bx + aL;
@@ -6175,22 +6443,28 @@ async function sendRemoteHintToSelectedStudent() {
         const ax = bx + cL * cosB, ay = by - cL * Math.sqrt(1 - cosB * cosB);
         Geom2D.drawLine(ctx, bx - 16, by, cx + 16, by, { color: '#94a3b8', lw: 1.6, ext: 6, arrows: false });
         if (st.step >= 1) {
-          Geom2D.drawSeg(ctx, bx, by, cx, by, { color: P.ink, lw: 2.8, label: 'a', ldy: 14 });
+          Geom2D.drawAnimSeg(ctx, bx, by, cx, by, { color: P.ink, lw: 2.8, label: 'a', ldy: 14 }, st.step === 1 ? sp : 1);
           Geom2D.drawPoint(ctx, bx, by, 'B', { dy: 15 }); Geom2D.drawPoint(ctx, cx, by, 'C', { dy: 15 });
         }
         if (st.step >= 2) {
           const ang = Math.atan2(ay - by, ax - bx);
-          Geom2D.drawCompassArc(ctx, bx, by, cL, ang - 0.35, ang + 0.35, P.primary, 2.2);
+          Geom2D.drawAnimCompassArc(ctx, bx, by, cL, ang - 0.35, ang + 0.35, P.primary, 2.2, st.step === 2 ? sp : 1, st.step === 2);
         }
         if (st.step >= 3) {
+          const p3 = st.step === 3 ? sp : 1;
           const ang = Math.atan2(ay - by, ax - cx);
-          Geom2D.drawCompassArc(ctx, cx, by, bL, ang - 0.35, ang + 0.35, P.rose, 2.2);
-          Geom2D.drawPoint(ctx, ax, ay, 'A', { color: P.rose, dy: -13, r: 5 });
-          if (st.step === 3) Geom2D.drawCompassTool(ctx, cx, by, ax, ay);
+          Geom2D.drawAnimCompassArc(ctx, cx, by, bL, ang - 0.35, ang + 0.35, P.rose, 2.2, p3, st.step === 3);
+          if (p3 > 0.5) Geom2D.drawPoint(ctx, ax, ay, 'A', { color: P.rose, dy: -13, r: 5 });
+          if (st.step === 3 && p3 >= 0.99) Geom2D.drawCompassTool(ctx, cx, by, ax, ay);
         }
         if (st.step >= 4) {
-          Geom2D.drawSeg(ctx, bx, by, ax, ay, { color: P.primary, lw: 2.6, label: 'c', ldx: -12, ldy: -4 });
-          Geom2D.drawSeg(ctx, cx, by, ax, ay, { color: P.rose, lw: 2.6, label: 'b', ldx: 12, ldy: -4 });
+          const p4 = st.step === 4 ? sp : 1;
+          Geom2D.drawAnimSeg(ctx, bx, by, ax, ay, { color: P.primary, lw: 2.6, label: 'c', ldx: -12, ldy: -4 }, p4);
+          Geom2D.drawAnimSeg(ctx, cx, by, ax, ay, { color: P.rose, lw: 2.6, label: 'b', ldx: 12, ldy: -4 }, p4);
+          if (st._justStepped && !isPreview && window.rbMotion) {
+            st._justStepped = false;
+            window.rbMotion.burst(ax, ay, P.emerald, 'SSS 작도 완성!');
+          }
         }
       } else {
         const compact = sub.h < 155;
@@ -6226,6 +6500,7 @@ async function sendRemoteHintToSelectedStudent() {
           '4단계: 두 점 A와 C를 이으면 △ABC 완성!'
         ];
         const stage = Geom2D.drawStepBar(eng, ctx, sub, st, 4, labels, isPreview);
+        const sp = stage.stepProg;
         drawStage(ctx, stage.x, stage.y, stage.w, stage.h, { dots: true });
         const bx = stage.x + stage.w * 0.24, by = stage.y + stage.h * 0.78;
         const aL = Math.min(stage.w * 0.46, 165), cL = aL * 0.68;
@@ -6233,22 +6508,31 @@ async function sendRemoteHintToSelectedStudent() {
         const cx = bx + aL, cy = by;
         const ax = bx + Math.cos(rad) * cL, ay = by + Math.sin(rad) * cL;
         if (st.step >= 1) {
-          Geom2D.drawRay(ctx, bx, by, bx + aL * 1.18, by, { color: P.ink, lw: 2, ext: 6 });
-          Geom2D.drawRay(ctx, bx, by, bx + Math.cos(rad) * cL * 1.28, by + Math.sin(rad) * cL * 1.28, { color: P.ink, lw: 2, ext: 6 });
-          Geom2D.drawAngleArc(ctx, bx, by, 26, rad, 0, { color: P.emerald, label: '∠B' });
+          const p1 = st.step === 1 ? sp : 1;
+          Geom2D.drawAnimRay(ctx, bx, by, bx + aL * 1.18, by, { color: P.ink, lw: 2, ext: 6 }, p1);
+          Geom2D.drawAnimRay(ctx, bx, by, bx + Math.cos(rad) * cL * 1.28, by + Math.sin(rad) * cL * 1.28, { color: P.ink, lw: 2, ext: 6 }, p1);
+          if (p1 > 0.35) Geom2D.drawAngleArc(ctx, bx, by, 26, rad, 0, { color: P.emerald, label: '∠B' });
           Geom2D.drawPoint(ctx, bx, by, 'B', { dy: 15 });
         }
         if (st.step >= 2) {
-          Geom2D.drawCompassArc(ctx, bx, by, aL, -0.25, 0.25, P.primary, 2.2);
-          Geom2D.drawPoint(ctx, cx, cy, 'C', { color: P.primary, dy: 15 });
-          drawHaloStr(ctx, (bx + cx) / 2, by + 13, 'a', 11, P.primaryDark);
+          const p2 = st.step === 2 ? sp : 1;
+          Geom2D.drawAnimCompassArc(ctx, bx, by, aL, -0.25, 0.25, P.primary, 2.2, p2, st.step === 2);
+          if (p2 > 0.5) Geom2D.drawPoint(ctx, cx, cy, 'C', { color: P.primary, dy: 15 });
+          if (p2 > 0.5) drawHaloStr(ctx, (bx + cx) / 2, by + 13, 'a', 11, P.primaryDark);
         }
         if (st.step >= 3) {
-          Geom2D.drawCompassArc(ctx, bx, by, cL, rad - 0.25, rad + 0.25, P.rose, 2.2);
-          Geom2D.drawPoint(ctx, ax, ay, 'A', { color: P.rose, dx: -12, dy: -8 });
-          drawHaloStr(ctx, (bx + ax) / 2 - 12, (by + ay) / 2 - 4, 'c', 11, P.roseDark);
+          const p3 = st.step === 3 ? sp : 1;
+          Geom2D.drawAnimCompassArc(ctx, bx, by, cL, rad - 0.25, rad + 0.25, P.rose, 2.2, p3, st.step === 3);
+          if (p3 > 0.5) Geom2D.drawPoint(ctx, ax, ay, 'A', { color: P.rose, dx: -12, dy: -8 });
+          if (p3 > 0.5) drawHaloStr(ctx, (bx + ax) / 2 - 12, (by + ay) / 2 - 4, 'c', 11, P.roseDark);
         }
-        if (st.step >= 4) Geom2D.drawSeg(ctx, ax, ay, cx, cy, { color: P.rose, lw: 2.8 });
+        if (st.step >= 4) {
+          Geom2D.drawAnimSeg(ctx, ax, ay, cx, cy, { color: P.rose, lw: 2.8 }, st.step === 4 ? sp : 1);
+          if (st._justStepped && !isPreview && window.rbMotion) {
+            st._justStepped = false;
+            window.rbMotion.burst((ax + cx) / 2, (ay + cy) / 2, P.emerald, 'SAS 작도 완성!');
+          }
+        }
       } else {
         const compact = sub.h < 155;
         const footH = compact ? 0 : 28;
@@ -6291,6 +6575,7 @@ async function sendRemoteHintToSelectedStudent() {
           '4단계: 두 반직선 BX, CY의 교점을 A라 하면 △ABC 완성!'
         ];
         const stage = Geom2D.drawStepBar(eng, ctx, sub, st, 4, labels, isPreview);
+        const sp = stage.stepProg;
         drawStage(ctx, stage.x, stage.y, stage.w, stage.h, { dots: true });
         const aL = Math.min(stage.w * 0.48, 176);
         const bx = stage.x + (stage.w - aL) / 2, by = stage.y + stage.h * 0.78, cx = bx + aL;
@@ -6299,18 +6584,26 @@ async function sendRemoteHintToSelectedStudent() {
         const ax = bx + Math.cos(rB) * tB, ay = by + Math.sin(rB) * tB;
         Geom2D.drawLine(ctx, bx - 14, by, cx + 14, by, { color: '#94a3b8', lw: 1.5, ext: 6, arrows: false });
         if (st.step >= 1) {
-          Geom2D.drawSeg(ctx, bx, by, cx, by, { color: P.ink, lw: 2.8, label: 'a', ldy: 14 });
+          Geom2D.drawAnimSeg(ctx, bx, by, cx, by, { color: P.ink, lw: 2.8, label: 'a', ldy: 14 }, st.step === 1 ? sp : 1);
           Geom2D.drawPoint(ctx, bx, by, 'B', { dy: 15 }); Geom2D.drawPoint(ctx, cx, by, 'C', { dy: 15 });
         }
         if (st.step >= 2) {
-          Geom2D.drawRay(ctx, bx, by, ax, ay, { color: P.primary, lw: 2.4, ext: 18 });
-          Geom2D.drawAngleArc(ctx, bx, by, 24, rB, 0, { color: P.primary, label: '∠B' });
+          const p2 = st.step === 2 ? sp : 1;
+          Geom2D.drawAnimRay(ctx, bx, by, ax, ay, { color: P.primary, lw: 2.4, ext: 18 }, p2);
+          if (p2 > 0.35) Geom2D.drawAngleArc(ctx, bx, by, 24, rB, 0, { color: P.primary, label: '∠B' });
         }
         if (st.step >= 3) {
-          Geom2D.drawRay(ctx, cx, by, ax, ay, { color: P.rose, lw: 2.4, ext: 18 });
-          Geom2D.drawAngleArc(ctx, cx, by, 24, -Math.PI, rC, { color: P.rose, label: '∠C' });
+          const p3 = st.step === 3 ? sp : 1;
+          Geom2D.drawAnimRay(ctx, cx, by, ax, ay, { color: P.rose, lw: 2.4, ext: 18 }, p3);
+          if (p3 > 0.35) Geom2D.drawAngleArc(ctx, cx, by, 24, -Math.PI, rC, { color: P.rose, label: '∠C' });
         }
-        if (st.step >= 4) Geom2D.drawPoint(ctx, ax, ay, 'A', { color: P.emeraldDark, dy: -13, r: 5.2 });
+        if (st.step >= 4) {
+          Geom2D.drawPoint(ctx, ax, ay, 'A', { color: P.emeraldDark, dy: -13, r: 5.2 });
+          if (st._justStepped && !isPreview && window.rbMotion) {
+            st._justStepped = false;
+            window.rbMotion.burst(ax, ay, P.emerald, 'ASA 작도 완성!');
+          }
+        }
       } else {
         const compact = sub.h < 155;
         const footH = compact ? 0 : 28;
@@ -6367,27 +6660,36 @@ async function sendRemoteHintToSelectedStudent() {
         '4단계: 두 교점을 눈금 없는 자로 이으면 이등변삼각형 완성!'
       ];
       const stage = Geom2D.drawStepBar(eng, ctx, area, st, 4, labels, isPreview);
+      const sp = stage.stepProg;
       drawStage(ctx, stage.x, stage.y, stage.w, stage.h, { dots: true });
       const px = stage.x + stage.w * 0.3, py = stage.y + stage.h * 0.78;
       const r = Math.min(stage.w * 0.38, stage.h * 0.62);
       const rad = (-56 * Math.PI) / 180;
       const qx = px + r, qy = py, rx = px + Math.cos(rad) * r, ry = py + Math.sin(rad) * r;
       if (st.step >= 1) {
-        Geom2D.drawRay(ctx, px, py, px + r * 1.18, py, { color: P.ink, lw: 2.1, ext: 6 });
-        Geom2D.drawRay(ctx, px, py, px + Math.cos(rad) * r * 1.18, py + Math.sin(rad) * r * 1.18, { color: P.ink, lw: 2.1, ext: 6 });
-        Geom2D.drawAngleArc(ctx, px, py, 24, rad, 0, { color: P.emerald, label: '∠P' });
+        const p1 = st.step === 1 ? sp : 1;
+        Geom2D.drawAnimRay(ctx, px, py, px + r * 1.18, py, { color: P.ink, lw: 2.1, ext: 6 }, p1);
+        Geom2D.drawAnimRay(ctx, px, py, px + Math.cos(rad) * r * 1.18, py + Math.sin(rad) * r * 1.18, { color: P.ink, lw: 2.1, ext: 6 }, p1);
+        if (p1 > 0.35) Geom2D.drawAngleArc(ctx, px, py, 24, rad, 0, { color: P.emerald, label: '∠P' });
         Geom2D.drawPoint(ctx, px, py, 'P', { dy: 15 });
       }
       if (st.step >= 2) {
-        Geom2D.drawCompassArc(ctx, px, py, r, rad - 0.16, 0.16, P.primary, 2.2);
-        Geom2D.drawPoint(ctx, qx, qy, '', { color: P.primary, r: 4.5 });
-        drawHaloStr(ctx, (px + qx) / 2, py + 13, 'a', 11, P.primaryDark);
+        const p2 = st.step === 2 ? sp : 1;
+        Geom2D.drawAnimCompassArc(ctx, px, py, r, 0.16, rad - 0.16, P.primary, 2.2, p2, st.step === 2);
+        if (p2 > 0.25) Geom2D.drawPoint(ctx, qx, qy, '', { color: P.primary, r: 4.5 });
+        if (p2 > 0.35) drawHaloStr(ctx, (px + qx) / 2, py + 13, 'a', 11, P.primaryDark);
       }
       if (st.step >= 3) {
         Geom2D.drawPoint(ctx, rx, ry, '', { color: P.primary, r: 4.5 });
         drawHaloStr(ctx, (px + rx) / 2 - 12, (py + ry) / 2 - 4, 'a', 11, P.primaryDark);
       }
-      if (st.step >= 4) Geom2D.drawSeg(ctx, qx, qy, rx, ry, { color: P.rose, lw: 2.8 });
+      if (st.step >= 4) {
+        Geom2D.drawAnimSeg(ctx, qx, qy, rx, ry, { color: P.rose, lw: 2.8 }, st.step === 4 ? sp : 1);
+        if (st._justStepped && !isPreview && window.rbMotion) {
+          st._justStepped = false;
+          window.rbMotion.burst((qx + rx) / 2, (qy + ry) / 2, P.emerald, '이등변 작도!');
+        }
+      }
     },
 
     // 6-7: Check 5.6 #3 Uniqueness Condition Tester ㄱ~ㄹ (p.168)
@@ -6457,6 +6759,7 @@ async function sendRemoteHintToSelectedStudent() {
         '4단계: 두 변을 이으면 원래 사각형과 모양·크기가 똑같은 타일 완성!'
       ];
       const stage = Geom2D.drawStepBar(eng, ctx, area, st, 4, labels, isPreview);
+      const sp = stage.stepProg;
       drawStage(ctx, stage.x, stage.y, stage.w, stage.h, { dots: true });
 
       const cx = stage.x + stage.w / 2, cy = stage.y + stage.h * 0.52;
@@ -6466,16 +6769,23 @@ async function sendRemoteHintToSelectedStudent() {
       ctx.save(); ctx.strokeStyle = '#cbd5e1'; ctx.lineWidth = 1.4; ctx.setLineDash([4, 4]);
       ctx.beginPath(); ctx.moveTo(pA[0], pA[1]); ctx.lineTo(pB[0], pB[1]); ctx.lineTo(pC[0], pC[1]); ctx.lineTo(pD[0], pD[1]); ctx.closePath(); ctx.stroke();
       ctx.restore();
-      if (st.step >= 1) Geom2D.drawSeg(ctx, pB[0], pB[1], pD[0], pD[1], { color: P.primary, lw: 2.5, dash: [5, 3], label: '대각선', ldx: -20, ldy: 0 });
+      if (st.step >= 1) Geom2D.drawAnimSeg(ctx, pB[0], pB[1], pD[0], pD[1], { color: P.primary, lw: 2.5, dash: [5, 3], label: '대각선', ldx: -20, ldy: 0 }, st.step === 1 ? sp : 1);
       if (st.step >= 2) drawTriPoly(ctx, [pA, pB, pD], 'rgba(37,99,235,0.18)', P.primary, 2.4);
       if (st.step >= 3) {
+        const p3 = st.step === 3 ? sp : 1;
         const rBC = Math.hypot(pC[0] - pB[0], pC[1] - pB[1]), rDC = Math.hypot(pC[0] - pD[0], pC[1] - pD[1]);
         const a1 = Math.atan2(pC[1] - pB[1], pC[0] - pB[0]), a2 = Math.atan2(pC[1] - pD[1], pC[0] - pD[0]);
-        Geom2D.drawCompassArc(ctx, pB[0], pB[1], rBC, a1 - 0.25, a1 + 0.25, P.rose, 2);
-        Geom2D.drawCompassArc(ctx, pD[0], pD[1], rDC, a2 - 0.25, a2 + 0.25, P.emerald, 2);
-        Geom2D.drawPoint(ctx, pC[0], pC[1], '', { color: P.rose, r: 4.8 });
+        Geom2D.drawAnimCompassArc(ctx, pB[0], pB[1], rBC, a1 - 0.25, a1 + 0.25, P.rose, 2, p3, st.step === 3);
+        Geom2D.drawAnimCompassArc(ctx, pD[0], pD[1], rDC, a2 - 0.25, a2 + 0.25, P.emerald, 2, p3, false);
+        if (p3 > 0.5) Geom2D.drawPoint(ctx, pC[0], pC[1], '', { color: P.rose, r: 4.8 });
       }
-      if (st.step >= 4) drawTriPoly(ctx, [pC, pB, pD], 'rgba(5,150,105,0.18)', P.emerald, 2.4);
+      if (st.step >= 4) {
+        drawTriPoly(ctx, [pC, pB, pD], 'rgba(5,150,105,0.18)', P.emerald, 2.4);
+        if (st._justStepped && !isPreview && window.rbMotion) {
+          st._justStepped = false;
+          window.rbMotion.burst(pC[0], pC[1], P.emerald, '타일 복구 완성!');
+        }
+      }
     },
 
     // =====================================================================
@@ -6493,20 +6803,54 @@ async function sendRemoteHintToSelectedStudent() {
 
       const s = Math.min(sub.w * 0.28, bodyH * 0.56);
       const by = sub.y + bodyH * 0.78;
+      if (st.ov == null) st.ov = false;
+      const ovT = (!isPreview && window.rbMotion)
+        ? window.rbMotion.spring(`u5_71_ov_${st.tabIdx}`, st.ov ? 1 : 0, { stiffness: 155, damping: 15 }, isPreview)
+        : (st.ov ? 1 : 0);
+      const lerpP = (p1, p2, t) => [p1[0] + (p2[0] - p1[0]) * t, p1[1] + (p2[1] - p1[1]) * t];
       if (st.tabIdx === 0) {
         const x1 = sub.x + sub.w * 0.14, x2 = sub.x + sub.w * 0.58;
-        drawTriPoly(ctx, [[x1 + s * 0.36, by - s * 0.75], [x1, by], [x1 + s, by]], 'rgba(37,99,235,0.12)', P.primary, 2.2, ['A', 'B', 'C'], [[0, -12], [-12, 10], [12, 10]]);
+        const t1 = [[x1 + s * 0.36, by - s * 0.75], [x1, by], [x1 + s, by]];
+        const t2Base = [[x2, by - s * 0.72], [x2 + s * 0.22, by], [x2 + s * 0.96, by - s * 0.76]];
+        // Corresponding order: D->A, E->B, F->C
+        const t2Cur = [lerpP(t2Base[0], t1[0], ovT), lerpP(t2Base[1], t1[1], ovT), lerpP(t2Base[2], t1[2], ovT)];
+        drawTriPoly(ctx, t1, 'rgba(37,99,235,0.12)', P.primary, 2.2, ['A', 'B', 'C'], [[0, -12], [-12, 10], [12, 10]]);
         drawHaloStr(ctx, x1 + 20, by - 12, '65°', 10, P.primaryDark); drawHaloStr(ctx, x1 + s - 22, by - 10, '40°', 10, P.primaryDark); drawHaloStr(ctx, x1 + s / 2, by + 13, '9 cm', 10.4, P.ink);
-        drawTriPoly(ctx, [[x2, by - s * 0.72], [x2 + s * 0.22, by], [x2 + s * 0.96, by - s * 0.76]], 'rgba(5,150,105,0.12)', P.emerald, 2.2, ['D', 'E', 'F'], [[-12, -8], [0, 14], [12, -8]]);
-        drawHaloStr(ctx, x2 + s * 0.28, by - 16, '65°', 10, P.emeraldDark); drawHaloStr(ctx, x2 + s * 0.72, by - s * 0.62, '40°', 10, P.emeraldDark); drawHaloStr(ctx, x2 + s * 0.72, by - s * 0.28, '9 cm', 10.4, P.ink);
+        drawTriPoly(ctx, t2Cur, 'rgba(5,150,105,0.16)', P.emerald, 2.3, ovT < 0.85 ? ['D', 'E', 'F'] : ['D(A)', 'E(B)', 'F(C)'], [[-12, -8], [0, 14], [12, -8]]);
+        if (ovT < 0.4) {
+          drawHaloStr(ctx, x2 + s * 0.28, by - 16, '65°', 10, P.emeraldDark); drawHaloStr(ctx, x2 + s * 0.72, by - s * 0.62, '40°', 10, P.emeraldDark); drawHaloStr(ctx, x2 + s * 0.72, by - s * 0.28, '9 cm', 10.4, P.ink);
+        }
+        if (!compact) {
+          drawBtn(eng, ctx, sub.x + sub.w - 116, sub.y + 8, 106, 24, st.ov ? '떼어 놓기 ↺' : '겹쳐보기 (ASA)', {
+            active: !st.ov, role: 'p71_ov_btn', fontSize: 10.2,
+            onClick: () => {
+              st.ov = !st.ov;
+              if (st.ov && window.rbMotion) window.rbMotion.burst(x1 + s * 0.45, by - s * 0.25, P.emerald, 'ASA 합동!');
+            }
+          }, isPreview);
+        }
       } else {
         const x1 = sub.x + sub.w * 0.14, x2 = sub.x + sub.w * 0.56;
-        drawTriPoly(ctx, [[x1, by - s * 0.52], [x1 + s * 0.24, by], [x1 + s * 1.05, by - s * 0.32]], 'rgba(37,99,235,0.12)', P.primary, 2.2, ['A', 'B', 'C'], [[-12, -8], [0, 14], [12, 0]]);
+        const t1 = [[x1, by - s * 0.52], [x1 + s * 0.24, by], [x1 + s * 1.05, by - s * 0.32]];
+        const t2Base = [[x2, by - s * 0.72], [x2 + s * 0.85, by - s * 0.52], [x2 + s * 0.88, by + 2]];
+        // Corresponding order: E(3cm)->A, F(105°)->B, D(5cm)->C
+        const t2Cur = [lerpP(t2Base[0], t1[2], ovT), lerpP(t2Base[1], t1[1], ovT), lerpP(t2Base[2], t1[0], ovT)];
+        drawTriPoly(ctx, t1, 'rgba(37,99,235,0.12)', P.primary, 2.2, ['A', 'B', 'C'], [[-12, -8], [0, 14], [12, 0]]);
         drawHaloStr(ctx, x1 - 4, by - s * 0.2, '3 cm', 10.2, P.primaryDark); drawHaloStr(ctx, x1 + s * 0.34, by - 14, '105°', 10, P.roseDark); drawHaloStr(ctx, x1 + s * 0.68, by - 2, '5 cm', 10.2, P.primaryDark);
-        drawTriPoly(ctx, [[x2, by - s * 0.72], [x2 + s * 0.85, by - s * 0.52], [x2 + s * 0.88, by + 2]], 'rgba(225,29,72,0.12)', P.rose, 2.2, ['D', 'F', 'E'], [[-12, -8], [12, -8], [8, 12]]);
-        drawHaloStr(ctx, x2 + s * 0.44, by - s * 0.72, '5 cm', 10.2, P.roseDark); drawHaloStr(ctx, x2 + s * 0.64, by - s * 0.42, '105°', 10, P.roseDark); drawHaloStr(ctx, x2 + s * 0.98, by - s * 0.24, '3 cm', 10.2, P.roseDark);
+        drawTriPoly(ctx, t2Cur, 'rgba(225,29,72,0.16)', P.rose, 2.3, ovT < 0.85 ? ['D', 'F', 'E'] : ['D', 'F', 'E'], [[-12, -8], [12, -8], [8, 12]]);
+        if (ovT < 0.4) {
+          drawHaloStr(ctx, x2 + s * 0.44, by - s * 0.72, '5 cm', 10.2, P.roseDark); drawHaloStr(ctx, x2 + s * 0.64, by - s * 0.42, '105°', 10, P.roseDark); drawHaloStr(ctx, x2 + s * 0.98, by - s * 0.24, '3 cm', 10.2, P.roseDark);
+        }
+        if (!compact) {
+          drawBtn(eng, ctx, sub.x + sub.w - 116, sub.y + 8, 106, 24, st.ov ? '떼어 놓기 ↺' : '겹쳐보기', {
+            active: !st.ov, role: 'p71_ov_btn', fontSize: 10.2,
+            onClick: () => {
+              st.ov = !st.ov;
+              if (st.ov && window.rbMotion) window.rbMotion.burst(x1 + s * 0.42, by - s * 0.28, P.rose, '완전 포개짐!');
+            }
+          }, isPreview);
+        }
       }
-      if (!isPreview) eng.addHit({ x: sub.x, y: sub.y, w: sub.w, h: bodyH, role: 'p71_sw', onClick: () => { st.tabIdx = 1 - st.tabIdx; } });
       if (footH > 0) drawFooter(ctx, sub, sub.y + bodyH + 6, footH, P.primarySoft, P.primaryBorder,
         '대응하는 변의 길이(3 cm, 5 cm)와 끼인각(105°)을 맞추어 대응 꼭짓점 순서를 확인하세요!', P.primaryDark, isPreview);
     },
@@ -6613,24 +6957,41 @@ async function sendRemoteHintToSelectedStudent() {
       Geom2D.drawRightAngle(ctx, ax, ay, 0, Math.PI / 2, 9, P.primary);
 
       // Rotatable land triangle around O
-      const th = (st.rot * Math.PI) / 180;
+      const dragging = !isPreview && !!eng.activeDrag;
+      const visRot = (!isPreview && window.rbMotion)
+        ? (dragging ? (window.rbMotion.snap('u5_73_rot', st.rot), st.rot) : window.rbMotion.spring('u5_73_rot', st.rot, { stiffness: 155, damping: 16 }, isPreview))
+        : st.rot;
+      const th = (visRot * Math.PI) / 180;
       const rotPt = (px, py) => [ox + (px - ox) * Math.cos(th) - (py - oy) * Math.sin(th), oy + (px - ox) * Math.sin(th) + (py - oy) * Math.cos(th)];
       const rC = rotPt(cx, cy), rD = rotPt(dx, dy);
       drawTriPoly(ctx, [rC, rD, [ox, oy]], 'rgba(225,29,72,0.18)', P.rose, 2.4, ['C', 'D', ''], [[12, 10], [12, -8], [0, 0]]);
       drawHaloStr(ctx, (ax + ox) / 2, oy - 12, '150 m', 10, P.primaryDark);
       const midCDx = (rC[0] + rD[0]) / 2, midCDy = (rC[1] + rD[1]) / 2;
-      drawHaloStr(ctx, midCDx + (st.rot > 90 ? -24 : 24), midCDy, '200 m', 10.4, P.roseDark);
-      if (st.rot === 0) {
+      drawHaloStr(ctx, midCDx + (visRot > 90 ? -24 : 24), midCDy, '200 m', 10.4, P.roseDark);
+      if (visRot < 2) {
         Geom2D.drawRightAngle(ctx, cx, cy, Math.PI, -Math.PI / 2, 9, P.rose);
         drawHaloStr(ctx, (cx + ox) / 2, oy + 13, '150 m', 10, P.roseDark);
         drawHaloStr(ctx, (ox + dx) / 2 - 20, (oy + dy) / 2 - 4, '250 m', 9.8, P.sub);
+      }
+      if (!compact) {
+        drawBtn(eng, ctx, area.x + area.w - 118, area.y + 10, 108, 24, st.rot >= 180 ? '되돌리기 ↺' : '180° 겹쳐보기', {
+          active: st.rot < 180, role: 'river_toggle', fontSize: 10.2,
+          onClick: () => {
+            st.rot = st.rot >= 180 ? 0 : 180;
+            if (st.rot === 180 && window.rbMotion) window.rbMotion.burst(ax + u * 0.35, oy + u * 0.45, P.emerald, '180° ASA 합동!');
+          }
+        }, isPreview);
       }
 
       const ty = area.y + bodyH - (compact ? 14 : 29);
       drawTrackHandle(eng, ctx, area.x + 28, area.x + area.w - 28, ty, 0, 180, st.rot, {
         step: 15, color: P.rose, ticks: [0, 90, 180], showTickLabels: !compact,
         leftLabel: '육지 삼각형 180° 회전 겹치기', rightLabel: st.rot === 180 ? '완전히 겹침!' : `${st.rot}°`, role: 'river_rot',
-        onChange: (v) => { st.rot = v; }
+        onChange: (v) => {
+          const prev = st.rot;
+          st.rot = v;
+          if (prev < 180 && v === 180 && window.rbMotion) window.rbMotion.burst(ax + u * 0.35, oy + u * 0.45, P.emerald, '180° ASA 합동!');
+        }
       }, isPreview);
 
       if (footH > 0) drawFooter(ctx, area, area.y + bodyH + 8, footH, P.skySoft, P.skyBorder,
@@ -6648,18 +7009,36 @@ async function sendRemoteHintToSelectedStudent() {
       const s = Math.min(area.w * 0.28, bodyH * 0.45);
       const y0 = area.y + bodyH * 0.44;
       const x1 = area.x + area.w * 0.16, x2 = area.x + area.w * 0.56;
-      const cx = x1 + st.t * (x2 - x1);
+      const dragging = !isPreview && !!eng.activeDrag;
+      const visT = (!isPreview && window.rbMotion)
+        ? (dragging ? (window.rbMotion.snap('u5_c57_1_t', st.t), st.t) : window.rbMotion.spring('u5_c57_1_t', st.t, { stiffness: 170, damping: 15 }, isPreview))
+        : st.t;
+      const cx = x1 + visT * (x2 - x1);
       const pts = (ox) => [[ox + s * 0.32, y0 - s * 0.45], [ox, y0], [ox + s * 1.05, y0 + s * 0.48]];
       drawTriPoly(ctx, pts(x2), 'rgba(5,150,105,0.14)', P.emerald, 2.2, ['D', 'E', 'F'], [[0, -13], [-12, 4], [12, 8]]);
       drawHaloStr(ctx, x2 + s * 0.34, y0 - s * 0.16, '100°', 10.4, P.emeraldDark);
       drawHaloStr(ctx, x2 + s * 0.78, y0 - s * 0.08, '12 cm', 10.2, P.sub);
       drawTriPoly(ctx, pts(cx), 'rgba(37,99,235,0.16)', P.primary, 2.3, ['A', 'B', 'C'], [[0, -13], [-12, 4], [12, 8]]);
       drawHaloStr(ctx, cx + s * 0.04, y0 - s * 0.28, '7 cm', 10.4, P.primaryDark);
+      if (!compact) {
+        drawBtn(eng, ctx, area.x + area.w - 114, area.y + 10, 102, 24, st.t >= 0.95 ? '원위치 ↺' : '겹쳐보기 ▶', {
+          active: st.t < 0.95, role: 'c57_1_toggle', fontSize: 10.4,
+          onClick: () => {
+            st.t = st.t >= 0.95 ? 0 : 1;
+            if (st.t === 1 && window.rbMotion) window.rbMotion.burst(x2 + s * 0.45, y0, P.emerald, '합동 일치!');
+          }
+        }, isPreview);
+      }
 
       const ty = area.y + bodyH - (compact ? 14 : 29);
       drawTrackHandle(eng, ctx, area.x + 28, area.x + area.w - 28, ty, 0, 1, st.t, {
         step: 0.05, color: P.primary, leftLabel: '△ABC 겹쳐 보기', rightLabel: st.t >= 0.95 ? '대응 확인!' : `${Math.round(st.t * 100)}%`,
-        role: 'c57_1_t', onChange: (v) => { st.t = v; }
+        role: 'c57_1_t',
+        onChange: (v) => {
+          const prev = st.t;
+          st.t = v >= 0.95 ? 1 : v;
+          if (prev < 0.95 && st.t >= 0.95 && window.rbMotion) window.rbMotion.burst(x2 + s * 0.45, y0, P.emerald, '합동 일치!');
+        }
       }, isPreview);
 
       if (footH > 0) drawFooter(ctx, area, area.y + bodyH + 8, footH, P.primarySoft, P.primaryBorder,
@@ -6788,7 +7167,11 @@ async function sendRemoteHintToSelectedStudent() {
       // Fixed △DCF
       drawTriPoly(ctx, [D, C, F], 'rgba(5,150,105,0.2)', P.emerald, 2.3);
       // Rotatable △BCE around C by +rot degrees clockwise
-      const th = (st.rot * Math.PI) / 180;
+      const dragging = !isPreview && !!eng.activeDrag;
+      const visRot = (!isPreview && window.rbMotion)
+        ? (dragging ? (window.rbMotion.snap('u5_c57_5_rot', st.rot), st.rot) : window.rbMotion.spring('u5_c57_5_rot', st.rot, { stiffness: 160, damping: 15 }, isPreview))
+        : st.rot;
+      const th = (visRot * Math.PI) / 180;
       const rotC = ([px, py]) => [C[0] + (px - C[0]) * Math.cos(th) - (py - C[1]) * Math.sin(th), C[1] + (px - C[0]) * Math.sin(th) + (py - C[1]) * Math.cos(th)];
       drawTriPoly(ctx, [rotC(B), C, rotC(E)], 'rgba(37,99,235,0.22)', P.primary, 2.5);
       Geom2D.drawRightAngle(ctx, C[0], C[1], Math.PI, -Math.PI / 2, 9, P.primary);
@@ -6797,12 +7180,25 @@ async function sendRemoteHintToSelectedStudent() {
       [['A', A, -11, -8], ['B', B, -11, 10], ['C', C, 0, 14], ['D', D, -11, -8], ['E', E, -10, -10], ['F', F, 11, 10], ['G', G, 11, -8]].forEach(([k, pt, dx, dy]) => {
         drawHaloStr(ctx, pt[0] + dx, pt[1] + dy, k, 11, P.ink);
       });
+      if (!compact) {
+        drawBtn(eng, ctx, area.x + area.w - 116, area.y + 10, 104, 24, st.rot >= 90 ? '되돌리기 ↺' : '90° 회전 겹치기', {
+          active: st.rot < 90, role: 'sq_rot_btn', fontSize: 10,
+          onClick: () => {
+            st.rot = st.rot >= 90 ? 0 : 90;
+            if (st.rot === 90 && window.rbMotion) window.rbMotion.burst(C[0] + s2 * 0.35, C[1] - s1 * 0.35, P.emerald, '90° SAS 합동!');
+          }
+        }, isPreview);
+      }
 
       const ty = area.y + bodyH - (compact ? 14 : 29);
       drawTrackHandle(eng, ctx, area.x + 28, area.x + area.w - 28, ty, 0, 90, st.rot, {
         step: 5, color: P.primary, ticks: [0, 45, 90], showTickLabels: !compact,
         leftLabel: '△BCE 시계방향 90° 회전', rightLabel: st.rot === 90 ? '90° 완전 포개짐!' : `${st.rot}°`, role: 'sq_rot',
-        onChange: (v) => { st.rot = v; }
+        onChange: (v) => {
+          const prev = st.rot;
+          st.rot = v;
+          if (prev < 90 && v === 90 && window.rbMotion) window.rbMotion.burst(C[0] + s2 * 0.35, C[1] - s1 * 0.35, P.emerald, '90° SAS 합동!');
+        }
       }, isPreview);
 
       if (footH > 0) drawFooter(ctx, area, area.y + bodyH + 8, footH, P.emeraldSoft, P.emeraldBorder,
@@ -7125,9 +7521,12 @@ async function sendRemoteHintToSelectedStudent() {
       const C = [B[0] + Math.sin(th) * sq, B[1] + Math.cos(th) * sq];
       Geom2D.drawSeg(ctx, xL, y1, xR, y1, { color: P.ink, lw: 2.2 });
       Geom2D.drawSeg(ctx, xL, C[1], xR, C[1], { color: P.ink, lw: 2.2 });
-      if (st.aux) {
-        Geom2D.drawSeg(ctx, xL, B[1], xR, B[1], { color: P.emerald, lw: 2, dash: [5, 4] });
-        drawHaloStr(ctx, xL - 10, B[1], 'n', 11, P.emeraldDark);
+      const auxT = (!isPreview && window.rbMotion)
+        ? window.rbMotion.follow('u5_f07_aux', st.aux ? 1 : 0, 380, 'outQuart', isPreview)
+        : (st.aux ? 1 : 0);
+      if (auxT > 0.02) {
+        Geom2D.drawAnimSeg(ctx, xL, B[1], xR, B[1], { color: P.emerald, lw: 2, dash: [5, 4] }, auxT);
+        if (auxT > 0.25) drawHaloStr(ctx, xL - 10, B[1], 'n', 11, P.emeraldDark);
       }
       ctx.save(); ctx.fillStyle = 'rgba(37,99,235,0.12)'; ctx.strokeStyle = P.primary; ctx.lineWidth = 2.4;
       ctx.beginPath(); ctx.moveTo(A[0], A[1]); ctx.lineTo(B[0], B[1]); ctx.lineTo(C[0], C[1]); ctx.lineTo(D[0], D[1]); ctx.closePath(); ctx.fill(); ctx.stroke(); ctx.restore();
@@ -7268,10 +7667,15 @@ async function sendRemoteHintToSelectedStudent() {
       Geom2D.drawSeg(ctx, xL, y1, xR, y1, { color: P.ink, lw: 2.2 });
       Geom2D.drawSeg(ctx, xL, y2, xR, y2, { color: P.ink, lw: 2.2 });
       drawHaloStr(ctx, xL - 12, y1, 'l', 11.5, P.ink); drawHaloStr(ctx, xL - 12, y2, 'm', 11.5, P.ink);
-      if (st.aux) {
-        Geom2D.drawSeg(ctx, xL, yP, xR, yP, { color: P.primary, lw: 1.8, dash: [5, 4] });
-        Geom2D.drawSeg(ctx, xL, yQ, xR, yQ, { color: P.emerald, lw: 1.8, dash: [5, 4] });
-        drawHaloStr(ctx, xL - 12, yP, 'p', 11, P.primary); drawHaloStr(ctx, xL - 12, yQ, 'q', 11, P.emerald);
+      const auxT = (!isPreview && window.rbMotion)
+        ? window.rbMotion.follow('u5_f12_aux', st.aux ? 1 : 0, 380, 'outQuart', isPreview)
+        : (st.aux ? 1 : 0);
+      if (auxT > 0.02) {
+        Geom2D.drawAnimSeg(ctx, xL, yP, xR, yP, { color: P.primary, lw: 1.8, dash: [5, 4] }, auxT);
+        Geom2D.drawAnimSeg(ctx, xL, yQ, xR, yQ, { color: P.emerald, lw: 1.8, dash: [5, 4] }, auxT);
+        if (auxT > 0.25) {
+          drawHaloStr(ctx, xL - 12, yP, 'p', 11, P.primary); drawHaloStr(ctx, xL - 12, yQ, 'q', 11, P.emerald);
+        }
       }
       const pTop = [sub.x + sub.w * 0.64, y1], pA = [sub.x + sub.w * 0.46, yP], pB = [sub.x + sub.w * 0.36, yQ], pC = [sub.x + sub.w * 0.56, y2];
       Geom2D.drawSeg(ctx, pTop[0], pTop[1], pA[0], pA[1], { color: P.rose, lw: 2.6 });
@@ -7298,6 +7702,7 @@ async function sendRemoteHintToSelectedStudent() {
         '7단계: 같은 방법으로 점 C에서 AB와 평행한 반직선 CH를 그어 교점 I를 찾으면 평행사변형 ABCI 완성!'
       ];
       const stage = Geom2D.drawStepBar(eng, ctx, area, st, 7, labels, isPreview);
+      const sp = stage.stepProg;
       drawStage(ctx, stage.x, stage.y, stage.w, stage.h, { dots: true });
 
       const B = [stage.x + stage.w * 0.24, stage.y + stage.h * 0.8];
@@ -7311,21 +7716,27 @@ async function sendRemoteHintToSelectedStudent() {
 
       const angBA = Math.atan2(A[1] - B[1], A[0] - B[0]);
       const rArc = 26;
-      if (st.step >= 1) Geom2D.drawRay(ctx, B[0], B[1], A[0], A[1], { color: P.primary, lw: 1.8, ext: 36 });
-      if (st.step >= 2) Geom2D.drawCompassArc(ctx, B[0], B[1], rArc, angBA - 0.12, 0.12, P.sky, 2);
-      if (st.step >= 3) Geom2D.drawCompassArc(ctx, A[0], A[1], rArc, angBA - 0.12, 0.12, P.sky, 2);
+      if (st.step >= 1) Geom2D.drawAnimRay(ctx, B[0], B[1], A[0], A[1], { color: P.primary, lw: 1.8, ext: 36 }, st.step === 1 ? sp : 1);
+      if (st.step >= 2) Geom2D.drawAnimCompassArc(ctx, B[0], B[1], rArc, 0.12, angBA - 0.12, P.sky, 2, st.step === 2 ? sp : 1, st.step === 2);
+      if (st.step >= 3) Geom2D.drawAnimCompassArc(ctx, A[0], A[1], rArc, 0.12, angBA - 0.12, P.sky, 2, st.step === 3 ? sp : 1, st.step === 3);
       if (st.step >= 5) {
+        const p5 = st.step === 5 ? sp : 1;
         const fx = A[0] + Math.cos(angBA) * rArc, fy = A[1] + Math.sin(angBA) * rArc;
         const gx = A[0] + rArc, gy = A[1];
         const ch = Math.hypot(gx - fx, gy - fy);
-        Geom2D.drawCompassArc(ctx, fx, fy, ch, 0.4, 1.4, P.rose, 2);
-        Geom2D.drawPoint(ctx, gx, gy, 'G', { color: P.rose, dy: 14, r: 3.8 });
+        Geom2D.drawAnimCompassArc(ctx, fx, fy, ch, 0.4, 1.4, P.rose, 2, p5, st.step === 5);
+        if (p5 > 0.5) Geom2D.drawPoint(ctx, gx, gy, 'G', { color: P.rose, dy: 14, r: 3.8 });
       }
-      if (st.step >= 6) Geom2D.drawRay(ctx, A[0], A[1], I[0], I[1], { color: P.primary, lw: 2.5, ext: 18 });
+      if (st.step >= 6) Geom2D.drawAnimRay(ctx, A[0], A[1], I[0], I[1], { color: P.primary, lw: 2.5, ext: 18 }, st.step === 6 ? sp : 1);
       if (st.step >= 7) {
-        Geom2D.drawCompassArc(ctx, C[0], C[1], rArc, angBA - 0.15, 0.15, P.emerald, 1.8);
-        Geom2D.drawRay(ctx, C[0], C[1], I[0], I[1], { color: P.emerald, lw: 2.6, ext: 18 });
-        Geom2D.drawPoint(ctx, I[0], I[1], 'I', { color: P.rose, dx: 12, dy: -10, r: 5 });
+        const p7 = st.step === 7 ? sp : 1;
+        Geom2D.drawAnimCompassArc(ctx, C[0], C[1], rArc, 0.15, angBA - 0.15, P.emerald, 1.8, Math.min(1, p7 * 1.4), false);
+        Geom2D.drawAnimRay(ctx, C[0], C[1], I[0], I[1], { color: P.emerald, lw: 2.6, ext: 18 }, p7);
+        if (p7 > 0.6) Geom2D.drawPoint(ctx, I[0], I[1], 'I', { color: P.rose, dx: 12, dy: -10, r: 5 });
+        if (st._justStepped && !isPreview && window.rbMotion) {
+          st._justStepped = false;
+          window.rbMotion.burst(I[0], I[1], P.emerald, '평행사변형 완성!');
+        }
       }
     },
 
@@ -7349,7 +7760,11 @@ async function sendRemoteHintToSelectedStudent() {
       // Fixed △BCE
       drawTriPoly(ctx, [B, C, E], 'rgba(5,150,105,0.18)', P.emerald, 2.3);
       // Rotatable △ACD around C by -rot degrees (wait: A is at 120° above +x, B is at 180°, so CCW +60° maps A->B and D(0°)->E(60°)? In canvas y-down, -60° maps A(-120°) to B(-180°) and D(0°) to E(-60°)!)
-      const th = (-st.rot * Math.PI) / 180;
+      const dragging = !isPreview && !!eng.activeDrag;
+      const visRot = (!isPreview && window.rbMotion)
+        ? (dragging ? (window.rbMotion.snap('u5_f14_rot', st.rot), st.rot) : window.rbMotion.spring('u5_f14_rot', st.rot, { stiffness: 160, damping: 15 }, isPreview))
+        : st.rot;
+      const th = (-visRot * Math.PI) / 180;
       const rotC = ([px, py]) => [C[0] + (px - C[0]) * Math.cos(th) - (py - C[1]) * Math.sin(th), C[1] + (px - C[0]) * Math.sin(th) + (py - C[1]) * Math.cos(th)];
       drawTriPoly(ctx, [rotC(A), C, rotC(D)], 'rgba(37,99,235,0.22)', P.primary, 2.5);
 
@@ -7364,12 +7779,25 @@ async function sendRemoteHintToSelectedStudent() {
       [['A', A, -10, -10], ['B', B, -12, 10], ['C', C, 0, 14], ['D', D, 12, 10], ['E', E, 10, -10]].forEach(([lbl, pt, dx, dy]) => {
         drawHaloStr(ctx, pt[0] + dx, pt[1] + dy, lbl, 11.2, P.ink);
       });
+      if (!compact) {
+        drawBtn(eng, ctx, area.x + area.w - 116, area.y + 10, 104, 24, st.rot >= 60 ? '되돌리기 ↺' : '60° 회전 겹치기', {
+          active: st.rot < 60, role: 'equi_rot_btn', fontSize: 10,
+          onClick: () => {
+            st.rot = st.rot >= 60 ? 0 : 60;
+            if (st.rot === 60 && window.rbMotion) window.rbMotion.burst(Ppt[0], Ppt[1], P.emerald, '60° SAS 합동!');
+          }
+        }, isPreview);
+      }
 
       const ty = area.y + bodyH - (compact ? 14 : 29);
       drawTrackHandle(eng, ctx, area.x + 28, area.x + area.w - 28, ty, 0, 60, st.rot, {
         step: 5, color: P.primary, ticks: [0, 30, 60], showTickLabels: !compact,
         leftLabel: '△ACD 반시계 60° 회전', rightLabel: st.rot === 60 ? '60° 완전 포개짐!' : `${st.rot}°`, role: 'equi_rot',
-        onChange: (v) => { st.rot = v; }
+        onChange: (v) => {
+          const prev = st.rot;
+          st.rot = v;
+          if (prev < 60 && v === 60 && window.rbMotion) window.rbMotion.burst(Ppt[0], Ppt[1], P.emerald, '60° SAS 합동!');
+        }
       }, isPreview);
 
       if (footH > 0) drawFooter(ctx, area, area.y + bodyH + 8, footH, P.emeraldSoft, P.emeraldBorder,
@@ -7388,6 +7816,7 @@ async function sendRemoteHintToSelectedStudent() {
         '6단계: 겹치는 6개의 꽃잎 문양에 색을 입혀 나만의 기하 만다라 완성!'
       ];
       const stage = Geom2D.drawStepBar(eng, ctx, area, st, 6, labels, isPreview);
+      const sp = stage.stepProg;
       drawStage(ctx, stage.x, stage.y, stage.w, stage.h, { dots: true });
 
       const cx = stage.x + stage.w / 2, cy = stage.y + stage.h * 0.5;
@@ -7400,6 +7829,7 @@ async function sendRemoteHintToSelectedStudent() {
 
       if (st.step >= 6) {
         // Fill 6 colorful geometric flower petals inside circle O!
+        ctx.save(); ctx.globalAlpha = st.step === 6 ? sp : 1;
         hexPts.forEach(([px, py], i) => {
           ctx.save();
           ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.clip();
@@ -7407,27 +7837,37 @@ async function sendRemoteHintToSelectedStudent() {
           ctx.beginPath(); ctx.arc(px, py, r, 0, Math.PI * 2); ctx.fill();
           ctx.restore();
         });
+        ctx.restore();
+        if (st._justStepped && !isPreview && window.rbMotion) {
+          st._justStepped = false;
+          window.rbMotion.burst(cx, cy, P.primary, '만다라 완성!');
+        }
       }
       if (st.step >= 1) {
+        const p1 = st.step === 1 ? sp : 1;
         ctx.strokeStyle = P.primary; ctx.lineWidth = 2.2;
-        ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke();
+        ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2 * p1); ctx.stroke();
       }
       const circleCount = st.step === 2 ? 1 : (st.step === 3 ? 3 : (st.step >= 4 ? 6 : 0));
+      const prevCount = st.step === 2 ? 0 : (st.step === 3 ? 1 : (st.step === 4 ? 3 : 6));
       for (let i = 0; i < circleCount; i++) {
         const [px, py] = hexPts[i];
+        const cp = i >= prevCount ? sp : 1;
         ctx.strokeStyle = st.step >= 6 ? P.sky : P.primaryBorder; ctx.lineWidth = 1.6;
-        ctx.beginPath(); ctx.arc(px, py, r, 0, Math.PI * 2); ctx.stroke();
+        ctx.beginPath(); ctx.arc(px, py, r, 0, Math.PI * 2 * cp); ctx.stroke();
       }
       if (st.step >= 2 && st.step < 5) {
         drawTriPoly(ctx, [[cx, cy], hexPts[0], hexPts[1]], 'rgba(225,29,72,0.18)', P.rose, 2.4);
       }
       if (st.step >= 5) {
-        ctx.save();
-        ctx.strokeStyle = P.roseDark; ctx.lineWidth = 2.6;
-        ctx.beginPath();
-        hexPts.forEach(([px, py], i) => i === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py));
-        ctx.closePath(); ctx.stroke();
-        ctx.restore();
+        const p5 = st.step === 5 ? sp : 1;
+        for (let i = 0; i < 6; i++) {
+          const ep = Math.max(0, Math.min(1, p5 * 6 - i));
+          if (ep > 0.01) {
+            const a = hexPts[i], b = hexPts[(i + 1) % 6];
+            Geom2D.drawAnimSeg(ctx, a[0], a[1], b[0], b[1], { color: P.roseDark, lw: 2.6 }, ep);
+          }
+        }
       }
       Geom2D.drawPoint(ctx, cx, cy, 'O', { color: P.ink, r: 4, dy: -12 });
       const lbls = ['A', 'B', 'D', 'F', 'E', 'C'];

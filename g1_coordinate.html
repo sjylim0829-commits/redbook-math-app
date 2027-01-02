@@ -3557,6 +3557,24 @@ async function sendRemoteHintToSelectedStudent() {
     return Number.isInteger(r) ? String(r) : String(r);
   }
 
+  function motionFollow(eng, key, target, durMs, ease, isPreview, dragRole) {
+    if (isPreview || !window.rbMotion) return target;
+    if (eng && typeof eng.isDirectDragging === 'function' && eng.isDirectDragging(dragRole)) {
+      window.rbMotion.snap(key, target);
+      return target;
+    }
+    return window.rbMotion.follow(key, target, durMs || 340, ease || 'outQuart', isPreview);
+  }
+
+  function motionSpring(eng, key, target, opts, isPreview, dragRole) {
+    if (isPreview || !window.rbMotion) return target;
+    if (eng && typeof eng.isDirectDragging === 'function' && eng.isDirectDragging(dragRole)) {
+      window.rbMotion.snap(key, target);
+      return target;
+    }
+    return window.rbMotion.spring(key, target, opts || { stiffness: 185, damping: 16 }, isPreview);
+  }
+
   // =========================================================================
   // Reusable 60fps Coordinate Plane & Graph Engine (CoordPlane)
   // =========================================================================
@@ -3823,7 +3841,14 @@ async function sendRemoteHintToSelectedStudent() {
           const cy = Math.max(pl.cfg.yMin, Math.min(pl.cfg.yMax, Number(ry.toFixed(4))));
           const disp = document.getElementById('coord-display');
           if (disp) disp.textContent = `클릭 좌표: (${fmtNum(cx)}, ${fmtNum(cy)})`;
-          onGridClick(cx, cy);
+          const res = onGridClick(cx, cy);
+          if (res !== false && window.rbMotion && window.rbMotion.drawSnapRing) {
+            window.rbMotion.drawSnapRing(
+              pl.toPx(cx), pl.toPy(cy),
+              o.snapColor || P.primary,
+              o.showSnapLabel === false ? '' : `(${fmtNum(cx)}, ${fmtNum(cy)})`
+            );
+          }
           if (typeof updatePlotStatusUI === 'function') updatePlotStatusUI(eng.currentCode);
         }
       });
@@ -3834,9 +3859,9 @@ async function sendRemoteHintToSelectedStudent() {
   // Bespoke Vector Illustration Primitives (Unit 4 Method B Art)
   // =========================================================================
   const VecArt = {
-    drawFerrisWheel(ctx, cx, cy, r, angleRad) {
+    drawFerrisWheel(ctx, cx, cy, r, angleRad, opts) {
       if (window.RB_GFX && RB_GFX.Art && RB_GFX.Art.drawFerrisWheel) {
-        RB_GFX.Art.drawFerrisWheel(ctx, cx, cy, r, angleRad);
+        RB_GFX.Art.drawFerrisWheel(ctx, cx, cy, r, angleRad, opts);
         return;
       }
       ctx.save();
@@ -3861,9 +3886,9 @@ async function sendRemoteHintToSelectedStudent() {
       ctx.restore();
     },
 
-    drawWaterBottle(ctx, cx, yBot, w, h, kind, pct) {
+    drawWaterBottle(ctx, cx, yBot, w, h, kind, pct, opts) {
       if (window.RB_GFX && RB_GFX.Art && RB_GFX.Art.drawGlassBottle) {
-        return RB_GFX.Art.drawGlassBottle(ctx, cx, yBot, w, h, kind, pct);
+        return RB_GFX.Art.drawGlassBottle(ctx, cx, yBot, w, h, kind, pct, opts);
       }
       return Math.max(0, Math.min(1, pct));
     },
@@ -3896,22 +3921,30 @@ async function sendRemoteHintToSelectedStudent() {
       ctx.restore();
     },
 
-    drawLever(ctx, cx, cy, span, leftRatio, leftLbl, rightLbl) {
+    drawLever(ctx, cx, cy, span, leftRatio, leftLbl, rightLbl, opts) {
+      const tilt = (opts && Number.isFinite(opts.tiltRad)) ? Math.max(-0.24, Math.min(0.24, opts.tiltRad)) : 0;
       ctx.save();
       const half = span / 2;
-      // Fulcrum triangle
+      // Fulcrum triangle (fixed base)
       ctx.fillStyle = P.emerald;
       ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx - 14, cy + 24); ctx.lineTo(cx + 14, cy + 24); ctx.closePath(); ctx.fill();
-      // Horizontal balanced plank
-      fillStrokeBox(ctx, cx - half, cy - 5, span, 9, 4, '#fcd34d', '#b45309', 1.4);
-      // Left weight box at cx - leftRatio * half
-      const lx = cx - leftRatio * (half - 18);
-      fillStrokeBox(ctx, lx - 22, cy - 31, 44, 26, 5, P.primarySoft, P.primary, 1.5);
-      drawStr(ctx, lx, cy - 18, leftLbl, 10.2, P.primaryDark, 'center', '800');
-      // Right weight box at cx + (half - 18)
-      const rx = cx + (half - 18);
-      fillStrokeBox(ctx, rx - 22, cy - 31, 44, 26, 5, P.emeraldSoft, P.emerald, 1.5);
-      drawStr(ctx, rx, cy - 18, rightLbl, 10.2, P.emeraldDark, 'center', '800');
+      // Rotating plank + weights with damped spring inertia around fulcrum pivot
+      ctx.save();
+      ctx.translate(cx, cy);
+      if (tilt) ctx.rotate(tilt);
+      fillStrokeBox(ctx, -half, -5, span, 9, 4, '#fcd34d', '#b45309', 1.4);
+      // Left weight box at -leftRatio * (half - 18)
+      const lx = -leftRatio * (half - 18);
+      fillStrokeBox(ctx, lx - 22, -31, 44, 26, 5, P.primarySoft, P.primary, 1.5);
+      drawStr(ctx, lx, -18, leftLbl, 10.2, P.primaryDark, 'center', '800');
+      // Right weight box at +(half - 18)
+      const rx = (half - 18);
+      fillStrokeBox(ctx, rx - 22, -31, 44, 26, 5, P.emeraldSoft, P.emerald, 1.5);
+      drawStr(ctx, rx, -18, rightLbl, 10.2, P.emeraldDark, 'center', '800');
+      ctx.restore();
+      // Pivot pin
+      ctx.fillStyle = '#ffffff'; ctx.strokeStyle = P.emeraldDark; ctx.lineWidth = 1.8;
+      ctx.beginPath(); ctx.arc(cx, cy, 3.2, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
       ctx.restore();
     }
   };
@@ -3930,9 +3963,21 @@ async function sendRemoteHintToSelectedStudent() {
     currentCode: '0-1',
     hitRegions: [],
     activeDrag: null,
+    _dragMoved: false,
+    _dragStart: null,
     resizeObserver: null,
     _bound: false,
     _rafPending: false,
+
+    isDirectDragging(role) {
+      if (!this.activeDrag) return false;
+      const hitRole = this.activeDrag.role;
+      const roleMatch = !role || hitRole === role || hitRole === role + '_rail';
+      if (!roleMatch) return false;
+      // Dragging a circular knob/vertex or after moving > 3px is direct drag (1:1 instant)
+      // Clicking a rail without moving lets follow/spring animate smoothly
+      return !!(this._dragMoved || this.activeDrag.shape === 'circle');
+    },
 
     registerModes(map) { Object.assign(MODES, map || {}); },
 
@@ -4001,6 +4046,8 @@ async function sendRemoteHintToSelectedStudent() {
       if (!hit) return;
       if (hit.draggable && hit.onDrag) {
         this.activeDrag = hit;
+        this._dragMoved = false;
+        this._dragStart = pt;
         try { this.canvas.setPointerCapture(e.pointerId); } catch (err) {}
         hit.onDrag(pt.x, pt.y);
         this.scheduleRender();
@@ -4014,6 +4061,10 @@ async function sendRemoteHintToSelectedStudent() {
       if (!this.canvas) return;
       const pt = this.toCanvasXY(e);
       if (this.activeDrag && this.activeDrag.onDrag) {
+        if (!this._dragMoved && this._dragStart) {
+          const dist = Math.hypot(pt.x - this._dragStart.x, pt.y - this._dragStart.y);
+          if (dist > 3) this._dragMoved = true;
+        }
         this.activeDrag.onDrag(pt.x, pt.y);
         this.scheduleRender();
         return;
@@ -4024,8 +4075,15 @@ async function sendRemoteHintToSelectedStudent() {
 
     onPointerUp(e) {
       if (this.activeDrag) {
+        const prev = this.activeDrag;
         this.activeDrag = null;
+        this._dragMoved = false;
+        this._dragStart = null;
         try { this.canvas.releasePointerCapture(e.pointerId); } catch (err) {}
+        if (typeof prev.onRelease === 'function') {
+          const pt = this.toCanvasXY(e);
+          prev.onRelease(pt.x, pt.y);
+        }
         this.scheduleRender();
       }
     },
@@ -4087,6 +4145,7 @@ async function sendRemoteHintToSelectedStudent() {
         fillStrokeBox(ctx, area.x, area.y, area.w, area.h, 10, P.surface, P.borderLight, 1.2);
         drawStr(ctx, w / 2, h / 2, `좌표평면 탐구 보드 (${modeName || this.currentCode})`, 13, P.muted, 'center', '700');
       }
+      if (window.rbMotion && window.rbMotion.drawBursts) window.rbMotion.drawBursts(ctx, false);
       ctx.restore();
     },
 
@@ -4123,6 +4182,7 @@ async function sendRemoteHintToSelectedStudent() {
       const fn = stepDef && stepDef.lab ? MODES[stepDef.lab.mode] : null;
       const mockEng = { width: w, height: h, currentCode: code, addHit() {} };
       if (typeof fn === 'function') fn(mockEng, ctx, area, savedState || {}, true);
+      if (window.rbMotion && window.rbMotion.drawBursts) window.rbMotion.drawBursts(ctx, true);
       ctx.restore();
     }
   };
@@ -4432,16 +4492,33 @@ async function sendRemoteHintToSelectedStudent() {
         : (st.px < 0 && st.py > 0) ? '제2사분면 (-, +)'
         : (st.px < 0 && st.py < 0) ? '제3사분면 (-, -)' : '제4사분면 (+, -)';
 
-      const ptPx = CoordPlane.plotPoint(ctx, pl, st.px, st.py, { color: P.rose, r: 7, guides: true, label: `P(${st.px}, ${st.py})`, dx: st.px > 2 ? -30 : 28, dy: st.py > 3 ? 18 : -18, pill: true });
+      const dispPx = motionFollow(eng, 'quad_px', st.px, 240, 'outQuart', isPreview, 'quad_p');
+      const dispPy = motionFollow(eng, 'quad_py', st.py, 240, 'outQuart', isPreview, 'quad_p');
+      const ptPx = CoordPlane.plotPoint(ctx, pl, dispPx, dispPy, { color: P.rose, r: 7, guides: true, label: `P(${st.px}, ${st.py})`, dx: st.px > 2 ? -30 : 28, dy: st.py > 3 ? 18 : -18, pill: true });
       dragVertex(ctx, ptPx.px, ptPx.py, 'P', P.rose, '#ffffff', 'quad_p', isPreview);
 
       if (!isPreview) {
         const updateP = (mx, my) => {
-          st.px = Math.max(-5, Math.min(5, Math.round(pl.fromPx(mx))));
-          st.py = Math.max(-5, Math.min(5, Math.round(pl.fromPy(my))));
+          const nx = Math.max(-5, Math.min(5, Math.round(pl.fromPx(mx))));
+          const ny = Math.max(-5, Math.min(5, Math.round(pl.fromPy(my))));
+          if (nx !== st.px || ny !== st.py) {
+            st.px = nx;
+            st.py = ny;
+            if (window.rbMotion && window.rbMotion.drawSnapRing) {
+              window.rbMotion.drawSnapRing(pl.toPx(nx), pl.toPy(ny), P.rose, `(${nx}, ${ny})`);
+            }
+          }
         };
         eng.addHit({ x: Math.max(0, pl.gx), y: Math.max(0, pl.gy), w: Math.min(eng.width - Math.max(0, pl.gx), pl.gw), h: Math.min(eng.height - Math.max(0, pl.gy), pl.gh), role: 'quad_plane', onClick: updateP });
-        eng.addHit({ shape: 'circle', cx: ptPx.px, cy: ptPx.py, r: 34, draggable: true, role: 'quad_p', onDrag: updateP });
+        eng.addHit({
+          shape: 'circle', cx: ptPx.px, cy: ptPx.py, r: 34, draggable: true, role: 'quad_p',
+          onDrag: updateP,
+          onRelease: () => {
+            if (window.rbMotion && window.rbMotion.drawSnapRing) {
+              window.rbMotion.drawSnapRing(pl.toPx(st.px), pl.toPy(st.py), P.rose, `P(${st.px}, ${st.py})`);
+            }
+          }
+        });
       }
 
       if (footH > 0) drawFooter(ctx, area, area.y + bodyH + 6, footH, P.roseSoft, P.roseBorder,
@@ -4593,9 +4670,20 @@ async function sendRemoteHintToSelectedStudent() {
       });
       CoordPlane.drawAxes(ctx, pl);
 
+      const dispA = motionFollow(eng, 'tri_a', st.a, 280, 'outQuart', isPreview, 'tri_a');
+      const dispB = motionFollow(eng, 'tri_b', st.b, 280, 'outQuart', isPreview, 'tri_b');
       const ax = st.a - 1, ay = st.a + 3;
       const bx = -st.b + 1, by = st.b + 3;
+      const dax = dispA - 1, day = dispA + 3;
+      const dbx = -dispB + 1, dby = dispB + 3;
       const onAxes = (ay === 0 && bx === 0);
+      if (!isPreview && window.rbMotion) {
+        if (onAxes && !st._wasOnAxes) {
+          window.rbMotion.burst(pl.toPx(ax), pl.toPy(ay), P.emerald, 'x축 위!', 440);
+          window.rbMotion.burst(pl.toPx(bx), pl.toPy(by), P.emerald, 'y축 위!', 440);
+        }
+        st._wasOnAxes = onAxes;
+      }
       // Shaded triangle OAB
       ctx.save();
       ctx.fillStyle = onAxes ? 'rgba(5, 150, 105, 0.22)' : 'rgba(37, 99, 235, 0.14)';
@@ -4603,13 +4691,13 @@ async function sendRemoteHintToSelectedStudent() {
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.moveTo(pl.toPx(0), pl.toPy(0));
-      ctx.lineTo(pl.toPx(ax), pl.toPy(ay));
-      ctx.lineTo(pl.toPx(bx), pl.toPy(by));
+      ctx.lineTo(pl.toPx(dax), pl.toPy(day));
+      ctx.lineTo(pl.toPx(dbx), pl.toPy(dby));
       ctx.closePath(); ctx.fill(); ctx.stroke();
       ctx.restore();
 
-      CoordPlane.plotPoint(ctx, pl, ax, ay, { color: ay === 0 ? P.emerald : P.rose, r: 6, label: `A(${ax},${ay})`, dx: -14, dy: -12 });
-      CoordPlane.plotPoint(ctx, pl, bx, by, { color: bx === 0 ? P.emerald : P.primary, r: 6, label: `B(${bx},${by})`, dx: 24, dy: -10 });
+      CoordPlane.plotPoint(ctx, pl, dax, day, { color: ay === 0 ? P.emerald : P.rose, r: 6, label: `A(${ax},${ay})`, dx: -14, dy: -12 });
+      CoordPlane.plotPoint(ctx, pl, dbx, dby, { color: bx === 0 ? P.emerald : P.primary, r: 6, label: `B(${bx},${by})`, dx: 24, dy: -10 });
 
       const y1 = area.y + stageH + (compact ? 14 : 22);
       const y2 = y1 + (compact ? 22 : 34);
@@ -4668,7 +4756,10 @@ async function sendRemoteHintToSelectedStudent() {
 
       CoordPlane.bindGridPlotter(eng, pl, (gx, gy) => {
         st.plotted = [{ x: gx, y: gy }];
-      }, { role: 'treasure_grid' }, isPreview);
+        if (isCase2 && gx === -2 && gy === -3 && window.rbMotion) {
+          window.rbMotion.burst(pl.toPx(gx), pl.toPy(gy), P.rose, '보물 발견!', 520);
+        }
+      }, { role: 'treasure_grid', snapColor: isCase2 ? P.emerald : P.primary }, isPreview);
 
       if (footH > 0) drawFooter(ctx, sub, sub.y + bodyH + 6, footH, isCase2 ? P.emeraldSoft : P.amberSoft, isCase2 ? P.emeraldBorder : P.amberBorder,
         isCase2 ? 'C의 x좌표(+1)와 D의 y좌표(-1)의 부호가 다릅니다! 이제 (-2, -3)을 클릭해 보물을 찾으세요.' : '경우 (i): C의 x좌표(+4)와 D의 y좌표(+1)의 부호가 같습니다. 다른 경우도 확인해 보세요!',
@@ -4835,11 +4926,11 @@ async function sendRemoteHintToSelectedStudent() {
           CoordPlane.plotPoint(ctx, pl, pt.x, pt.y, { color: P.primary, r: 5.8, guides: true, label: `(${pt.x},${pt.y})`, dx: 20, dy: -10, fontSize: 10 });
         });
         CoordPlane.bindGridPlotter(eng, pl, (gx, gy) => {
-          if (gx < 1 || gx > 6 || gy < 2 || gy > 16) return;
+          if (gx < 1 || gx > 6 || gy < 2 || gy > 16) return false;
           const idx = st.plotted.findIndex((p) => p.x === gx && p.y === gy);
           if (idx >= 0) st.plotted.splice(idx, 1);
           else st.plotted.push({ x: gx, y: gy });
-        }, { snapX: 1, snapY: 2, role: 'spring_grid' }, isPreview);
+        }, { snapX: 1, snapY: 2, role: 'spring_grid', snapColor: P.emerald }, isPreview);
         if (footH > 0) drawFooter(ctx, sub, sub.y + bodyH + 6, footH, P.emeraldSoft, P.emeraldBorder,
           '격자를 클릭해 추 1~6개에 대한 용수철 길이 점 6개를 모두 찍어 보세요! (다시 클릭하면 삭제)', P.emeraldDark, isPreview);
       }
@@ -4878,9 +4969,13 @@ async function sendRemoteHintToSelectedStudent() {
         st.userSegs.forEach((dir, idx) => {
           if (dir === 'up') curY = Math.min(4.5, curY + 2.5);
           else if (dir === 'down') curY = Math.max(1.2, curY - 1.8);
-          pts.push([idx + 2, curY]);
+          const animY = motionFollow(eng, 'temp_seg_' + idx, curY, 300, 'outQuart', isPreview);
+          pts.push([idx + 2, animY]);
         });
         CoordPlane.plotPolyline(ctx, pl, pts, { color: P.rose, lw: 3 });
+        pts.slice(2).forEach(([pxv, pyv]) => {
+          CoordPlane.plotPoint(ctx, pl, pxv, pyv, { color: P.rose, r: 4.5 });
+        });
         const dirLabels = { up: '↗ 상승', flat: '→ 일정', down: '↘ 하강' };
         const cycle = { flat: 'up', up: 'down', down: 'flat' };
         const gap = 8;
@@ -4889,7 +4984,14 @@ async function sendRemoteHintToSelectedStudent() {
         [0, 1, 2].forEach((idx) => {
           drawBtn(eng, ctx, sub.x + idx * (bw + gap), by, bw, btnH, `구간 ${['②', '③', '④'][idx]}: ${dirLabels[st.userSegs[idx]]}`, {
             active: st.userSegs[idx] !== 'flat', role: `seg_${idx}`,
-            onClick: () => { st.userSegs[idx] = cycle[st.userSegs[idx]]; }
+            onClick: () => {
+              st.userSegs[idx] = cycle[st.userSegs[idx]];
+              if (window.rbMotion) {
+                const vx = pl.toPx(idx + 2);
+                const vy = pl.toPy(pts[idx + 2][1]);
+                window.rbMotion.burst(vx, vy, P.rose, dirLabels[st.userSegs[idx]], 360);
+              }
+            }
           }, isPreview);
         });
         if (footH > 0) drawFooter(ctx, sub, sub.y + bodyH + 6, footH, P.amberSoft, P.amberBorder,
@@ -4910,8 +5012,20 @@ async function sendRemoteHintToSelectedStudent() {
       if (st.tabIdx === 0) {
         const wheelW = compact ? 86 : Math.min(182, Math.round(sub.w * 0.30));
         const stageH = bodyH - (compact ? 32 : 60);
+        if (!isPreview && window.rbMotion) {
+          if (st._lastT != null && Math.abs(st.t - st._lastT) > 1e-4) {
+            const kick = Math.max(-0.30, Math.min(0.30, (st.t - st._lastT) * 0.085));
+            window.rbMotion.kickWave('ferris_sway', kick, 2.2, 2.6);
+          }
+          st._lastT = st.t;
+        }
+        const dispT = motionSpring(eng, 'ferris_t', st.t, { stiffness: 155, damping: 16, mass: 1.05 }, isPreview, 'ferris_t');
         const hVal = 15 - 10 * Math.cos((Math.PI * st.t) / 5);
-        const ang = Math.PI / 2 - (Math.PI * st.t) / 5;
+        const dispH = 15 - 10 * Math.cos((Math.PI * dispT) / 5);
+        const ang = Math.PI / 2 - (Math.PI * dispT) / 5;
+        const waveSway = (!isPreview && window.rbMotion) ? window.rbMotion.wave('ferris_sway', isPreview) : 0;
+        const velSway = Math.max(-0.16, Math.min(0.16, (st.t - dispT) * 0.055));
+        const swayRad = Math.max(-0.34, Math.min(0.34, waveSway + velSway));
 
         // Editorial dot-grid stage card framing the gravity-vertical Ferris wheel
         drawStageBox(ctx, sub.x, sub.y, wheelW, stageH, { r: 14, bg: '#ffffff', dots: true });
@@ -4920,23 +5034,29 @@ async function sendRemoteHintToSelectedStudent() {
         }
         const wheelR = Math.min(stageH * 0.29, wheelW * 0.34);
         const wheelCy = sub.y + (compact ? stageH * 0.46 : stageH * 0.47);
-        VecArt.drawFerrisWheel(ctx, sub.x + wheelW / 2, wheelCy, wheelR, ang);
+        VecArt.drawFerrisWheel(ctx, sub.x + wheelW / 2, wheelCy, wheelR, ang, { swayRad });
 
         const pl = CoordPlane.create({ x: sub.x + wheelW + 8, y: sub.y, w: sub.w - wheelW - 8, h: stageH }, {
           xMin: 0, xMax: 20, yMin: 0, yMax: 28, xStep: 5, yStep: 5, xTickEvery: 5, yTickEvery: 5, xLabel: 'x(분)', yLabel: 'y(m)', padL: 34, padR: 18, padT: 20, padB: 24
         });
         CoordPlane.drawAxes(ctx, pl);
         CoordPlane.plotFn(ctx, pl, (x) => 15 - 10 * Math.cos((Math.PI * x) / 5), { color: P.rose, lw: 2.6 });
-        CoordPlane.plotPoint(ctx, pl, st.t, hVal, {
-          color: P.primary, r: 6.0, guides: true, label: `${fmtNum(hVal)} m`,
-          dx: st.t > 14 ? -14 : 14, dy: hVal > 20 ? 18 : -20, align: st.t > 14 ? 'right' : 'left', pill: true
+        CoordPlane.plotPoint(ctx, pl, dispT, dispH, {
+          color: P.primary, r: 6.0, guides: true, label: `${fmtNum(dispH)} m`,
+          dx: dispT > 14 ? -14 : 14, dy: dispH > 20 ? 18 : -20, align: dispT > 14 ? 'right' : 'left', pill: true
         });
 
         const ty = sub.y + bodyH - (compact ? 14 : 24);
         drawTrackHandle(eng, ctx, sub.x + 28, sub.x + sub.w - 28, ty, 0, 20, st.t, {
           step: 1, color: P.rose, ticks: [0, 5, 10, 15, 20], showTickLabels: !compact,
           leftLabel: '운행 시간 x (분)', rightLabel: `x=${st.t}분 → 높이 ${fmtNum(hVal)} m`, role: 'ferris_t',
-          onChange: (v) => { st.t = v; }
+          onChange: (v) => {
+            const dt = v - st.t;
+            st.t = v;
+            if (!isPreview && window.rbMotion && Math.abs(dt) > 1e-4) {
+              window.rbMotion.kickWave('ferris_sway', Math.max(-0.30, Math.min(0.30, dt * 0.085)), 2.2, 2.6);
+            }
+          }
         }, isPreview);
         if (footH > 0) drawFooter(ctx, sub, sub.y + bodyH + 6, footH, P.roseSoft, P.roseBorder,
           '시간을 움직여 A칸이 최고 높이에 오르고 다시 탑승 지점으로 돌아오는 주기를 확인하세요!', P.roseDark, isPreview);
@@ -4947,8 +5067,10 @@ async function sendRemoteHintToSelectedStudent() {
         });
         CoordPlane.drawAxes(ctx, pl);
         CoordPlane.plotPolyline(ctx, pl, [[0, 0], [10, 50], [40, 0]], { color: P.rose, lw: 2.8 });
+        const dispCarT = motionFollow(eng, 'car_t', st.carT, 300, 'outQuart', isPreview, 'car_t');
         const spd = st.carT <= 10 ? 5 * st.carT : Math.max(0, 50 - (50 / 30) * (st.carT - 10));
-        CoordPlane.plotPoint(ctx, pl, st.carT, spd, { color: P.primary, r: 6, guides: true, label: `(${st.carT}초, ${fmtNum(spd)})`, dx: 26, dy: -12 });
+        const dispSpd = dispCarT <= 10 ? 5 * dispCarT : Math.max(0, 50 - (50 / 30) * (dispCarT - 10));
+        CoordPlane.plotPoint(ctx, pl, dispCarT, dispSpd, { color: P.primary, r: 6, guides: true, label: `(${st.carT}초, ${fmtNum(spd)})`, dx: 26, dy: -12 });
 
         const ty = sub.y + bodyH - (compact ? 14 : 28);
         drawTrackHandle(eng, ctx, sub.x + 28, sub.x + sub.w - 28, ty, 0, 40, st.carT, {
@@ -5056,11 +5178,11 @@ async function sendRemoteHintToSelectedStudent() {
         CoordPlane.plotPoint(ctx, pl, pt.x, pt.y, { color: P.emerald, r: 6, guides: true, label: `(${pt.x},${pt.y})`, dx: 20, dy: -11, fontSize: 10.2 });
       });
       CoordPlane.bindGridPlotter(eng, pl, (gx, gy) => {
-        if (gx < 1 || gx > 5 || gy < 1 || gy > 8) return;
+        if (gx < 1 || gx > 5 || gy < 1 || gy > 8) return false;
         const idx = st.plotted.findIndex((p) => p.x === gx && p.y === gy);
         if (idx >= 0) st.plotted.splice(idx, 1);
         else st.plotted.push({ x: gx, y: gy });
-      }, { snapX: 1, snapY: 1, role: 'sprout_grid' }, isPreview);
+      }, { snapX: 1, snapY: 1, role: 'sprout_grid', snapColor: P.emerald }, isPreview);
 
       if (footH > 0) drawFooter(ctx, area, area.y + bodyH + 6, footH, P.emeraldSoft, P.emeraldBorder,
         '격자를 클릭해 5일 동안의 콩나물 길이 점 5개를 모두 찍어 보세요! (다시 클릭하면 삭제)', P.emeraldDark, isPreview);
@@ -5082,20 +5204,26 @@ async function sendRemoteHintToSelectedStudent() {
         }
         return 0;
       };
+      const dispT = motionFollow(eng, 'bal_t', st.t, 320, 'outQuart', isPreview, 'bal_t');
       const curH = evalY(st.t);
+      const dispH = evalY(dispT);
+      const bob = (!isPreview && window.rbMotion) ? window.rbMotion.wave('bal_bob', isPreview) : 0;
       const pl = CoordPlane.create({ x: area.x, y: area.y, w: area.w, h: stageH }, {
         xMin: 0, xMax: 50, yMin: 0, yMax: 350, xStep: 5, yStep: 50, xTickEvery: 10, yTickEvery: 50, xLabel: 'x(분)', yLabel: 'y(m)', padL: 38
       });
       CoordPlane.drawAxes(ctx, pl);
       CoordPlane.plotPolyline(ctx, pl, pts, { color: P.rose, lw: 2.8 });
-      const bPt = CoordPlane.plotPoint(ctx, pl, st.t, curH, { color: P.primary, r: 5.5, guides: true });
-      if (!compact) VecArt.drawHotAirBalloon(ctx, bPt.px, Math.max(pl.gy + 16, bPt.py - 18), 13);
+      const bPt = CoordPlane.plotPoint(ctx, pl, dispT, dispH, { color: P.primary, r: 5.5, guides: true });
+      if (!compact) VecArt.drawHotAirBalloon(ctx, bPt.px, Math.max(pl.gy + 16, bPt.py - 18 + bob), 13);
 
       const ty = area.y + bodyH - (compact ? 14 : 29);
       drawTrackHandle(eng, ctx, area.x + 28, area.x + area.w - 28, ty, 0, 45, st.t, {
         step: 5, color: P.rose, ticks: [0, 15, 25, 35, 45], showTickLabels: !compact,
         leftLabel: '비행 시간 x (분)', rightLabel: `${st.t}분 → 높이 ${fmtNum(curH)} m`, role: 'bal_t',
-        onChange: (v) => { st.t = v; }
+        onChange: (v) => {
+          if (v !== st.t && window.rbMotion) window.rbMotion.kickWave('bal_bob', 4.2, 2.0, 2.8);
+          st.t = v;
+        }
       }, isPreview);
 
       if (footH > 0) drawFooter(ctx, area, area.y + bodyH + 6, footH, P.primarySoft, P.primaryBorder,
@@ -5152,8 +5280,24 @@ async function sendRemoteHintToSelectedStudent() {
       const bH = Math.max(30, topH - 42);
       const yBot = area.y + topH - 24;
       const colW = (area.w - 24) / 3;
+      if (!isPreview && window.rbMotion) {
+        if (st._lastPct != null && Math.abs(st.pct - st._lastPct) > 1e-4) {
+          const dv = st.pct - st._lastPct;
+          ['A', 'B', 'C'].forEach((k, idx) => {
+            const amp = Math.max(-5.5, Math.min(5.5, dv * (12 + idx * 2)));
+            window.rbMotion.kickWave('u4_slosh_' + k, amp, 2.9 + idx * 0.18, 2.8);
+          });
+        }
+        st._lastPct = st.pct;
+      }
+      const dispPct = motionFollow(eng, 'bottle_pct', st.pct, 360, 'outQuart', isPreview, 'bottle_pct');
       ['A', 'B', 'C'].forEach((k, i) => {
-        VecArt.drawWaterBottle(ctx, area.x + 12 + (i + 0.5) * colW, yBot, bW, bH, k, st.pct);
+        const sloshAmp = (!isPreview && window.rbMotion) ? window.rbMotion.wave('u4_slosh_' + k, isPreview) : 0;
+        VecArt.drawWaterBottle(ctx, area.x + 12 + (i + 0.5) * colW, yBot, bW, bH, k, dispPct, {
+          isPreview,
+          sloshKey: 'u4_bottle_' + k,
+          sloshAmp
+        });
       });
 
       // 3 candidate mini graphs ① (kinked -> C), ② (straight -> A), ③ (curved steeper -> B)
@@ -5235,7 +5379,7 @@ async function sendRemoteHintToSelectedStudent() {
   engine._helpers = {
     P, FONT, rrect, fillStrokeBox, drawStageBox, drawStr, drawHaloStr,
     drawFooter, drawBtn, drawTabBar, dragVertex, drawTrackHandle, fmtNum,
-    CoordPlane, VecArt
+    motionFollow, motionSpring, CoordPlane, VecArt
   };
   window.CoordLabEngine = engine;
 })();
@@ -5253,7 +5397,7 @@ async function sendRemoteHintToSelectedStudent() {
   const {
     P, FONT, rrect, fillStrokeBox, drawStageBox, drawStr, drawHaloStr,
     drawFooter, drawBtn, drawTabBar, dragVertex, drawTrackHandle, fmtNum,
-    CoordPlane, VecArt
+    motionFollow, motionSpring, CoordPlane, VecArt
   } = engRoot._helpers;
 
   engRoot.registerModes({
@@ -5313,12 +5457,20 @@ async function sendRemoteHintToSelectedStudent() {
         });
         CoordPlane.drawAxes(ctx, pl);
         if (st.density === 2) {
-          CoordPlane.plotFn(ctx, pl, (x) => 2 * x, { color: P.rose, lw: 2.8 });
+          const lp = (!isPreview && window.rbMotion) ? window.rbMotion.enter('dir_dens_line', 'd2', 420, 'outCubic', isPreview) : 1;
+          const xSpan = 4 * lp;
+          CoordPlane.plotFn(ctx, pl, (x) => 2 * x, { xMin: -xSpan, xMax: xSpan, color: P.rose, lw: 2.8 });
         } else {
           const step = st.density === 0 ? 1 : 0.5;
-          for (let x = -2; x <= 2 + 1e-6; x += step) {
-            CoordPlane.plotPoint(ctx, pl, x, 2 * x, { color: P.rose, r: st.density === 0 ? 5.2 : 3.6 });
-          }
+          const xs = [];
+          for (let x = -2; x <= 2 + 1e-6; x += step) xs.push(x);
+          const tag = 'd' + st.density;
+          if (!isPreview && window.rbMotion) window.rbMotion.enter('dir_dens_pts', tag, Math.min(540, xs.length * 32 + 240), 'outQuart', isPreview);
+          xs.forEach((x, idx) => {
+            const sp = (!isPreview && window.rbMotion) ? window.rbMotion.staggerProg('dir_dens_pts', idx, xs.length, 28, 220, isPreview) : 1;
+            const rad = (st.density === 0 ? 5.2 : 3.6) * (0.35 + 0.65 * sp);
+            CoordPlane.plotPoint(ctx, pl, x, 2 * x, { color: P.rose, r: rad });
+          });
         }
         const bw = (sub.w - 12) / 3;
         const by = sub.y + bodyH - btnH;
@@ -5346,21 +5498,21 @@ async function sendRemoteHintToSelectedStudent() {
         CoordPlane.plotPoint(ctx, pl, 0, 0, { color: P.ink, r: 4.5 });
 
         if (st.p1 && st.p1.x !== 0) {
-          const m1 = st.p1.y / st.p1.x;
+          const m1 = motionFollow(eng, 'q3_m1', st.p1.y / st.p1.x, 300, 'outQuart', isPreview);
           CoordPlane.plotFn(ctx, pl, (x) => m1 * x, { color: P.primary, lw: 2.6 });
           CoordPlane.plotPoint(ctx, pl, st.p1.x, st.p1.y, { color: P.primary, r: 6, label: `(1)(${st.p1.x},${st.p1.y})`, dx: 24, dy: -12 });
         }
         if (st.p2 && st.p2.x !== 0) {
-          const m2 = st.p2.y / st.p2.x;
+          const m2 = motionFollow(eng, 'q3_m2', st.p2.y / st.p2.x, 300, 'outQuart', isPreview);
           CoordPlane.plotFn(ctx, pl, (x) => m2 * x, { color: P.rose, lw: 2.6 });
           CoordPlane.plotPoint(ctx, pl, st.p2.x, st.p2.y, { color: P.rose, r: 6, label: `(2)(${st.p2.x},${st.p2.y})`, dx: 24, dy: 13 });
         }
 
         CoordPlane.bindGridPlotter(eng, pl, (gx, gy) => {
-          if (gx === 0 && gy === 0) return;
+          if (gx === 0 && gy === 0) return false;
           if (st.lineSel === 0) st.p1 = { x: gx, y: gy };
           else st.p2 = { x: gx, y: gy };
-        }, { role: 'q3_grid' }, isPreview);
+        }, { role: 'q3_grid', snapColor: st.lineSel === 0 ? P.primary : P.rose }, isPreview);
 
         if (footH > 0) drawFooter(ctx, sub, sub.y + bodyH + 6, footH, P.primarySoft, P.primaryBorder,
           '원점 외에 직선이 지나는 정수 격자점 1개를 클릭하면 원점과 이어져 직선이 그려집니다!', P.primaryDark, isPreview);
@@ -5378,14 +5530,17 @@ async function sendRemoteHintToSelectedStudent() {
       const stageH = bodyH - (compact ? 32 : 52);
 
       const m = st.tabIdx === 0 ? 1.5 : -0.75;
+      const dispM = motionFollow(eng, 'q4_m', m, 360, 'outQuart', isPreview);
+      const dispX = motionFollow(eng, 'q4_x', st.x, 280, 'outQuart', isPreview, 'q4_x');
       const yv = m * st.x;
+      const dispY = dispM * dispX;
       const pl = CoordPlane.create({ x: sub.x, y: sub.y, w: sub.w, h: stageH }, {
         xMin: -5, xMax: 5, yMin: -5, yMax: 5, xStep: 1, yStep: 1, xTickEvery: 2, yTickEvery: 2, equalAspect: true
       });
       CoordPlane.drawAxes(ctx, pl);
-      CoordPlane.plotFn(ctx, pl, (x) => m * x, { color: st.tabIdx === 0 ? P.primary : P.rose, lw: 2.6 });
+      CoordPlane.plotFn(ctx, pl, (x) => dispM * x, { color: st.tabIdx === 0 ? P.primary : P.rose, lw: 2.6 });
       CoordPlane.plotPoint(ctx, pl, 0, 0, { color: P.ink, r: 4.5 });
-      CoordPlane.plotPoint(ctx, pl, st.x, yv, { color: P.emerald, r: 6.2, guides: true, label: `(${st.x}, ${fmtNum(yv)})`, dx: 24, dy: -12 });
+      CoordPlane.plotPoint(ctx, pl, dispX, dispY, { color: P.emerald, r: 6.2, guides: true, label: `(${st.x}, ${fmtNum(yv)})`, dx: 24, dy: -12 });
 
       const ty = sub.y + bodyH - (compact ? 14 : 28);
       drawTrackHandle(eng, ctx, sub.x + 28, sub.x + sub.w - 28, ty, -4, 4, st.x, {
@@ -5414,14 +5569,21 @@ async function sendRemoteHintToSelectedStudent() {
         });
         CoordPlane.drawAxes(ctx, pl);
         const effA = st.a === 0 ? 0.5 : st.a;
-        CoordPlane.plotFn(ctx, pl, (x) => effA * x, { color: effA > 0 ? P.rose : P.primary, lw: 2.8 });
-        CoordPlane.plotPoint(ctx, pl, 1, effA, { color: P.ink, r: 5.5, guides: true, label: `(1, ${fmtNum(effA)})`, dx: 24, dy: -11 });
+        const dispA = motionFollow(eng, 'dir_a', effA, 340, 'outQuart', isPreview, 'dir_a');
+        CoordPlane.plotFn(ctx, pl, (x) => dispA * x, { color: effA > 0 ? P.rose : P.primary, lw: 2.8 });
+        CoordPlane.plotPoint(ctx, pl, 1, dispA, { color: P.ink, r: 5.5, guides: true, label: `(1, ${fmtNum(effA)})`, dx: 24, dy: -11 });
 
         const ty = sub.y + bodyH - (compact ? 14 : 28);
         drawTrackHandle(eng, ctx, sub.x + 28, sub.x + sub.w - 28, ty, -3, 3, effA, {
           step: 0.5, color: effA > 0 ? P.rose : P.primary, ticks: [-3, -2, -1, 1, 2, 3], showTickLabels: !compact,
           leftLabel: '비례상수 a 조절', rightLabel: `a = ${fmtNum(effA)} (${effA > 0 ? '제1·3사분면' : '제2·4사분면'})`,
-          role: 'dir_a', onChange: (v) => { st.a = v === 0 ? 0.5 : v; }
+          role: 'dir_a', onChange: (v) => {
+            const nv = v === 0 ? 0.5 : v;
+            if (nv !== st.a && Number.isInteger(nv) && window.rbMotion && window.rbMotion.drawSnapRing) {
+              window.rbMotion.drawSnapRing(pl.toPx(1), pl.toPy(nv), nv > 0 ? P.rose : P.primary, `a=${nv}`);
+            }
+            st.a = nv;
+          }
         }, isPreview);
         if (footH > 0) drawFooter(ctx, sub, sub.y + bodyH + 6, footH, P.primarySoft, P.primaryBorder,
           'a > 0 이면 제1·3사분면(오른쪽 위), a < 0 이면 제2·4사분면(오른쪽 아래)을 지납니다!', P.primaryDark, isPreview);
@@ -5564,6 +5726,7 @@ async function sendRemoteHintToSelectedStudent() {
       const bodyH = Math.max(82, area.h - footH - (footH ? 6 : 0));
       const stageH = bodyH - (compact ? 32 : 52);
 
+      const dispAx = motionFollow(eng, 'aob_ax', st.ax, 300, 'outQuart', isPreview, 'aob_ax');
       const ab = 4 - st.ax;
       const triArea = 0.5 * ab * 10;
       const hit = triArea === 60;
@@ -5571,22 +5734,26 @@ async function sendRemoteHintToSelectedStudent() {
         xMin: -11, xMax: 7, yMin: -2, yMax: 12, xStep: 2, yStep: 2, xTickEvery: 5, yTickEvery: 5, padL: 34
       });
       CoordPlane.drawAxes(ctx, pl);
+      if (!isPreview && window.rbMotion) {
+        if (hit && !st._wasHit60) window.rbMotion.burst(pl.toPx(st.ax), pl.toPy(10), P.emerald, '넓이 60!', 480);
+        st._wasHit60 = hit;
+      }
 
       // Triangle OAB fill
       ctx.save();
       ctx.fillStyle = hit ? 'rgba(5, 150, 105, 0.24)' : 'rgba(37, 99, 235, 0.16)';
       ctx.beginPath();
       ctx.moveTo(pl.toPx(0), pl.toPy(0));
-      ctx.lineTo(pl.toPx(st.ax), pl.toPy(10));
+      ctx.lineTo(pl.toPx(dispAx), pl.toPy(10));
       ctx.lineTo(pl.toPx(4), pl.toPy(10));
       ctx.closePath(); ctx.fill();
       ctx.restore();
 
       CoordPlane.plotFn(ctx, pl, (x) => 2.5 * x, { color: P.primary, lw: 2.2 });
-      CoordPlane.plotFn(ctx, pl, (x) => (10 / st.ax) * x, { color: hit ? P.emerald : P.rose, lw: 2.4 });
+      CoordPlane.plotFn(ctx, pl, (x) => (10 / dispAx) * x, { color: hit ? P.emerald : P.rose, lw: 2.4 });
       CoordPlane.plotPoint(ctx, pl, 4, 10, { color: P.primary, r: 5.5, label: 'B', dx: 14, dy: -8 });
-      CoordPlane.plotPoint(ctx, pl, st.ax, 10, { color: hit ? P.emerald : P.rose, r: 6, label: `A(${st.ax}, 10)`, dx: -30, dy: -8 });
-      drawHaloStr(ctx, pl.toPx((st.ax + 4) / 2), pl.toPy(6), `넓이 = ${triArea}`, 11.4, hit ? P.emeraldDark : P.ink, 'center', '800');
+      CoordPlane.plotPoint(ctx, pl, dispAx, 10, { color: hit ? P.emerald : P.rose, r: 6, label: `A(${st.ax}, 10)`, dx: -30, dy: -8 });
+      drawHaloStr(ctx, pl.toPx((dispAx + 4) / 2), pl.toPy(6), `넓이 = ${triArea}`, 11.4, hit ? P.emeraldDark : P.ink, 'center', '800');
 
       const ty = area.y + bodyH - (compact ? 14 : 29);
       drawTrackHandle(eng, ctx, area.x + 28, area.x + area.w - 28, ty, -10, -2, st.ax, {
@@ -5609,9 +5776,20 @@ async function sendRemoteHintToSelectedStudent() {
       drawStageBox(ctx, area.x, area.y, area.w, bodyH, { r: 14, bg: '#ffffff', dots: true });
 
       const cx = area.x + area.w / 2;
+      if (!isPreview && window.rbMotion) {
+        if (st._lastLeverX != null && Math.abs(st.x - st._lastLeverX) > 1e-4) {
+          const kick = Math.max(-2.4, Math.min(2.4, (st.x - st._lastLeverX) * -0.38));
+          window.rbMotion.impulse('lever_tilt', kick, { base: 0, stiffness: 165, damping: 11.5, mass: 1 });
+        }
+        st._lastLeverX = st.x;
+      }
+      const dispX = motionSpring(eng, 'lever_x', st.x, { stiffness: 180, damping: 16, mass: 1 }, isPreview, 'lever_x');
+      const tiltRad = (!isPreview && window.rbMotion)
+        ? window.rbMotion.spring('lever_tilt', 0, { stiffness: 165, damping: 11.5, mass: 1 }, isPreview)
+        : 0;
       drawStr(ctx, cx, area.y + (compact ? 12 : 20), `지렛대 원리: 100 g × ${st.x} cm  =  y g × 20 cm`, compact ? 11 : 13.4, P.amberDark, 'center', '800', area.w - 20);
       const leverY = area.y + (compact ? 42 : bodyH * 0.5);
-      VecArt.drawLever(ctx, cx, leverY, Math.min(area.w - 36, 330), st.x / 20, '100 g', st.x === 4 ? '20 g' : 'y g');
+      VecArt.drawLever(ctx, cx, leverY, Math.min(area.w - 36, 330), dispX / 20, '100 g', st.x === 4 ? '20 g' : 'y g', { tiltRad });
       drawStr(ctx, cx - 50, leverY + (compact ? 14 : 20), `← ${st.x} cm`, 10.2, P.primaryDark, 'center', '800');
       drawStr(ctx, cx + 66, leverY + (compact ? 14 : 20), '20 cm →', 10.2, P.emeraldDark, 'center', '800');
 
@@ -5638,12 +5816,14 @@ async function sendRemoteHintToSelectedStudent() {
       const bodyH = Math.max(82, area.h - footH - (footH ? 8 : 0));
       drawStageBox(ctx, area.x, area.y, area.w, bodyH, { r: 14, bg: '#ffffff', dots: true });
 
+      const dispX = motionSpring(eng, 'inv_rect_x', st.x, { stiffness: 195, damping: 18 }, isPreview, 'inv_rect_x');
       const yv = 12 / st.x;
+      const dispY = 12 / Math.max(0.5, dispX);
       const cx = area.x + area.w / 2;
       const maxH = Math.max(30, bodyH - (compact ? 48 : 88));
       const unit = Math.min((area.w - 90) / 6.5, maxH / 12.5);
-      const rw = Math.max(24, st.x * unit * 1.4);
-      const rh = Math.max(18, yv * unit);
+      const rw = Math.max(24, dispX * unit * 1.4);
+      const rh = Math.max(18, dispY * unit);
       const rx0 = cx - rw / 2;
       const ry0 = area.y + (compact ? 14 : 26) + (maxH - rh) / 2;
       fillStrokeBox(ctx, rx0, ry0, rw, rh, 5, P.amberSoft, P.amberDark, 2);
@@ -5681,10 +5861,15 @@ async function sendRemoteHintToSelectedStudent() {
         });
         CoordPlane.drawAxes(ctx, pl);
         if (st.density === 2) {
-          CoordPlane.plotFn(ctx, pl, (x) => 6 / x, { color: P.rose, lw: 2.6, steps: 240 });
+          const hp = (!isPreview && window.rbMotion) ? window.rbMotion.enter('inv_dens_curve', 'id2', 420, 'outCubic', isPreview) : 1;
+          CoordPlane.plotFn(ctx, pl, (x) => 6 / x, { xMin: -6, xMax: -6 + 12 * hp, color: P.rose, lw: 2.6, steps: 240 });
         } else {
           const xs = st.density === 0 ? [-6, -3, -2, -1, 1, 2, 3, 6] : [-6, -5, -4, -3, -2.5, -2, -1.5, -1, 1, 1.5, 2, 2.5, 3, 4, 5, 6];
-          xs.forEach((xv) => CoordPlane.plotPoint(ctx, pl, xv, 6 / xv, { color: P.rose, r: st.density === 0 ? 5.2 : 3.6 }));
+          if (!isPreview && window.rbMotion) window.rbMotion.enter('inv_dens_pts', 'id' + st.density, Math.min(540, xs.length * 26 + 240), 'outQuart', isPreview);
+          xs.forEach((xv, idx) => {
+            const sp = (!isPreview && window.rbMotion) ? window.rbMotion.staggerProg('inv_dens_pts', idx, xs.length, 24, 210, isPreview) : 1;
+            CoordPlane.plotPoint(ctx, pl, xv, 6 / xv, { color: P.rose, r: (st.density === 0 ? 5.2 : 3.6) * (0.35 + 0.65 * sp) });
+          });
         }
         const bw = (sub.w - 12) / 3;
         const by = sub.y + bodyH - btnH;
@@ -5712,18 +5897,24 @@ async function sendRemoteHintToSelectedStudent() {
 
         const ok1 = st.pts1.filter((p) => p.x * p.y === 4).length >= 2;
         const ok2 = st.pts2.filter((p) => p.x * p.y === -4).length >= 2;
-        if (ok1) CoordPlane.plotFn(ctx, pl, (x) => 4 / x, { color: P.primary, lw: 2.5, steps: 220 });
-        if (ok2) CoordPlane.plotFn(ctx, pl, (x) => -4 / x, { color: P.rose, lw: 2.5, steps: 220 });
+        if (ok1) {
+          const p1 = (!isPreview && window.rbMotion) ? window.rbMotion.enter('inv_ok1', 'on', 420, 'outCubic', isPreview) : 1;
+          CoordPlane.plotFn(ctx, pl, (x) => 4 / x, { xMin: -5, xMax: -5 + 10 * p1, color: P.primary, lw: 2.5, steps: 220 });
+        }
+        if (ok2) {
+          const p2 = (!isPreview && window.rbMotion) ? window.rbMotion.enter('inv_ok2', 'on', 420, 'outCubic', isPreview) : 1;
+          CoordPlane.plotFn(ctx, pl, (x) => -4 / x, { xMin: -5, xMax: -5 + 10 * p2, color: P.rose, lw: 2.5, steps: 220 });
+        }
         st.pts1.forEach((p) => CoordPlane.plotPoint(ctx, pl, p.x, p.y, { color: P.primary, r: 5.5 }));
         st.pts2.forEach((p) => CoordPlane.plotPoint(ctx, pl, p.x, p.y, { color: P.rose, r: 5.5 }));
 
         CoordPlane.bindGridPlotter(eng, pl, (gx, gy) => {
-          if (gx === 0 || gy === 0) return;
+          if (gx === 0 || gy === 0) return false;
           const arr = st.curveSel === 0 ? st.pts1 : st.pts2;
           const idx = arr.findIndex((p) => p.x === gx && p.y === gy);
           if (idx >= 0) arr.splice(idx, 1);
           else arr.push({ x: gx, y: gy });
-        }, { role: 'inv_q3_grid' }, isPreview);
+        }, { role: 'inv_q3_grid', snapColor: st.curveSel === 0 ? P.primary : P.rose }, isPreview);
 
         if (footH > 0) drawFooter(ctx, sub, sub.y + bodyH + 6, footH, P.primarySoft, P.primaryBorder,
           '각 곡선 위의 정수 격자점(예: xy=4 또는 xy=-4)을 2개 이상 클릭하면 쌍곡선이 자동 연결됩니다!', P.primaryDark, isPreview);
@@ -5746,12 +5937,21 @@ async function sendRemoteHintToSelectedStudent() {
         });
         CoordPlane.drawAxes(ctx, pl);
         const effA = st.a === 0 ? 2 : st.a;
-        CoordPlane.plotFn(ctx, pl, (x) => effA / x, { color: effA > 0 ? P.rose : P.primary, lw: 2.6, steps: 220 });
+        const rawDispA = motionFollow(eng, 'inv_a', effA, 340, 'outQuart', isPreview, 'inv_a');
+        const dispA = Math.abs(rawDispA) < 0.35 ? (rawDispA >= 0 ? 0.35 : -0.35) : rawDispA;
+        CoordPlane.plotFn(ctx, pl, (x) => dispA / x, { color: effA > 0 ? P.rose : P.primary, lw: 2.6, steps: 220 });
         const ty = sub.y + bodyH - (compact ? 14 : 28);
         drawTrackHandle(eng, ctx, sub.x + 28, sub.x + sub.w - 28, ty, -8, 8, effA, {
           step: 2, color: effA > 0 ? P.rose : P.primary, ticks: [-8, -4, -2, 2, 4, 8], showTickLabels: !compact,
           leftLabel: '비례상수 a 조절', rightLabel: `a = ${effA} (${effA > 0 ? '제1·3사분면' : '제2·4사분면'})`,
-          role: 'inv_a', onChange: (v) => { st.a = v === 0 ? 2 : v; }
+          role: 'inv_a', onChange: (v) => {
+            const nv = v === 0 ? 2 : v;
+            if (nv !== st.a && window.rbMotion && window.rbMotion.drawSnapRing) {
+              const px = nv > 0 ? 2 : -2;
+              window.rbMotion.drawSnapRing(pl.toPx(px), pl.toPy(nv / px), nv > 0 ? P.rose : P.primary, `a=${nv}`);
+            }
+            st.a = nv;
+          }
         }, isPreview);
         if (footH > 0) drawFooter(ctx, sub, sub.y + bodyH + 6, footH, P.primarySoft, P.primaryBorder,
           'a의 부호에 따라 지나는 사분면이 달라지며, 절댓값이 클수록 원점에서 멀어집니다!', P.primaryDark, isPreview);
@@ -5905,12 +6105,14 @@ async function sendRemoteHintToSelectedStudent() {
       const bodyH = Math.max(82, area.h - footH - (footH ? 6 : 0));
       const stageH = bodyH - (compact ? 32 : 52);
 
+      const dispP = motionSpring(eng, 'boyle_p', st.p, { stiffness: 185, damping: 16 }, isPreview, 'boyle_p');
       const vol = 60 / st.p;
+      const dispVol = 60 / Math.max(0.5, dispP);
       const syrW = compact ? 48 : 68;
       // Syringe piston on left with clear breathing margin from y(mL) axis label
       const sx = area.x + 8, sy = area.y + 8, sh = stageH - 16, tubeW = syrW - 14;
       fillStrokeBox(ctx, sx, sy, tubeW, sh, 6, '#f1f5f9', '#475569', 1.6);
-      const gasH = (vol / 65) * (sh - 14);
+      const gasH = (dispVol / 65) * (sh - 14);
       fillStrokeBox(ctx, sx + 2, sy + sh - gasH - 2, tubeW - 4, gasH, 3, '#bae6fd', '#0284c7', 1.2);
       // Piston plunger
       fillStrokeBox(ctx, sx + 2, sy + sh - gasH - 10, tubeW - 4, 8, 2, '#334155', null);
@@ -5921,7 +6123,7 @@ async function sendRemoteHintToSelectedStudent() {
       });
       CoordPlane.drawAxes(ctx, pl);
       CoordPlane.plotFn(ctx, pl, (x) => 60 / x, { xMin: 0.9, xMax: 6.5, color: P.primary, lw: 2.6 });
-      CoordPlane.plotPoint(ctx, pl, st.p, vol, { color: P.rose, r: 6, guides: true, label: `(${fmtNum(st.p)}, ${fmtNum(vol)})`, dx: 26, dy: -12 });
+      CoordPlane.plotPoint(ctx, pl, dispP, dispVol, { color: P.rose, r: 6, guides: true, label: `(${fmtNum(st.p)}, ${fmtNum(vol)})`, dx: 26, dy: -12 });
 
       const ty = area.y + bodyH - (compact ? 14 : 29);
       drawTrackHandle(eng, ctx, area.x + 28, area.x + area.w - 28, ty, 1, 6, st.p, {
@@ -6216,7 +6418,8 @@ async function sendRemoteHintToSelectedStudent() {
         xMin: -5, xMax: 5, yMin: -5, yMax: 5, xStep: 1, yStep: 1, xTickEvery: 2, yTickEvery: 2, equalAspect: true, quadTint: true
       });
       CoordPlane.drawAxes(ctx, pl);
-      CoordPlane.plotFn(ctx, pl, gs[st.sel].fn, { color: P.rose, lw: 2.8, steps: 240 });
+      const gp = (!isPreview && window.rbMotion) ? window.rbMotion.enter('f07_curve', 'g' + st.sel, 360, 'outCubic', isPreview) : 1;
+      CoordPlane.plotFn(ctx, pl, gs[st.sel].fn, { xMin: -5, xMax: -5 + 10 * gp, color: P.rose, lw: 2.8, steps: 240 });
       drawHaloStr(ctx, pl.gx + pl.gw - 8, pl.gy + 14, `${gs[st.sel].k}. ${gs[st.sel].lbl}`, 12.2, P.roseDark, 'right', '800');
       if (footH > 0) drawFooter(ctx, sub, sub.y + bodyH + 6, footH, P.primarySoft, P.primaryBorder,
         'ㄱ~ㅂ 그래프가 제1·3사분면을 지나는지 제2·4사분면을 지나는지 확인해 모두 고르세요!', P.primaryDark, isPreview);
@@ -6230,15 +6433,16 @@ async function sendRemoteHintToSelectedStudent() {
       const bodyH = Math.max(82, area.h - footH - (footH ? 8 : 0));
       drawStageBox(ctx, area.x, area.y, area.w, bodyH, { r: 14, bg: '#ffffff', dots: true });
 
+      const dispX = motionSpring(eng, 'gear_x', st.x, { stiffness: 170, damping: 15 }, isPreview, 'gear_x');
       const yv = 200 / st.x;
       const cx = area.x + area.w / 2;
       const gy = area.y + (compact ? 38 : bodyH * 0.45);
       const rA = compact ? 22 : 40;
-      const rB = Math.max(compact ? 16 : 26, Math.min(compact ? 32 : 56, rA * (st.x / 20)));
+      const rB = Math.max(compact ? 16 : 26, Math.min(compact ? 32 : 56, rA * (dispX / 20)));
       const gapX = rA + rB + 3;
-      const rot = (st.x - 10) * 0.14;
+      const rot = (dispX - 10) * 0.14;
       VecArt.drawMeshedGear(ctx, cx - gapX * 0.46, gy, rA, 14, rot, P.primarySoft, P.primary);
-      VecArt.drawMeshedGear(ctx, cx + gapX * 0.54, gy, rB, Math.round(14 * (st.x / 20)), -rot * (20 / st.x), P.amberSoft, P.amberDark);
+      VecArt.drawMeshedGear(ctx, cx + gapX * 0.54, gy, rB, Math.round(14 * (st.x / 20)), -rot * (20 / Math.max(5, dispX)), P.amberSoft, P.amberDark);
 
       drawHaloStr(ctx, cx - gapX * 0.46, gy - 6, 'A', compact ? 9.4 : 11.4, P.primaryDark, 'center', '800');
       drawHaloStr(ctx, cx - gapX * 0.46, gy + 7, '20개', compact ? 8.6 : 10.2, P.primaryDark, 'center', '700');
@@ -6375,15 +6579,20 @@ async function sendRemoteHintToSelectedStudent() {
       const bodyH = Math.max(82, area.h - footH - (footH ? 6 : 0));
       const stageH = bodyH - (compact ? 32 : 52);
 
+      const dispA = motionFollow(eng, 'inter_a', st.a, 320, 'outQuart', isPreview, 'inter_a');
       const hit = st.a === 24;
       const pl = CoordPlane.create({ x: area.x, y: area.y, w: area.w, h: stageH }, {
         xMin: 0, xMax: 8, yMin: 0, yMax: 10, xStep: 2, yStep: 2, xTickEvery: 2, yTickEvery: 2
       });
       CoordPlane.drawAxes(ctx, pl);
+      if (!isPreview && window.rbMotion) {
+        if (hit && !st._wasInterHit) window.rbMotion.burst(pl.toPx(4), pl.toPy(6), P.emerald, '교점 A 일치!', 500);
+        st._wasInterHit = hit;
+      }
       CoordPlane.plotFn(ctx, pl, (x) => 1.5 * x, { xMin: 0, xMax: 6.8, color: P.primary, lw: 2.6 });
-      CoordPlane.plotFn(ctx, pl, (x) => st.a / x, { xMin: 1.5, xMax: 8, color: hit ? P.emerald : P.rose, lw: 2.6 });
+      CoordPlane.plotFn(ctx, pl, (x) => dispA / x, { xMin: 1.5, xMax: 8, color: hit ? P.emerald : P.rose, lw: 2.6 });
       CoordPlane.plotPoint(ctx, pl, 4, 6, { color: P.primary, r: 5.5, guides: true, label: 'A(4, ?)', dx: -26, dy: -12 });
-      CoordPlane.plotPoint(ctx, pl, 4, st.a / 4, { color: hit ? P.emerald : P.rose, r: 6 });
+      CoordPlane.plotPoint(ctx, pl, 4, dispA / 4, { color: hit ? P.emerald : P.rose, r: 6 });
 
       const ty = area.y + bodyH - (compact ? 14 : 29);
       drawTrackHandle(eng, ctx, area.x + 28, area.x + area.w - 28, ty, 12, 32, st.a, {

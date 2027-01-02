@@ -4067,6 +4067,7 @@ async function sendRemoteHintToSelectedStudent() {
     height: 520,
     dpr: 1,
     activeCode: '0-1',
+    currentCode: '0-1',
     hitRegions: [],
     dragTarget: null,
     activePointerId: null,
@@ -4074,6 +4075,16 @@ async function sendRemoteHintToSelectedStudent() {
     _resizeObserver: null,
     _lastSyncedCode: null,
     _hasLiveReadout: false,
+    _renderScheduled: false,
+
+    scheduleRender() {
+      if (this._renderScheduled) return;
+      this._renderScheduled = true;
+      requestAnimationFrame(() => {
+        this._renderScheduled = false;
+        this.render();
+      });
+    },
 
     ensureCanvas() {
       const container = document.getElementById('two-container');
@@ -4198,6 +4209,7 @@ async function sendRemoteHintToSelectedStudent() {
 
     mount(code) {
       this.activeCode = code;
+      this.currentCode = code;
       this.dragTarget = null;
       this._lastSyncedCode = null;
       this._hasLiveReadout = false;
@@ -4573,6 +4585,8 @@ async function sendRemoteHintToSelectedStudent() {
       else if (mode === 'ox_board_lab') this.drawOxBoardLab(ctx, area, lab, st, isPreview);
       else if (mode === 'minibook_food_lab') this.drawMinibookFoodLab(ctx, area, lab, st, isPreview);
       else this.drawNumberLineIneqLab(ctx, area, lab, st, isPreview);
+
+      if (window.rbMotion && window.rbMotion.drawBursts) window.rbMotion.drawBursts(ctx, isPreview);
     },
 
     // =========================================================================
@@ -4666,7 +4680,10 @@ async function sendRemoteHintToSelectedStudent() {
       const valToX = (v) => x1 + ((v - minV) / (maxV - minV)) * spanW;
 
       st.boundVal = clamp(st.boundVal != null ? st.boundVal : 0, minV, maxV);
-      const bx = valToX(st.boundVal);
+      const animBoundVal = (this.dragTarget || !window.rbMotion)
+        ? st.boundVal
+        : window.rbMotion.follow('g2_u3_boundVal', st.boundVal, 280, 'outQuart', isPreview);
+      const bx = valToX(animBoundVal);
       const rayH = compactStage ? 24 : 30;
       const rayCol = st.dirRight ? P.primary : P.sky;
       const rayDark = st.dirRight ? P.primaryDark : P.skyDark;
@@ -4675,7 +4692,7 @@ async function sendRemoteHintToSelectedStudent() {
       const rayHatch = st.dirRight ? 'rgba(37, 99, 235, 0.23)' : 'rgba(2, 132, 199, 0.23)';
 
       const targetEndX = st.dirRight ? (x2 + 6) : (x1 - 6);
-      const endX = window.rbMotion ? window.rbMotion.follow('g2_u3_rayEnd', targetEndX, 340, 'outBack', isPreview) : targetEndX;
+      const endX = window.rbMotion ? window.rbMotion.follow('g2_u3_rayEnd', targetEndX, 340, 'outQuart', isPreview) : targetEndX;
 
       // Translucent shaded solution interval + diagonal editorial hatch
       const shX = Math.min(bx, endX);
@@ -4734,23 +4751,25 @@ async function sendRemoteHintToSelectedStudent() {
         drawMathStr(ctx, tx, nlCenterY + 19, String(v), 11.2, isZero ? P.ink : P.muted, 'center', isZero ? '800' : '600');
       }
 
-      // Tactile open/filled endpoint circle with hover halo
+      // Tactile open/filled endpoint circle with hover halo & pop scale
+      const epPop = window.rbMotion ? window.rbMotion.prog('g2_u3_ep_pop', 1, isPreview) : 1;
+      const epScale = 0.78 + 0.22 * epPop;
       const hovBound = !isPreview && window.RB_GFX && window.RB_GFX.isHovered(this, 'nl_bound');
       const prsBound = !isPreview && window.RB_GFX && (window.RB_GFX.isPressed(this, 'nl_bound') || !!this.dragTarget);
       if (st.closed) {
         if (window.RB_GFX && window.RB_GFX.UI && window.RB_GFX.UI.drawDragHandle) {
           window.RB_GFX.UI.drawDragHandle(this, ctx, bx, nlCenterY, {
-            color: rayCol, r: 8.5, role: 'nl_bound'
+            color: rayCol, r: 8.5 * epScale, role: 'nl_bound'
           }, isPreview);
         } else {
           ctx.fillStyle = rayCol; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2.2;
-          ctx.beginPath(); ctx.arc(bx, nlCenterY, 8, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+          ctx.beginPath(); ctx.arc(bx, nlCenterY, 8 * epScale, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
         }
       } else {
         ctx.save();
         ctx.fillStyle = rayCol;
         ctx.globalAlpha = prsBound ? 0.24 : (hovBound ? 0.18 : 0.11);
-        ctx.beginPath(); ctx.arc(bx, nlCenterY, prsBound ? 16.5 : (hovBound ? 15 : 13), 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(bx, nlCenterY, (prsBound ? 16.5 : (hovBound ? 15 : 13)) * epScale, 0, Math.PI * 2); ctx.fill();
         ctx.globalAlpha = 1;
         ctx.shadowColor = 'rgba(15, 23, 42, 0.18)';
         ctx.shadowBlur = prsBound ? 8 : 5;
@@ -4758,7 +4777,7 @@ async function sendRemoteHintToSelectedStudent() {
         ctx.fillStyle = '#ffffff';
         ctx.strokeStyle = rayCol;
         ctx.lineWidth = 2.9;
-        ctx.beginPath(); ctx.arc(bx, nlCenterY, prsBound ? 8.8 : 8.2, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.beginPath(); ctx.arc(bx, nlCenterY, (prsBound ? 8.8 : 8.2) * epScale, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
         ctx.restore();
       }
 
@@ -4776,9 +4795,16 @@ async function sendRemoteHintToSelectedStudent() {
           x: x1 - 16, y: nlCenterY - rayH - 12, w: spanW + 32, h: rayH + 34,
           draggable: true, role: 'nl_bound', cx: bx, cy: nlCenterY,
           onDrag: (mx) => {
+            const prevV = st.boundVal;
             const r = clamp((mx - x1) / spanW, 0, 1);
             const raw = minV + r * (maxV - minV);
             st.boundVal = Number((Math.round(raw / snapStep) * snapStep).toFixed(2));
+            if (window.rbMotion) {
+              window.rbMotion.snap('g2_u3_boundVal', st.boundVal);
+              if (Math.abs(st.boundVal - prevV) > 1e-5 && Math.abs(st.boundVal - Math.round(st.boundVal)) < 1e-6) {
+                window.rbMotion.drawSnapRing(valToX(st.boundVal), nlCenterY, rayCol, '');
+              }
+            }
             const curOp = st.dirRight ? (st.closed ? '≥' : '>') : (st.closed ? '≤' : '<');
             this.setReadout(`수직선 경계 이동: ${varName} ${curOp} ${st.boundVal}`);
           }
@@ -4796,6 +4822,10 @@ async function sendRemoteHintToSelectedStudent() {
             active: st.closed, r: 9, size: 11.2, role: 'nl_toggle_closed',
             onClick: () => {
               st.closed = !st.closed;
+              if (window.rbMotion) {
+                window.rbMotion.trigger('g2_u3_ep_pop', 280, 'outBack');
+                window.rbMotion.burst(bx, nlCenterY, rayCol, st.closed ? '● 포함' : '○ 미포함', 420);
+              }
               this.setReadout(st.closed ? '● 색칠한 점 (경계값 포함)' : '○ 빈 점 (경계값 미포함)');
             }
           }, isPreview);
@@ -4806,6 +4836,10 @@ async function sendRemoteHintToSelectedStudent() {
             bg: P.skySoft, border: P.skyBorder, color: P.skyDark,
             onClick: () => {
               st.dirRight = !st.dirRight;
+              if (window.rbMotion) {
+                window.rbMotion.trigger('g2_u3_ep_pop', 320, 'outBack');
+                window.rbMotion.burst(bx, nlCenterY, P.rose, st.dirRight ? '방향 →' : '← 방향', 440);
+              }
               this.setReadout(st.dirRight ? '화살표 방향: 오른쪽 (크다)' : '화살표 방향: 왼쪽 (작다)');
             }
           }, isPreview);
@@ -4832,7 +4866,26 @@ async function sendRemoteHintToSelectedStudent() {
       ];
       let cy = this.drawTabChips(ctx, area.x, area.y, area.w, ops, st.selectedOp || 0, (idx) => {
         st.selectedOp = idx;
-        if (window.rbMotion) window.rbMotion.trigger('g2_u3_scale', 760, 'inOutCubic');
+        if (window.rbMotion) {
+          window.rbMotion.trigger('g2_u3_scale', 760, 'inOutCubic');
+          const opSel = ops[idx];
+          const x1E = area.x + 42, x2E = area.x + area.w - 42;
+          const v2x = (v) => x1E + ((v + 9) / 18) * (x2E - x1E);
+          const stHEst = Math.max(210, area.y + area.h - (area.y + 44) - 38);
+          const yTE = (area.y + 44) + Math.max(56, Math.round(stHEst * 0.25));
+          const yBE = (area.y + 44) + Math.max(138, Math.round(stHEst * 0.68));
+          if (opSel.neg) {
+            const ax0E = v2x(2), bx0E = v2x(4), ax1E = v2x(opSel.fn(2)), bx1E = v2x(opSel.fn(4));
+            const tC = (bx0E - ax0E) / Math.max(1, (bx0E - ax0E) + (ax1E - bx1E));
+            const ixE = ax0E + (ax1E - ax0E) * tC;
+            const iyE = yTE + (yBE - yTE) * tC;
+            window.rbMotion.drawSnapRing(ixE, iyE, P.rose, '음수 교차 · 반전!');
+            window.rbMotion.kickWave('g2_u3_flip_shake', 4.5, 5.5, 5.5);
+          } else {
+            const midYE = (yTE + yBE) / 2;
+            window.rbMotion.drawSnapRing(area.x + 76, midYE, P.emerald, '부등호 유지');
+          }
+        }
         this.setReadout(ops[idx].desc);
       }, isPreview);
 
@@ -4911,10 +4964,11 @@ async function sendRemoteHintToSelectedStudent() {
       // Smart non-overlapping placement for 3D-flipping inequality direction badge
       const midY = (yTop + yBot) / 2;
       const badgeX = (a1 + b1 >= 0) ? (area.x + 76) : (area.x + area.w - 76);
+      const shakeX = window.rbMotion ? window.rbMotion.wave('g2_u3_flip_shake', isPreview) : 0;
       if (window.rbMotion) {
         const flipP = curOp.neg ? clamp((p - 0.25) / 0.5, 0, 1) : 0;
         window.rbMotion.drawFlipToken(
-          ctx, badgeX, midY, 96, 32, flipP,
+          ctx, badgeX + shakeX, midY, 96, 32, flipP,
           { text: '부등호 < 유지', bg: P.emeraldSoft, border: P.emerald, color: P.emeraldDark },
           { text: '부등호 > 반전!', bg: P.roseSoft, border: P.rose, color: P.roseDark },
           { fontSize: 11.2, liftPx: 4 }
@@ -4961,18 +5015,50 @@ async function sendRemoteHintToSelectedStudent() {
 
       const btnW = Math.min(72, Math.floor((area.w - (cands.length - 1) * 7) / cands.length));
       const rowW = cands.length * btnW + (cands.length - 1) * 7;
+      const stageTopEst = cy + 42;
+      const capHEst = isPreview ? 22 : 30;
+      const stageHEst = Math.max(isPreview ? 135 : 195, area.y + area.h - stageTopEst - capHEst - 8);
+      const cxEst = area.x + area.w / 2;
+      const beamYEst = stageTopEst + stageHEst * 0.66;
+      const onPickCand = (v) => {
+        const oldLv = cur.lhsFn(st.testX), oldRv = cur.rhsFn(st.testX);
+        const oldDiff = oldRv - oldLv;
+        st.testX = v;
+        if (window.rbMotion) {
+          const nLv = cur.lhsFn(v), nRv = cur.rhsFn(v);
+          const nDiff = nRv - nLv;
+          const nTilt = clamp(nDiff / Math.max(6, Math.abs(nLv) + Math.abs(nRv) + 2), -1, 1) * 0.11;
+          const kickDir = nDiff > oldDiff ? 1 : (nDiff < oldDiff ? -1 : (nDiff >= 0 ? 1 : -1));
+          window.rbMotion.impulse('g2_u3_subst_tilt', kickDir * 0.48, {
+            base: nTilt, stiffness: 165, damping: 12, precision: 0.0005, velPrecision: 0.004
+          });
+          window.rbMotion.kickWave('g2_u3_pan_bob', 3.2, 4.8, 5.2);
+          let nTrue = false;
+          if (cur.op === '<') nTrue = nLv < nRv;
+          else if (cur.op === '<=' || cur.op === '≤') nTrue = nLv <= nRv;
+          else if (cur.op === '>') nTrue = nLv > nRv;
+          else if (cur.op === '>=' || cur.op === '≥') nTrue = nLv >= nRv;
+          else nTrue = Math.abs(nLv - nRv) < 1e-9;
+          if (Math.abs(nLv - nRv) < 1e-9) {
+            window.rbMotion.drawSnapRing(cxEst, beamYEst, P.emerald, '균형 =');
+          } else if (nTrue) {
+            window.rbMotion.drawSnapRing(cxEst, beamYEst - 58, P.emerald, '참 ✓');
+          }
+        }
+        this.setReadout(`x = ${v} 대입 실험`);
+      };
       let bx = area.x + (area.w - rowW) / 2;
       cands.forEach((v, ci) => {
         const sel = st.testX === v;
         if (window.RB_GFX && window.RB_GFX.UI && window.RB_GFX.UI.drawBtn) {
           window.RB_GFX.UI.drawBtn(this, ctx, bx, cy, btnW, 32, `x = ${v}`, {
             active: sel, r: 9, size: 11.4, role: `subst_cand_${ci}`,
-            onClick: () => { st.testX = v; this.setReadout(`x = ${v} 대입 실험`); }
+            onClick: () => onPickCand(v)
           }, isPreview);
         } else {
           fillStrokeBox(ctx, bx, cy, btnW, 32, 9, sel ? P.primary : '#ffffff', sel ? P.primaryDark : P.border, 1.3);
           drawMathStr(ctx, bx + btnW / 2, cy + 16, `x = ${v}`, 11.4, sel ? '#ffffff' : P.ink, 'center', '700');
-          if (!isPreview) this.addHit({ x: bx, y: cy, w: btnW, h: 32, onClick: () => { st.testX = v; } });
+          if (!isPreview) this.addHit({ x: bx, y: cy, w: btnW, h: 32, onClick: () => onPickCand(v) });
         }
         bx += btnW + 7;
       });
@@ -4990,10 +5076,13 @@ async function sendRemoteHintToSelectedStudent() {
       else if (cur.op === '>=' || cur.op === '≥') isTrue = lv >= rv;
       else isTrue = Math.abs(lv - rv) < 1e-9;
 
-      // Smooth editorial balance beam tilt reflecting lv vs rv
+      // True 2nd-order damped spring balance beam tilt with weight-drop impulse bounce
       const diff = rv - lv;
       const targetTilt = clamp(diff / Math.max(6, Math.abs(lv) + Math.abs(rv) + 2), -1, 1) * 0.11;
-      const tilt = window.rbMotion ? window.rbMotion.follow('g2_u3_subst_tilt', targetTilt, 360, 'outCubic', isPreview) : targetTilt;
+      const tilt = window.rbMotion
+        ? window.rbMotion.spring('g2_u3_subst_tilt', targetTilt, { stiffness: 165, damping: 12, mass: 1, precision: 0.0005, velPrecision: 0.004 }, isPreview)
+        : targetTilt;
+      const panBob = window.rbMotion ? window.rbMotion.wave('g2_u3_pan_bob', isPreview) : 0;
 
       const cx = area.x + area.w / 2;
       const beamY = cy + stageH * 0.66;
@@ -5050,8 +5139,8 @@ async function sendRemoteHintToSelectedStudent() {
         ctx.restore();
       };
 
-      drawPanCard(lEndX, lEndY, `좌변 (${cur.lhsLbl})`, String(Number(lv.toFixed(3))), P.primarySoft, P.primaryBorder, P.primaryDark);
-      drawPanCard(rEndX, rEndY, `우변 (${cur.rhsLbl})`, String(Number(rv.toFixed(3))), P.amberSoft, P.amberBorder, P.amberDark);
+      drawPanCard(lEndX, lEndY + panBob * 0.45, `좌변 (${cur.lhsLbl})`, String(Number(lv.toFixed(3))), P.primarySoft, P.primaryBorder, P.primaryDark);
+      drawPanCard(rEndX, rEndY - panBob * 0.45, `우변 (${cur.rhsLbl})`, String(Number(rv.toFixed(3))), P.amberSoft, P.amberBorder, P.amberDark);
 
       // Center comparison emblem badge
       const cmpSym = lv < rv ? '<' : (lv > rv ? '>' : '=');
@@ -5141,7 +5230,10 @@ async function sendRemoteHintToSelectedStudent() {
           size: 9.8, color: P.roseDark, bg: P.roseSoft, border: P.roseBorder, padX: 8, h: 20, shadow: false
         });
 
-        const carX = r1 + ((st.val - cur.min) / (cur.max - cur.min)) * rSpan;
+        const animCarVal = (this.dragTarget || !window.rbMotion)
+          ? st.val
+          : window.rbMotion.follow('g2_u3_car_val', st.val, 280, 'outQuart', isPreview);
+        const carX = r1 + ((animCarVal - cur.min) / (cur.max - cur.min)) * rSpan;
         IneqVecArt.drawMiniCar(ctx, carX, roadY - 2, ok ? P.primary : P.rose);
         if (Math.abs(carX - limX) > 62) {
           drawDragPill(ctx, clamp(carX, r1 + 36, r2 - 36), roadY - 26, '⇄ 끌기', { color: P.primary, size: 9.6, h: 20 });
@@ -5152,9 +5244,16 @@ async function sendRemoteHintToSelectedStudent() {
             x: r1 - 10, y: roadY - 26, w: rSpan + 20, h: 48,
             draggable: true, role: 'traffic_car', cx: carX, cy: roadY,
             onDrag: (mx) => {
+              const prevV = st.val;
               const r = clamp((mx - r1) / rSpan, 0, 1);
               const raw = cur.min + r * (cur.max - cur.min);
               st.val = Number((Math.round(raw / cur.step) * cur.step).toFixed(2));
+              if (window.rbMotion) {
+                window.rbMotion.snap('g2_u3_car_val', st.val);
+                if (Math.abs(st.val - cur.limit) < 1e-5 && Math.abs(prevV - cur.limit) > 1e-5) {
+                  window.rbMotion.drawSnapRing(limX, roadY, P.rose, `기준 ${cur.limit}`);
+                }
+              }
               this.setReadout(`차량 주행 테스트: x = ${st.val} ${cur.unit}`);
             }
           });
@@ -5211,10 +5310,13 @@ async function sendRemoteHintToSelectedStudent() {
         ctx.strokeStyle = 'rgba(148, 163, 184, 0.55)'; ctx.lineWidth = 1.4;
         ctx.beginPath(); ctx.moveTo(area.x + 18, baseLineY); ctx.lineTo(area.x + area.w - 18, baseLineY); ctx.stroke();
 
+        const animScore = (this.dragTarget || !window.rbMotion)
+          ? xScore
+          : window.rbMotion.spring('g2_u3_bowl_score', xScore, { stiffness: 200, damping: 18, precision: 0.05, velPrecision: 0.2 }, isPreview);
         scores.forEach((p, idx) => {
           const bx = area.x + 28 + idx * (bw + gapX);
-          const bh = Math.round((p.s / 165) * maxH);
           const isJiu = idx === 3;
+          const bh = Math.round(((isJiu ? animScore : p.s) / 165) * maxH);
           const barG = ctx.createLinearGradient(bx, baseLineY - bh, bx, baseLineY);
           if (isJiu) {
             barG.addColorStop(0, '#3b82f6'); barG.addColorStop(1, '#1d4ed8');
@@ -5243,9 +5345,14 @@ async function sendRemoteHintToSelectedStudent() {
                 x: bx - 12, y: cy + 12, w: bw + 24, h: baseLineY - cy - 6,
                 draggable: true, role: 'bowling_bar', cx: bx + bw / 2, cy: topY,
                 onDrag: (mx, my) => {
+                  const prevV = st.val;
                   const hDrag = Math.max(0, baseLineY - my);
                   const rawScore = Math.round((hDrag / maxH) * 165);
                   st.val = clamp(rawScore, 90, 140);
+                  if (window.rbMotion) {
+                    window.rbMotion.snap('g2_u3_bowl_score', st.val);
+                    if (st.val === 112 && prevV !== 112) window.rbMotion.drawSnapRing(bx + bw / 2, baseLineY - bh, P.emerald, '평균 120점!');
+                  }
                   this.setReadout(`지우 점수 막대 드래그: x = ${st.val}점 (평균 ${((368 + st.val) / 4).toFixed(2)}점)`);
                 }
               });
@@ -5281,7 +5388,10 @@ async function sendRemoteHintToSelectedStudent() {
 
         const scale = Math.min(27, (area.w - 120) / 14);
         const topW = 9 * scale;
-        const botW = xBase * scale;
+        const animXBase = (this.dragTarget || !window.rbMotion)
+          ? xBase
+          : window.rbMotion.spring('g2_u3_trap_x', xBase, { stiffness: 200, damping: 18, precision: 0.01, velPrecision: 0.05 }, isPreview);
+        const botW = animXBase * scale;
         const hPx = Math.min(185, Math.max(96, stageH - 96));
         const cx = area.x + area.w / 2;
         const yTop = cy + Math.max(36, Math.round((stageH - hPx) / 2));
@@ -5337,9 +5447,16 @@ async function sendRemoteHintToSelectedStudent() {
             x: cx, y: yBot - 24, w: area.w / 2, h: 48,
             draggable: true, role: 'trap_vertex', cx: vx, cy: vy,
             onDrag: (mx) => {
+              const prevV = st.val;
               const halfPx = Math.max(0.5 * scale, mx - cx);
               const rawX = (halfPx * 2) / scale;
               st.val = clamp(Math.round(rawX * 2) / 2, 1, 13);
+              if (window.rbMotion) {
+                window.rbMotion.snap('g2_u3_trap_x', st.val);
+                if (Math.abs(st.val - 5) < 1e-5 && Math.abs(prevV - 5) > 1e-5) {
+                  window.rbMotion.drawSnapRing(cx + (st.val * scale) / 2, yBot, P.emerald, '70 cm²!');
+                }
+              }
               this.setReadout(`아랫변 직접 드래그: x = ${st.val} cm (넓이 ${0.5 * (9 + st.val) * 10} cm²)`);
             }
           });
@@ -5411,8 +5528,12 @@ async function sendRemoteHintToSelectedStudent() {
       drawStageCard(ctx, area.x, cy, area.w, stageH, { dots: true, r: 14 });
 
       const xv = st.val;
+      const animXv = (this.dragTarget || !window.rbMotion)
+        ? xv
+        : window.rbMotion.spring('g2_u3_rw_x', xv, { stiffness: 210, damping: 19, precision: 0.01, velPrecision: 0.05 }, isPreview);
       const lhsVal = typeof lab.lhsFn === 'function' ? lab.lhsFn(xv) : xv;
       const rhsVal = typeof lab.rhsFn === 'function' ? lab.rhsFn(xv) : (lab.limitVal || 10);
+      const animLhsVal = typeof lab.lhsFn === 'function' ? lab.lhsFn(animXv) : animXv;
       const maxBar = Math.max(Math.abs(lhsVal), Math.abs(rhsVal), 1) * 1.18;
       const barX = area.x + 22;
       const barMaxW = Math.max(120, area.w - 150);
@@ -5420,11 +5541,11 @@ async function sendRemoteHintToSelectedStudent() {
       const row1Y = cy + Math.max(24, Math.round(stageH * 0.20));
       const row2Y = cy + Math.max(96, Math.round(stageH * 0.62));
 
-      const drawHorizBar = (yy, title, valNum, colTop, colBot, isDraggable) => {
+      const drawHorizBar = (yy, title, valNum, animValNum, colTop, colBot, isDraggable) => {
         drawMathStr(ctx, barX, yy, title, 11.8, P.ink, 'left', '700', { maxW: area.w - 60 });
         // Clean editorial background track
         fillStrokeBox(ctx, barX, yy + 14, barMaxW, 28, 9, '#f1f5f9', P.borderLight, 1);
-        const bw = Math.max(18, Math.round((Math.max(0, valNum) / maxBar) * barMaxW));
+        const bw = Math.max(18, Math.round((Math.max(0, animValNum) / maxBar) * barMaxW));
         const bg = ctx.createLinearGradient(barX, yy + 14, barX + bw, yy + 42);
         bg.addColorStop(0, colTop); bg.addColorStop(1, colBot);
         fillStrokeBox(ctx, barX, yy + 14, bw, 28, 9, bg, null, 0);
@@ -5442,9 +5563,18 @@ async function sendRemoteHintToSelectedStudent() {
               x: barX - 8, y: yy + 8, w: barMaxW + 26, h: 40,
               draggable: true, role: 'rw_bar_drag', cx: hx, cy: hy,
               onDrag: (mx) => {
+                const prevV = st.val;
                 const r = clamp((mx - barX) / barMaxW, 0, 1);
                 const raw = min + r * (max - min);
                 st.val = Number(clamp(Math.round(raw / step) * step, min, max).toFixed(4));
+                if (window.rbMotion) {
+                  window.rbMotion.snap('g2_u3_rw_x', st.val);
+                  const nL = typeof lab.lhsFn === 'function' ? lab.lhsFn(st.val) : st.val;
+                  const nR = typeof lab.rhsFn === 'function' ? lab.rhsFn(st.val) : (lab.limitVal || 10);
+                  if (Math.abs(nL - nR) < 1e-6 && Math.abs(st.val - prevV) > 1e-5) {
+                    window.rbMotion.drawSnapRing(hx, hy, P.emerald, '경계 일치!');
+                  }
+                }
                 this.setReadout(`${lab.paramLabel || 'x'} = ${st.val}${unit}`);
               }
             });
@@ -5460,8 +5590,8 @@ async function sendRemoteHintToSelectedStudent() {
         });
       };
 
-      drawHorizBar(row1Y, lab.lhsTitle || '좌변의 값', lhsVal, '#3b82f6', '#2563eb', true);
-      drawHorizBar(row2Y, lab.rhsTitle || '기준값 (우변)', rhsVal, '#f59e0b', '#d97706', false);
+      drawHorizBar(row1Y, lab.lhsTitle || '좌변의 값', lhsVal, animLhsVal, '#3b82f6', '#2563eb', true);
+      drawHorizBar(row2Y, lab.rhsTitle || '기준값 (우변)', rhsVal, rhsVal, '#f59e0b', '#d97706', false);
 
       // Subtle comparison indicator pill between the two bars
       const cmpSym = lhsVal < rhsVal ? '<' : (lhsVal > rhsVal ? '>' : '=');
@@ -5635,7 +5765,16 @@ async function sendRemoteHintToSelectedStudent() {
           });
           drawMathStr(ctx, cx + cw / 2, area.y + 82, c.expr, 13.4, P.ink, 'center', '800', { maxW: cw - 16 });
           if (!isPreview) {
-            this.addHit({ x: cx, y: area.y + 20, w: cw, h: 92, role, onClick: () => { st.selectedIdx = idx; this.setReadout(`카드 ${c.tag}에 x=5, y=3 대입 점검`); } });
+            this.addHit({
+              x: cx, y: area.y + 20, w: cw, h: 92, role,
+              onClick: () => {
+                st.selectedIdx = idx;
+                if (window.rbMotion && c.lhsFn(5, 3) === c.rhs) {
+                  window.rbMotion.drawSnapRing(cx + cw / 2, area.y + 66, P.emerald, '등식 성립!');
+                }
+                this.setReadout(`카드 ${c.tag}에 x=5, y=3 대입 점검`);
+              }
+            });
           }
         });
 
@@ -5683,16 +5822,35 @@ async function sendRemoteHintToSelectedStudent() {
         cy += 68;
       }
 
-      // Dual Slim Editorial Steppers for (x, y)
+      // Dual Slim Editorial Steppers for (x, y) with magnetic simultaneous-solution intersection lock
+      const eq1 = lab.eq1 || { label: '방정식 ㉠:  x + y = 7', lhsFn: (x, y) => x + y, rhs: 7 };
+      const eq2 = lab.eq2 || null;
+      const stageTopEst = cy + 42;
+      const notifySolLock = (nx, ny) => {
+        if (!window.rbMotion) return;
+        const nOk1 = Math.abs(eq1.lhsFn(nx, ny) - eq1.rhs) < 1e-9;
+        const nOk2 = eq2 ? (Math.abs(eq2.lhsFn(nx, ny) - eq2.rhs) < 1e-9) : false;
+        if (eq2 && nOk1 && nOk2) {
+          window.rbMotion.drawSnapRing(area.x + area.w / 2, stageTopEst + 26, P.emerald, `연립 해 (${nx}, ${ny}) 일치!`);
+        } else if (nOk1) {
+          window.rbMotion.drawSnapRing(area.x + area.w - 52, stageTopEst + 88, P.emerald, '㉠ 참 ✓');
+        } else if (nOk2) {
+          window.rbMotion.drawSnapRing(area.x + area.w - 52, stageTopEst + 162, P.emerald, '㉡ 참 ✓');
+        }
+      };
       const halfW = (area.w - 8) / 2;
-      this.drawStepperChip(ctx, area.x, cy, halfW, '순서쌍 x 값', st.testX, minX, maxX, 1, (v) => { st.testX = v; }, isPreview);
-      cy = this.drawStepperChip(ctx, area.x + halfW + 8, cy, halfW, '순서쌍 y 값', st.testY, minY, maxY, 1, (v) => { st.testY = v; }, isPreview);
+      this.drawStepperChip(ctx, area.x, cy, halfW, '순서쌍 x 값', st.testX, minX, maxX, 1, (v) => {
+        st.testX = v;
+        notifySolLock(st.testX, st.testY);
+      }, isPreview);
+      cy = this.drawStepperChip(ctx, area.x + halfW + 8, cy, halfW, '순서쌍 y 값', st.testY, minY, maxY, 1, (v) => {
+        st.testY = v;
+        notifySolLock(st.testX, st.testY);
+      }, isPreview);
 
       const stageH = Math.max(isPreview ? 135 : 195, area.y + area.h - cy - capH - 8);
       drawStageCard(ctx, area.x, cy, area.w, stageH, { dots: true, r: 14 });
 
-      const eq1 = lab.eq1 || { label: '방정식 ㉠:  x + y = 7', lhsFn: (x, y) => x + y, rhs: 7 };
-      const eq2 = lab.eq2 || null;
       const x = st.testX, y = st.testY;
       const v1 = eq1.lhsFn(x, y);
       const ok1 = Math.abs(v1 - eq1.rhs) < 1e-9;
@@ -5835,7 +5993,6 @@ async function sendRemoteHintToSelectedStudent() {
             }, isPreview);
         }
 
-        if (window.rbMotion) window.rbMotion.drawBursts(ctx, isPreview);
         drawSlimCaption(ctx, area, area.y + stageH + 8, capH, {
           text: sub ? 'y 자리에 5x를 대입하여 미지수 x 하나만 남은 일차방정식을 만들었습니다.' : '큰 병 y를 클릭하거나 아래 버튼으로 대입법의 원리를 체험해 보세요.',
           accent: sub ? P.emerald : P.violet
@@ -5974,8 +6131,6 @@ async function sendRemoteHintToSelectedStudent() {
         13.6, eliminated ? P.emeraldDark : P.primaryDark, 'center', '800', { maxW: area.w - 56 });
       ctx.restore();
 
-      if (window.rbMotion) window.rbMotion.drawBursts(ctx, isPreview);
-
       drawSlimCaption(ctx, area, cy + stageH + 8, capH, {
         text: eliminated
           ? '미지수 하나가 상하 연산으로 0이 되어 깔끔하게 소거되었습니다!'
@@ -5997,6 +6152,9 @@ async function sendRemoteHintToSelectedStudent() {
         if (st.valX == null || st.valX < 10 || st.valX > 90) st.valX = 50;
         let cy = this.drawStepperChip(ctx, area.x, area.y, area.w, '닭 x마리 (합계 100마리 → 토끼 100−x)', st.valX, 10, 90, 2, (v) => {
           st.valX = v;
+          if (window.rbMotion && v === 64) {
+            window.rbMotion.drawSnapRing(area.x + area.w / 2, area.y + area.h * 0.65, P.emerald, '목표 다리 일치!');
+          }
         }, isPreview, '마리');
 
         const stageH = Math.max(isPreview ? 160 : 220, area.y + area.h - cy - capH - 8);
@@ -6043,7 +6201,10 @@ async function sendRemoteHintToSelectedStudent() {
             half ? '원래 다리 수(272개)로 내려놓기' : '『이수신편』 다리 절반 들기(136개) 체험', {
               active: true, r: 9.5, size: 11.4, role: 'btn_half_legs',
               bg: half ? P.emerald : P.primary, border: half ? P.emeraldDark : P.primaryHover,
-              onClick: () => { st.halfLegs = !st.halfLegs; }
+              onClick: () => {
+                st.halfLegs = !st.halfLegs;
+                if (window.rbMotion) window.rbMotion.burst(area.x + area.w / 2, pillY, st.halfLegs ? P.emerald : P.amber, st.halfLegs ? '다리 절반!' : '원래대로', 400);
+              }
             }, isPreview);
         }
 
@@ -6064,6 +6225,9 @@ async function sendRemoteHintToSelectedStudent() {
         drawStageCard(ctx, area.x, cy, area.w, stageH, { dots: true, r: 14 });
 
         const y = 20 - x;
+        const animX = (this.dragTarget || !window.rbMotion)
+          ? x
+          : window.rbMotion.follow('g2_u3_coin_x', x, 300, 'outQuart', isPreview);
         const sujinPos = x, dabinPos = -2 * y, dist = sujinPos - dabinPos;
         const x1 = area.x + 38, x2 = area.x + area.w - 38;
         const ny = cy + Math.round(stageH * 0.56);
@@ -6078,7 +6242,7 @@ async function sendRemoteHintToSelectedStudent() {
           drawMathStr(ctx, tx, ny + 18, String(v), 11, isZero ? P.ink : P.muted, 'center', isZero ? '800' : '600');
         }
 
-        const dx = valToX(dabinPos), sx = valToX(sujinPos);
+        const dx = valToX(-2 * (20 - animX)), sx = valToX(animX);
         const distCol = dist === 32 ? P.emerald : P.primary;
         // Distance bracket above avatars
         const brY = ny - 52;
@@ -6116,8 +6280,15 @@ async function sendRemoteHintToSelectedStudent() {
             x: xZero - 18, y: ny - 44, w: (xTwenty - xZero) + 36, h: 64,
             draggable: true, role: 'sujin_token', cx: sx, cy: ny - 20,
             onDrag: (mx) => {
+              const prevX = st.valX;
               const r = clamp((mx - xZero) / (xTwenty - xZero), 0, 1);
               st.valX = Math.round(r * 20);
+              if (window.rbMotion) {
+                window.rbMotion.snap('g2_u3_coin_x', st.valX);
+                if ((40 - st.valX) === 32 && prevX !== st.valX) {
+                  window.rbMotion.drawSnapRing((dx + sx) / 2, brY - 16, P.emerald, '거리 32 일치!');
+                }
+              }
               this.setReadout(`수진 말 드래그: 앞면 ${st.valX}회, 뒷면 ${20 - st.valX}회 → 거리 ${40 - st.valX}`);
             }
           });

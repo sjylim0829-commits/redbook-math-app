@@ -3616,12 +3616,23 @@ async function sendRemoteHintToSelectedStudent() {
     height: 520,
     dpr: 1,
     activeCode: '0-1',
+    currentCode: '0-1',
     hitRegions: [],
     dragTarget: null,
     activePointerId: null,
     rafId: null,
     resizeBound: false,
     _resizeObserver: null,
+    _renderScheduled: false,
+
+    scheduleRender() {
+      if (this._renderScheduled) return;
+      this._renderScheduled = true;
+      requestAnimationFrame(() => {
+        this._renderScheduled = false;
+        this.render();
+      });
+    },
 
     ensureCanvas() {
       const container = document.getElementById('two-container');
@@ -3739,6 +3750,7 @@ async function sendRemoteHintToSelectedStudent() {
 
     mount(code) {
       this.activeCode = code;
+      this.currentCode = code;
       this.dragTarget = null;
       if (this.rafId) { cancelAnimationFrame(this.rafId); this.rafId = null; }
       if (!this.ensureCanvas()) return;
@@ -3915,7 +3927,8 @@ async function sendRemoteHintToSelectedStudent() {
           try { this.canvas.setPointerCapture(e.pointerId); } catch (ex) {}
         }
         if (this.canvas) this.canvas.style.cursor = 'grabbing';
-        if (typeof hit.onDrag === 'function') hit.onDrag(x, y);
+        if (typeof hit.onDragStart === 'function') hit.onDragStart(x, y);
+        else if (typeof hit.onDrag === 'function') hit.onDrag(x, y);
         this.render();
       } else if (typeof hit.onClick === 'function') {
         hit.onClick(x, y);
@@ -4050,6 +4063,8 @@ async function sendRemoteHintToSelectedStudent() {
       const fn = fnMap[lab.mode] || this.drawFractionRuler;
       fn.call(this, ctx, area, lab, st, isPreview);
 
+      if (window.rbMotion && window.rbMotion.drawBursts) window.rbMotion.drawBursts(ctx, isPreview);
+
       ctx.restore();
     },
 
@@ -4174,31 +4189,116 @@ async function sendRemoteHintToSelectedStudent() {
       const stY = curY + 94;
       const stH = Math.max(190, area.y + area.h - stY);
       const val = Math.max(0, Math.min(4, st.markerVal != null ? st.markerVal : 0.5));
+      const isDirectDrag = !!(this.dragTarget && st._directDrag);
+      const animVal = (isDirectDrag || !window.rbMotion)
+        ? val
+        : window.rbMotion.follow('g2_u1_runner', val, 420, 'outQuart', isPreview);
+      const runBob = (!isPreview && window.rbMotion) ? window.rbMotion.wave('g2_u1_run_bob', isPreview) : 0;
 
       let track;
       if (window.RB_GFX && window.RB_GFX.Art && typeof window.RB_GFX.Art.drawStadiumScene === 'function') {
-        track = window.RB_GFX.Art.drawStadiumScene(ctx, { x: area.x, y: stY, w: area.w, h: stH }, { val });
+        track = window.RB_GFX.Art.drawStadiumScene(ctx, { x: area.x, y: stY, w: area.w, h: stH }, { val: animVal });
       } else {
         const lx1 = area.x + 30, lx2 = area.x + area.w - 30, span = Math.max(80, lx2 - lx1);
-        track = { lx1, lx2, span, trackY: stY + stH * 0.45, lineY: stY + stH - 30, px: lx1 + (val / 4) * span };
+        track = { lx1, lx2, span, trackY: stY + stH * 0.45, lineY: stY + stH - 30, px: lx1 + (animVal / 4) * span };
+      }
+
+      // Subtle dynamic running-bounce stride lines & track contact pulse while moving
+      if (!isPreview && track && Math.abs(runBob) > 0.08) {
+        const speedDir = (val - animVal) >= -1e-4 ? 1 : -1;
+        const bobAlpha = Math.min(0.75, Math.abs(runBob) / 2.8);
+        ctx.save();
+        ctx.strokeStyle = `rgba(255, 255, 255, ${bobAlpha * 0.85})`;
+        ctx.lineWidth = 1.8;
+        ctx.lineCap = 'round';
+        for (let k = 0; k < 3; k++) {
+          const sx = track.px - speedDir * (14 + k * 7);
+          const sy = track.trackY + 14 + k * 7 + runBob * 0.55;
+          ctx.beginPath();
+          ctx.moveTo(sx, sy);
+          ctx.lineTo(sx - speedDir * (8 - k * 1.5), sy);
+          ctx.stroke();
+        }
+        ctx.strokeStyle = `rgba(254, 240, 138, ${bobAlpha * 0.9})`;
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.arc(track.px, track.lineY, 9.5 + Math.abs(runBob) * 0.9, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
       }
 
       if (!isPreview && track) {
+        const fireIntSnap = (prevV, nextV) => {
+          if (window.rbMotion && Math.abs(nextV - prevV) > 1e-5 && Math.abs(nextV - Math.round(nextV)) < 1e-6) {
+            const iv = Math.round(nextV);
+            window.rbMotion.drawSnapRing(track.lx1 + (iv / 4) * track.span, track.lineY, '#f59e0b', String(iv));
+          }
+        };
         this.addHit({
           x: track.lx1 - 16,
           y: track.trackY - 12,
           w: track.span + 32,
-          h: Math.max(90, (track.lineY - track.trackY) + 36),
+          h: Math.max(90, (track.lineY - track.trackY) + 14),
           draggable: true,
           role: 'stadium_runner',
           cx: track.px,
           cy: track.trackY + 24,
-          onDrag: (mx) => {
+          onDragStart: (mx) => {
+            const prevV = st.markerVal != null ? st.markerVal : 0.5;
+            st._dragStartX = mx;
+            st._directDrag = Math.abs(mx - track.px) <= 34;
             const raw = Math.max(0, Math.min(4, ((mx - track.lx1) / track.span) * 4));
             st.markerVal = Math.round(raw * 20) / 20;
+            if (st._directDrag) {
+              if (window.rbMotion) window.rbMotion.snap('g2_u1_runner', st.markerVal);
+            } else if (window.rbMotion && Math.abs(st.markerVal - prevV) > 1e-5) {
+              window.rbMotion.kickWave('g2_u1_run_bob', 3.4, 5.2, 4.2);
+            }
+            fireIntSnap(prevV, st.markerVal);
             this.setReadout(`트랙 선수 위치 P = ${st.markerVal.toFixed(2)}`);
+          },
+          onDrag: (mx) => {
+            const prevV = st.markerVal != null ? st.markerVal : 0.5;
+            if (!st._directDrag && Math.abs(mx - (st._dragStartX || mx)) > 5) {
+              st._directDrag = true;
+            }
+            const raw = Math.max(0, Math.min(4, ((mx - track.lx1) / track.span) * 4));
+            st.markerVal = Math.round(raw * 20) / 20;
+            if (st._directDrag && window.rbMotion) {
+              window.rbMotion.snap('g2_u1_runner', st.markerVal);
+              if (Math.abs(st.markerVal - prevV) > 1e-5) {
+                window.rbMotion.kickWave('g2_u1_run_bob', 2.2, 5.6, 5.4);
+              }
+            }
+            fireIntSnap(prevV, st.markerVal);
+            this.setReadout(`트랙 선수 위치 P = ${st.markerVal.toFixed(2)}`);
+          },
+          onDrop: () => {
+            st._directDrag = false;
           }
         });
+
+        // Clickable integer benchmark ticks (0, 1, 2, 3, 4) for smooth glide + snap ring!
+        for (let k = 0; k <= 4; k++) {
+          const tx = track.lx1 + (k / 4) * track.span;
+          this.addHit({
+            x: tx - 17,
+            y: track.lineY + 2,
+            w: 34,
+            h: 28,
+            role: `stadium_tick_${k}`,
+            onClick: () => {
+              const prevV = st.markerVal != null ? st.markerVal : 0.5;
+              st._directDrag = false;
+              st.markerVal = k;
+              if (window.rbMotion) {
+                if (Math.abs(k - prevV) > 1e-5) window.rbMotion.kickWave('g2_u1_run_bob', 3.6, 5.2, 4.0);
+                window.rbMotion.drawSnapRing(tx, track.lineY, '#f59e0b', String(k));
+              }
+              this.setReadout(`정수 눈금 ${k}로 이동 (P = ${k}.00)`);
+            }
+          });
+        }
       }
     },
 
@@ -4214,6 +4314,8 @@ async function sendRemoteHintToSelectedStudent() {
           st.selectedIdx = i;
           st.leaves = [nums[i]];
           st.history = [];
+          st.lastSplitIdx = -1;
+          if (window.rbMotion) window.rbMotion.trigger('g2_u1_tree_grow', 380, 'outQuart');
           this.setReadout(`소인수 나무 대상: ${nums[i]}`);
         }, isPreview);
 
@@ -4221,6 +4323,8 @@ async function sendRemoteHintToSelectedStudent() {
         const leaves = st.leaves || [targetN];
         const compositeIdx = leaves.findIndex((v) => primeFactors(v).length > 1);
         const activeVal = compositeIdx >= 0 ? leaves[compositeIdx] : null;
+        const treeBoxTop = curY + 48;
+        const leafYEst = treeBoxTop + 124;
 
         // Prime shear buttons (Editorial tactile buttons)
         const primes = [2, 3, 5, 7, 11];
@@ -4234,7 +4338,16 @@ async function sendRemoteHintToSelectedStudent() {
               const nextLeaves = leaves.slice();
               nextLeaves.splice(compositeIdx, 1, pr, activeVal / pr);
               st.leaves = nextLeaves;
+              st.lastSplitIdx = compositeIdx;
               st.history.push(`${activeVal} = ${pr} × ${activeVal / pr}`);
+              if (window.rbMotion) {
+                window.rbMotion.trigger('g2_u1_tree_grow', 420, 'outBack');
+                const nLen = nextLeaves.length;
+                const lR = Math.min(24, Math.floor((area.w - 40) / Math.max(4, nLen * 2.5)));
+                const totW = nLen * (lR * 2) + (nLen - 1) * 12;
+                const splitX = area.x + area.w / 2 - totW / 2 + lR + (compositeIdx + 0.5) * (lR * 2 + 12);
+                window.rbMotion.burst(splitX, leafYEst, P.emerald, `÷${pr} 분해!`, 460);
+              }
               this.setReadout(`${activeVal} → ${pr} × ${activeVal / pr}`);
             } else {
               this.setReadout(`${activeVal || targetN}은(는) ${pr}로 나누어떨어지지 않습니다.`);
@@ -4284,31 +4397,61 @@ async function sendRemoteHintToSelectedStudent() {
         const totalLeafW = leaves.length * (leafR * 2) + (leaves.length - 1) * leafGap;
         const startLX = boxCenterX - totalLeafW / 2 + leafR;
 
+        const growP = window.rbMotion ? window.rbMotion.prog('g2_u1_tree_grow', 1, isPreview) : 1;
+        const growClamped = Math.max(0.05, Math.min(1, growP));
+        const lastSplit = st.lastSplitIdx != null ? st.lastSplitIdx : -1;
+
         leaves.forEach((lv, i) => {
           const lx = startLX + i * (leafR * 2 + leafGap);
+          const isNew = (lastSplit === -1) || (i === lastSplit || i === lastSplit + 1);
+          const branchT = isNew ? growClamped : 1;
+          const nodeScale = isNew ? Math.max(0.25, Math.min(1.12, growP)) : 1;
+          const midCtrlX = boxCenterX;
+          const midCtrlY = (rootY + leafY) / 2;
+          const endX = boxCenterX + (lx - boxCenterX) * branchT;
+          const endY = (rootY + 18) + (leafY - leafR - (rootY + 18)) * branchT;
+          const curLeafY = (rootY + 18) + (leafY - (rootY + 18)) * branchT;
+
           ctx.strokeStyle = '#92400e';
           ctx.lineWidth = 4;
           ctx.lineCap = 'round';
           ctx.beginPath();
           ctx.moveTo(boxCenterX, rootY + 18);
-          ctx.quadraticCurveTo(boxCenterX, (rootY + leafY) / 2, lx, leafY - leafR);
+          ctx.quadraticCurveTo(
+            boxCenterX + (midCtrlX - boxCenterX) * branchT,
+            (rootY + 18) + (midCtrlY - (rootY + 18)) * branchT,
+            endX,
+            endY
+          );
           ctx.stroke();
 
           // Editorial sage sprout leaf on branch
           ctx.fillStyle = P.sage;
           ctx.beginPath();
-          ctx.ellipse((boxCenterX + lx) / 2 + (lx >= boxCenterX ? 8 : -8), (rootY + leafY) / 2, 7, 3.5, lx >= boxCenterX ? 0.5 : -0.5, 0, Math.PI * 2);
+          ctx.ellipse(
+            (boxCenterX + endX) / 2 + (lx >= boxCenterX ? 8 : -8),
+            (rootY + curLeafY) / 2,
+            7 * branchT,
+            3.5 * branchT,
+            lx >= boxCenterX ? 0.5 : -0.5,
+            0,
+            Math.PI * 2
+          );
           ctx.fill();
 
           const isPrimeNode = primeFactors(lv).length === 1;
+          ctx.save();
+          ctx.translate(endX, curLeafY);
+          ctx.scale(nodeScale, nodeScale);
           ctx.fillStyle = isPrimeNode ? P.emerald : '#fef3c7';
           ctx.strokeStyle = isPrimeNode ? '#047857' : '#d97706';
           ctx.lineWidth = 2.4;
-          ctx.beginPath(); ctx.arc(lx, leafY, leafR, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+          ctx.beginPath(); ctx.arc(0, 0, leafR, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
 
           ctx.fillStyle = isPrimeNode ? '#ffffff' : '#92400e';
           ctx.font = `800 ${rbFontPx(ctx, 16)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-          ctx.fillText(String(lv), lx, leafY);
+          ctx.fillText(String(lv), 0, 0);
+          ctx.restore();
         });
 
         // Wooden trunk root badge
@@ -4502,6 +4645,9 @@ async function sendRemoteHintToSelectedStudent() {
             st.num = st.num / d;
             st.den = st.den / d;
             st.divSteps.push(d);
+            if (window.rbMotion) {
+              window.rbMotion.burst(fracX, fracY, P.emerald, `÷${d} 약분!`, 440);
+            }
             this.setReadout(`÷${d} 약분 → ${st.num}/${st.den}`);
           } else {
             this.setReadout(`${d}는 분자·분모의 공약수가 아닙니다.`);
@@ -4530,13 +4676,22 @@ async function sendRemoteHintToSelectedStudent() {
           r: 8, size: 11.2, weight: '700', role: 'toggle_pf',
           bg: st.showPrimeFactors ? P.skySoft : '#ffffff',
           border: P.sky, color: P.sky,
-          onClick: () => { st.showPrimeFactors = !st.showPrimeFactors; }
+          onClick: () => {
+            st.showPrimeFactors = !st.showPrimeFactors;
+            if (st.showPrimeFactors && window.rbMotion) window.rbMotion.trigger('g2_u1_pf_reveal', 380, 'outQuart');
+          }
         }, isPreview);
       } else {
         fillStrokeBox(ctx, rightX, pfBtnY, pfBtnW, 28, 7, st.showPrimeFactors ? P.skySoft : '#ffffff', P.sky, 1.2);
         ctx.fillStyle = P.sky; ctx.font = `700 ${rbFontPx(ctx, 12)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
         ctx.fillText(pfLabel, rightX + pfBtnW / 2, pfBtnY + 14);
-        if (!isPreview) this.addHit({ x: rightX, y: pfBtnY, w: pfBtnW, h: 28, onClick: () => { st.showPrimeFactors = !st.showPrimeFactors; } });
+        if (!isPreview) this.addHit({
+          x: rightX, y: pfBtnY, w: pfBtnW, h: 28,
+          onClick: () => {
+            st.showPrimeFactors = !st.showPrimeFactors;
+            if (st.showPrimeFactors && window.rbMotion) window.rbMotion.trigger('g2_u1_pf_reveal', 380, 'outQuart');
+          }
+        });
       }
 
       if (st.showPrimeFactors) {
@@ -4547,12 +4702,19 @@ async function sendRemoteHintToSelectedStudent() {
           ctx.fillStyle = P.muted; ctx.font = `600 ${rbFontPx(ctx, 12.5)}px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
           ctx.fillText('분모 = 1 (정수)', chipX, chipY + 6);
         } else {
-          pf.slice(0, 7).forEach((f, idx) => {
-            fillStrokeBox(ctx, chipX, chipY, 30, 28, 7, P.subtle, P.border, 1.4);
+          const pfSlice = pf.slice(0, 7);
+          pfSlice.forEach((f, idx) => {
+            const sp = window.rbMotion ? window.rbMotion.staggerProg('g2_u1_pf_reveal', idx, pfSlice.length, 40, 260, isPreview) : 1;
+            ctx.save();
+            ctx.globalAlpha = Math.max(0.1, sp);
+            ctx.translate(chipX + 15, chipY + 14 + (1 - sp) * 8);
+            ctx.scale(0.72 + 0.28 * sp, 0.72 + 0.28 * sp);
+            fillStrokeBox(ctx, -15, -14, 30, 28, 7, P.subtle, P.border, 1.4);
             ctx.fillStyle = P.ink; ctx.font = `800 ${rbFontPx(ctx, 13.5)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-            ctx.fillText(String(f), chipX + 15, chipY + 14);
+            ctx.fillText(String(f), 0, 0);
+            ctx.restore();
             chipX += 36;
-            if (idx < Math.min(pf.length, 7) - 1) {
+            if (idx < pfSlice.length - 1) {
               ctx.fillStyle = P.muted; ctx.font = `700 ${rbFontPx(ctx, 12)}px ${FONT}`;
               ctx.fillText('×', chipX - 3, chipY + 14);
             }
@@ -4785,8 +4947,25 @@ async function sendRemoteHintToSelectedStudent() {
 
       // Action buttons (keep exact 158x36 and 110x36 size for QA & ergonomics)
       const b1W = 158, b2W = 110;
+      const boxTopY = curY + 44;
+      const leftWEst = area.w * 0.56;
+      const rxEst = area.x + leftWEst + 4;
+      const rwEst = area.w - leftWEst - 18;
+      const badgeWEst = Math.min(46, Math.floor((rwEst - 28) / 3));
       const onStepDiv = () => {
-        if (st.divSteps < exp.digits.length) st.divSteps++;
+        if (st.divSteps < exp.digits.length) {
+          st.divSteps++;
+          if (window.rbMotion) {
+            window.rbMotion.trigger('g2_u1_div_step', 320, 'outBack');
+            const newIdx = st.divSteps - 1;
+            const rmVal = exp.remainders[newIdx];
+            const isDupNow = exp.remainders.slice(0, newIdx).includes(rmVal);
+            const row = Math.floor(newIdx / 3), col = newIdx % 3;
+            const bx = rxEst + 10 + col * (badgeWEst + 5) + badgeWEst / 2;
+            const by = boxTopY + 46 + row * 30 + 12;
+            window.rbMotion.burst(bx, by, isDupNow ? P.rose : P.primary, isDupNow ? '나머지 순환!' : '', 420);
+          }
+        }
         const built = `${exp.sign}${exp.intPart}${st.divSteps > 0 ? '.' + exp.digits.slice(0, st.divSteps).join('') : ''}`;
         this.setReadout(`${formatMinus(cur.num)} ÷ ${cur.den} = ${formatMinus(built)}${(!exp.terminates && st.divSteps >= exp.digits.length) ? '...' : ''}`);
       };
@@ -4849,6 +5028,7 @@ async function sendRemoteHintToSelectedStudent() {
         const seenCounts = {};
         const cols = 3;
         const badgeW = Math.min(46, Math.floor((rw - 28) / cols));
+        const divPop = window.rbMotion ? window.rbMotion.prog('g2_u1_div_step', 1, isPreview) : 1;
         shownRems.forEach((rm, idx) => {
           seenCounts[rm] = (seenCounts[rm] || 0) + 1;
           const isDup = seenCounts[rm] > 1;
@@ -4856,10 +5036,16 @@ async function sendRemoteHintToSelectedStudent() {
           const bx = rx + 10 + col * (badgeW + 5);
           const by = curY + 46 + row * 30;
           if (by + 26 < curY + boxH - 14) {
-            fillStrokeBox(ctx, bx, by, badgeW, 24, 6, isDup ? P.roseSoft : P.primarySoft, isDup ? P.rose : P.primaryBorder, 1.3);
+            const isNewest = idx === shownRems.length - 1;
+            const sc = isNewest ? Math.max(0.45, Math.min(1.12, divPop)) : 1;
+            ctx.save();
+            ctx.translate(bx + badgeW / 2, by + 12);
+            ctx.scale(sc, sc);
+            fillStrokeBox(ctx, -badgeW / 2, -12, badgeW, 24, 6, isDup ? P.roseSoft : P.primarySoft, isDup ? P.rose : P.primaryBorder, 1.3);
             ctx.fillStyle = isDup ? P.rose : P.primaryDark;
             ctx.font = `800 ${rbFontPx(ctx, 12.5)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-            ctx.fillText(String(rm), bx + badgeW / 2, by + 12);
+            ctx.fillText(String(rm), 0, 0);
+            ctx.restore();
           }
         });
       }
@@ -4918,6 +5104,7 @@ async function sendRemoteHintToSelectedStudent() {
       ctx.fillText(prefixStr, startX + preW - 4, tileY + tileH / 2);
 
       const palette = ['#2563eb', '#059669', '#d97706', '#7c3aed', '#0284c7'];
+      const dotPop = window.rbMotion ? window.rbMotion.prog('g2_u1_dot_arc', 1, isPreview) : 1;
       digits.forEach((dg, i) => {
         const tx = startX + preW + i * (tileW + 4);
         const hasDot = activeDots.includes(i);
@@ -4929,8 +5116,10 @@ async function sendRemoteHintToSelectedStudent() {
           hasDot ? 2.4 : 1.3
         );
         if (hasDot) {
+          const isLatest = st.lastDotIdx === i;
+          const dotR = isLatest ? Math.max(2, 6 * Math.min(1.22, dotPop)) : 6;
           ctx.fillStyle = P.rose;
-          ctx.beginPath(); ctx.arc(tx + tileW / 2, tileY - 12, 6, 0, Math.PI * 2); ctx.fill();
+          ctx.beginPath(); ctx.arc(tx + tileW / 2, tileY - 12, dotR, 0, Math.PI * 2); ctx.fill();
         }
         ctx.fillStyle = hasDot ? P.primaryDark : palette[Number(dg) % palette.length];
         ctx.font = `800 ${rbFontPx(ctx, 21)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
@@ -4941,13 +5130,19 @@ async function sendRemoteHintToSelectedStudent() {
             x: tx, y: tileY - 18, w: tileW, h: tileH + 20,
             onClick: () => {
               let next = activeDots.slice();
-              if (next.includes(i)) next = next.filter((v) => v !== i);
+              const adding = !next.includes(i);
+              if (!adding) next = next.filter((v) => v !== i);
               else {
                 if (next.length >= 2) next.shift();
                 next.push(i);
                 next.sort((a, b) => a - b);
               }
               st.dots[key] = next;
+              st.lastDotIdx = adding ? i : -1;
+              if (window.rbMotion && adding) {
+                window.rbMotion.burst(tx + tileW / 2, tileY - 12, P.rose, '•', 420);
+                window.rbMotion.trigger('g2_u1_dot_arc', 380, 'outBack');
+              }
               const seg = next.length === 1 ? digits[next[0]] : (next.length === 2 ? digits.slice(next[0], next[1] + 1).join('') : '미선택');
               this.setReadout(`선택한 순환마디 구간: ${seg}`);
             }
@@ -4955,15 +5150,22 @@ async function sendRemoteHintToSelectedStudent() {
         }
       });
 
-      // Curved arc bracket highlighting chosen repeating span
+      // Curved arc bracket highlighting chosen repeating span (smooth animated drawPartialQuad)
       if (activeDots.length === 2) {
         const xA = startX + preW + activeDots[0] * (tileW + 4) + tileW / 2;
         const xB = startX + preW + activeDots[1] * (tileW + 4) + tileW / 2;
-        ctx.strokeStyle = P.rose; ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(xA, tileY - 22);
-        ctx.quadraticCurveTo((xA + xB) / 2, tileY - 36, xB, tileY - 22);
-        ctx.stroke();
+        const arcU = Math.max(0.05, Math.min(1, dotPop));
+        if (window.rbMotion && window.rbMotion.drawPartialQuad) {
+          window.rbMotion.drawPartialQuad(ctx, xA, tileY - 22, (xA + xB) / 2, tileY - 36, xB, tileY - 22, arcU, {
+            color: P.rose, lw: 2.2, arrow: false
+          });
+        } else {
+          ctx.strokeStyle = P.rose; ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(xA, tileY - 22);
+          ctx.quadraticCurveTo((xA + xB) / 2, tileY - 36, xB, tileY - 22);
+          ctx.stroke();
+        }
       }
 
       const spanTxt = activeDots.length === 0
@@ -5049,7 +5251,10 @@ async function sendRemoteHintToSelectedStudent() {
       });
 
       // Direct Draggable Vertical Peel Curtain Handle right over the digit grid!
-      const curtainX = startX + 8 + places * (cellW + 4) - 2;
+      const animPlaces = (this.dragTarget || !window.rbMotion)
+        ? places
+        : window.rbMotion.follow('g2_u1_curtain', places, 280, 'outQuart', isPreview);
+      const curtainX = startX + 8 + animPlaces * (cellW + 4) - 2;
       ctx.strokeStyle = P.primary; ctx.lineWidth = 2.6;
       ctx.beginPath(); ctx.moveTo(curtainX, tableTop - 4); ctx.lineTo(curtainX, tableTop + totalGridH + 4); ctx.stroke();
 
@@ -5070,6 +5275,7 @@ async function sendRemoteHintToSelectedStudent() {
           onDrag: (mx) => {
             const idx = Math.round((mx - minX) / (cellW + 4));
             st.places = Math.max(1, Math.min(7, idx));
+            if (window.rbMotion) window.rbMotion.snap('g2_u1_curtain', st.places);
             this.setReadout(`자릿수 커튼 이동: ${st.places}자리 공개`);
           }
         });
@@ -5086,6 +5292,12 @@ async function sendRemoteHintToSelectedStudent() {
       const exploreMax = Math.min(targetN, 15); // Keep exploratory so student derives 100th/40th digit mathematically!
       const n = Math.max(1, Math.min(exploreMax, st.n || 1));
 
+      const boxY = area.y + 44;
+      const boxH = Math.max(210, area.h - 48);
+      const cx = area.x + area.w / 2;
+      const cy = boxY + boxH * 0.48;
+      const R = Math.min(78, boxH * 0.33);
+
       const btns = [
         { label: '−1자리', delta: -1 },
         { label: '+1자리', delta: 1 },
@@ -5099,6 +5311,16 @@ async function sendRemoteHintToSelectedStudent() {
         const isPrimary = (i === 1 || i === 2);
         const onTap = () => {
           st.n = b.reset ? 1 : Math.max(1, Math.min(exploreMax, (st.n || 1) + b.delta));
+          if (window.rbMotion) {
+            const nextInNonRep = st.n <= nonRep.length;
+            if (!nextInNonRep) {
+              const nextIdx = (st.n - nonRep.length - 1) % cycle.length;
+              const nextAng = -Math.PI / 2 + (nextIdx / cycle.length) * Math.PI * 2;
+              window.rbMotion.drawSnapRing(cx + Math.cos(nextAng) * R, cy + Math.sin(nextAng) * R, P.primary, cycle[nextIdx]);
+            } else {
+              window.rbMotion.burst(area.x + 32, cy, P.amber, nonRep[st.n - 1] || '', 380);
+            }
+          }
           this.setReadout(`소수점 아래 ${st.n}번째 자리 (규칙 탐색 구간 1~${exploreMax})`);
         };
         if (window.RB_GFX && window.RB_GFX.UI) {
@@ -5118,18 +5340,22 @@ async function sendRemoteHintToSelectedStudent() {
         }
       });
 
-      const boxY = area.y + 44;
-      const boxH = Math.max(210, area.h - 48);
       drawStageCard(ctx, area.x, boxY, area.w, boxH, { r: 14, bg: '#ffffff', dots: true });
 
-      const cx = area.x + area.w / 2;
-      const cy = boxY + boxH * 0.48;
-      const R = Math.min(78, boxH * 0.33);
+      const inNonRep = n <= nonRep.length;
+      const activeIdx = inNonRep ? -1 : ((n - nonRep.length - 1) % cycle.length);
+      const targetHandAng = inNonRep
+        ? -Math.PI / 2
+        : (-Math.PI / 2 + ((n - nonRep.length - 1) / cycle.length) * Math.PI * 2);
+      const handAng = window.rbMotion
+        ? window.rbMotion.spring('g2_u1_dial_ang', targetHandAng, { stiffness: 175, damping: 16, precision: 0.001, velPrecision: 0.008 }, isPreview)
+        : targetHandAng;
 
-      // Decorative mechanical gear rim
+      // Decorative mechanical gear rim rotates smoothly with the dial hand
+      const gearShift = handAng * 0.25;
       ctx.strokeStyle = '#cbd5e1'; ctx.lineWidth = 2;
       for (let g = 0; g < 16; g++) {
-        const a = (g / 16) * Math.PI * 2;
+        const a = (g / 16) * Math.PI * 2 + gearShift;
         ctx.beginPath();
         ctx.moveTo(cx + Math.cos(a) * (R + 4), cy + Math.sin(a) * (R + 4));
         ctx.lineTo(cx + Math.cos(a) * (R + 10), cy + Math.sin(a) * (R + 10));
@@ -5148,12 +5374,8 @@ async function sendRemoteHintToSelectedStudent() {
         ctx.fillText('비순환 1째', nrX + 4, nrY + 32);
       }
 
-      const inNonRep = n <= nonRep.length;
-      const activeIdx = inNonRep ? -1 : ((n - nonRep.length - 1) % cycle.length);
-
-      // Rotating Clock Hand pointing to active cycle node
+      // Smooth Spring-Driven Rotating Clock Hand pointing to active cycle node
       if (!inNonRep) {
-        const handAng = -Math.PI / 2 + (activeIdx / cycle.length) * Math.PI * 2;
         ctx.strokeStyle = P.primary; ctx.lineWidth = 3.5; ctx.lineCap = 'round';
         ctx.beginPath();
         ctx.moveTo(cx, cy);
@@ -5179,6 +5401,7 @@ async function sendRemoteHintToSelectedStudent() {
             x: nx - 22, y: ny - 22, w: 44, h: 44,
             onClick: () => {
               st.n = nonRep.length + i + 1;
+              if (window.rbMotion) window.rbMotion.drawSnapRing(nx, ny, P.primary, dg);
               this.setReadout(`순환 시계 다이얼 ${st.n}번째 자리(숫자 ${dg})`);
             }
           });
@@ -5428,10 +5651,17 @@ async function sendRemoteHintToSelectedStudent() {
         { label: '초기화', fn: () => { st.mult2 = 0; st.mult5 = 0; } }
       ];
       let bx = area.x;
+      const prevPairs = Math.min(c2, c5);
       btns.forEach((b, i) => {
         const w = i === 2 ? 78 : 124;
         const onTap = () => {
           b.fn();
+          const nc2 = basePF.filter((x) => x === 2).length + (st.mult2 || 0);
+          const nc5 = basePF.filter((x) => x === 5).length + (st.mult5 || 0);
+          const nextPairs = Math.min(nc2, nc5);
+          if (window.rbMotion && nextPairs > prevPairs) {
+            window.rbMotion.burst(area.x + 152 + (nextPairs - 1) * 47 + 21, curY + 107, P.amber, '2×5 = 10!', 450);
+          }
           this.setReadout(`현재 분수: ${cur.num * Math.pow(2, st.mult2 || 0) * Math.pow(5, st.mult5 || 0)}/${cur.den * Math.pow(2, st.mult2 || 0) * Math.pow(5, st.mult5 || 0)}`);
         };
         if (window.RB_GFX && window.RB_GFX.UI) {
@@ -5957,7 +6187,10 @@ async function sendRemoteHintToSelectedStudent() {
         ctx.fillText(end ? String(i / divs) : `${i}/${divs}`, tx, ny + 18);
       }
 
-      const px = nx1 + (snappedStep / divs) * nspan;
+      const targetPx = nx1 + (snappedStep / divs) * nspan;
+      const px = (this.dragTarget || !window.rbMotion)
+        ? targetPx
+        : window.rbMotion.follow('g2_u1_nline_px', targetPx, 280, 'outQuart', isPreview);
       // Draggable crimson flag pin P (Editorial handle + frosted pill)
       ctx.strokeStyle = P.rose; ctx.lineWidth = 2.2;
       ctx.beginPath(); ctx.moveTo(px, ny); ctx.lineTo(px, ny - 44); ctx.stroke();
@@ -5981,9 +6214,15 @@ async function sendRemoteHintToSelectedStudent() {
         this.addHit({
           x: nx1 - 12, y: ny - 64, w: nspan + 24, h: 92, draggable: true, role: 'nline_flag_p', cx: px, cy: ny,
           onDrag: (mx) => {
+            const prevStep = Math.round((st.pointPos || 0.5) * divs);
             const r = Math.max(0, Math.min(1, (mx - nx1) / nspan));
             st.pointPos = Math.round(r * divs) / divs;
             const k = Math.round(st.pointPos * divs);
+            const snappedX = nx1 + (k / divs) * nspan;
+            if (window.rbMotion) {
+              window.rbMotion.snap('g2_u1_nline_px', snappedX);
+              if (k !== prevStep) window.rbMotion.drawSnapRing(snappedX, ny, P.rose, `${k}/${divs}`);
+            }
             this.setReadout(`수직선 깃발 P = ${k}/${divs}`);
           }
         });

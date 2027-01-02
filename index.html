@@ -4090,13 +4090,15 @@ async function sendRemoteHintToSelectedStudent() {
       ctx.restore();
     },
 
-    perpBisectorLine(ctx, A, B, clipRect, color, dashed) {
+    perpBisectorLine(ctx, A, B, clipRect, color, dashed, prog) {
+      const p = prog != null ? Math.max(0, Math.min(1, prog)) : 1;
+      if (p <= 0.01) return;
       const M = GeomMath.mid(A, B);
       const dx = B.x - A.x, dy = B.y - A.y;
       const len = Math.hypot(dx, dy);
       if (len < 1) return;
       const nx = -dy / len, ny = dx / len;
-      const ext = Math.max(clipRect.w, clipRect.h) * 1.4;
+      const ext = Math.max(clipRect.w, clipRect.h) * 1.4 * p;
       ctx.save();
       ctx.beginPath();
       ctx.rect(clipRect.x, clipRect.y, clipRect.w, clipRect.h);
@@ -4110,7 +4112,9 @@ async function sendRemoteHintToSelectedStudent() {
       ctx.stroke();
       ctx.restore();
       // Right angle mark at midpoint
-      GeomDraw.rightAngle(ctx, M, B, { x: M.x + nx * 20, y: M.y + ny * 20 }, 7.5, color || P.primary);
+      if (p > 0.35) {
+        GeomDraw.rightAngle(ctx, M, B, { x: M.x + nx * 20, y: M.y + ny * 20 }, 7.5, color || P.primary);
+      }
     }
   };
 
@@ -4692,6 +4696,8 @@ async function sendRemoteHintToSelectedStudent() {
       else if (mode === 'realworld_scene_lab') this.drawRealworldSceneLab(ctx, area, lab, st, isPreview);
       else if (mode === 'card_board_lab') this.drawCardBoardLab(ctx, area, lab, st, isPreview);
       else this.drawDiagramInspectorLab(ctx, area, lab, st, isPreview);
+
+      if (window.rbMotion && window.rbMotion.drawBursts) window.rbMotion.drawBursts(ctx, isPreview);
     },
 
     // =========================================================================
@@ -4745,11 +4751,27 @@ async function sendRemoteHintToSelectedStudent() {
               let nx = Math.max(area.x + 24, Math.min(area.x + area.w - 24, mx));
               let ny = Math.max(minY, Math.min(maxY, my));
               // Magnetic snap to right angle at B or C
-              if (Math.abs(nx - B.x) < 12) nx = B.x;
-              if (Math.abs(nx - C.x) < 12) nx = C.x;
+              let snapCorner = null;
+              if (Math.abs(nx - B.x) < 12) { nx = B.x; snapCorner = B; }
+              else if (Math.abs(nx - C.x) < 12) { nx = C.x; snapCorner = C; }
               st.ax = (nx - area.x) / area.w;
               st.ay = (ny - area.y) / stageH;
-              this.setReadout(`∠A≈${Math.round(GeomMath.angleDeg(B, { x: nx, y: ny }, C))}°, ∠B≈${Math.round(GeomMath.angleDeg({ x: nx, y: ny }, B, C))}°, ∠C≈${Math.round(GeomMath.angleDeg({ x: nx, y: ny }, C, B))}°`);
+              const nA = { x: nx, y: ny };
+              const dA = GeomMath.angleDeg(B, nA, C);
+              const dB = GeomMath.angleDeg(nA, B, C);
+              const dC = GeomMath.angleDeg(nA, C, B);
+              const isRight = Math.abs(Math.max(dA, dB, dC) - 90) < 2.2;
+              if (isRight && !st._rightLock) {
+                st._rightLock = true;
+                if (window.rbMotion) {
+                  const pt90 = snapCorner || (Math.abs(dA - 90) < 2.2 ? nA : (Math.abs(dB - 90) < 2.2 ? B : C));
+                  window.rbMotion.burst(pt90.x, pt90.y, P.emerald, '90° 직각!', 520);
+                  window.rbMotion.drawSnapRing(nx, ny, P.emerald);
+                }
+              } else if (!isRight) {
+                st._rightLock = false;
+              }
+              this.setReadout(`∠A≈${Math.round(dA)}°, ∠B≈${Math.round(dB)}°, ∠C≈${Math.round(dC)}°`);
             }
           });
         }
@@ -4806,9 +4828,20 @@ async function sendRemoteHintToSelectedStudent() {
               const maxY = Math.max(minY + 8, B.y - Math.min(45, stageH * 0.25));
               let nx = Math.max(area.x + 26, Math.min(area.x + area.w - 26, mx));
               let ny = Math.max(minY, Math.min(maxY, my));
-              if (Math.abs(nx - midX) < 14) nx = midX;
+              const snappedIso = Math.abs(nx - midX) < 14;
+              if (snappedIso) nx = midX;
               st.ax = (nx - area.x) / area.w;
               st.ay = (ny - area.y) / stageH;
+              if (snappedIso && !st._isoLock) {
+                st._isoLock = true;
+                if (window.rbMotion) {
+                  window.rbMotion.burst(nx, ny, P.emerald, 'AB = AC (이등변)!', 540);
+                  window.rbMotion.drawSnapRing(B.x, B.y, P.emerald);
+                  window.rbMotion.drawSnapRing(C.x, C.y, P.emerald);
+                }
+              } else if (!snappedIso) {
+                st._isoLock = false;
+              }
               this.setReadout(`∠B=${GeomMath.angleDeg({ x: nx, y: ny }, B, C).toFixed(1)}°, ∠C=${GeomMath.angleDeg({ x: nx, y: ny }, C, B).toFixed(1)}°`);
             }
           });
@@ -4948,9 +4981,9 @@ async function sendRemoteHintToSelectedStudent() {
       // --- 3-1 / 3-4: Dynamic Circumcenter & Circumcircle Lab (Drag ANY vertex A, B, C!) ---
       if (v === 'circumcenter_lab') {
         let cy = this.drawToggleBar(ctx, area.x, area.y, area.w, [
-          { label: st.showPerp ? '✓ 수직이등분선' : '수직이등분선', active: !!st.showPerp, role: 'tog_perp', onClick: () => { st.showPerp = !st.showPerp; } },
-          { label: st.showCircle ? '✓ 외접원' : '외접원', active: !!st.showCircle, role: 'tog_circ', onClick: () => { st.showCircle = !st.showCircle; } },
-          { label: st.showRadii ? '✓ OA=OB=OC' : 'OA=OB=OC', active: !!st.showRadii, bg: P.emeraldSoft, col: P.emerald, textCol: '#065f46', role: 'tog_rad', onClick: () => { st.showRadii = !st.showRadii; } }
+          { label: st.showPerp ? '✓ 수직이등분선' : '수직이등분선', active: !!st.showPerp, role: 'tog_perp', onClick: () => { st.showPerp = !st.showPerp; if (st.showPerp) st._pendingCenterBurst = 'perp'; } },
+          { label: st.showCircle ? '✓ 외접원' : '외접원', active: !!st.showCircle, role: 'tog_circ', onClick: () => { st.showCircle = !st.showCircle; if (st.showCircle) st._pendingCenterBurst = 'circ'; } },
+          { label: st.showRadii ? '✓ OA=OB=OC' : 'OA=OB=OC', active: !!st.showRadii, bg: P.emeraldSoft, col: P.emerald, textCol: '#065f46', role: 'tog_rad', onClick: () => { st.showRadii = !st.showRadii; if (st.showRadii) st._pendingCenterBurst = 'rad'; } }
         ], isPreview);
         const availH = Math.max(72, area.y + area.h - cy);
         const showFoot = availH >= 155;
@@ -4974,26 +5007,42 @@ async function sendRemoteHintToSelectedStudent() {
         const locKind = Math.abs(maxAng - 90) < 2.2 ? '직각삼각형 → 빗변의 중점' : (maxAng > 90 ? '둔각삼각형 → 삼각형의 외부' : '예각삼각형 → 삼각형의 내부');
         const locCol = Math.abs(maxAng - 90) < 2.2 ? P.emerald : (maxAng > 90 ? P.rose : P.primary);
 
+        const perpP = window.rbMotion ? window.rbMotion.follow('g2_tri_perp', st.showPerp ? 1 : 0, 440, 'outQuart', isPreview) : (st.showPerp ? 1 : 0);
+        const circP = window.rbMotion ? Math.max(0, window.rbMotion.spring('g2_tri_circ', st.showCircle ? 1 : 0, { stiffness: 175, damping: 18 }, isPreview)) : (st.showCircle ? 1 : 0);
+        const radP = window.rbMotion ? window.rbMotion.follow('g2_tri_rad', st.showRadii ? 1 : 0, 380, 'outQuart', isPreview) : (st.showRadii ? 1 : 0);
+
+        if (!isPreview && st._pendingCenterBurst && cc) {
+          const kindB = st._pendingCenterBurst;
+          st._pendingCenterBurst = null;
+          if (window.rbMotion) {
+            const bCol = kindB === 'rad' ? P.emerald : locCol;
+            const bLbl = kindB === 'rad' ? 'OA=OB=OC' : (kindB === 'circ' ? '외접원 O' : '외심 O');
+            window.rbMotion.drawSnapRing(cc.x, cc.y, bCol, bLbl);
+          }
+        }
+
         // Clip inside stage box
         ctx.save();
         rrect(ctx, clipR.x, clipR.y, clipR.w, clipR.h, 13); ctx.clip();
-        if (cc && st.showCircle && cc.r < 900) {
+        if (cc && circP > 0.02 && cc.r < 900) {
+          const visR = Math.max(1, cc.r * circP);
           ctx.fillStyle = 'rgba(2, 132, 199, 0.05)';
           ctx.strokeStyle = '#0284c7'; ctx.lineWidth = 2;
-          ctx.beginPath(); ctx.arc(cc.x, cc.y, cc.r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+          ctx.beginPath(); ctx.arc(cc.x, cc.y, visR, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
         }
-        if (st.showPerp) {
-          GeomDraw.perpBisectorLine(ctx, A, B, clipR, '#94a3b8', true);
-          GeomDraw.perpBisectorLine(ctx, B, C, clipR, '#94a3b8', true);
-          GeomDraw.perpBisectorLine(ctx, C, A, clipR, '#94a3b8', true);
+        if (perpP > 0.02) {
+          GeomDraw.perpBisectorLine(ctx, A, B, clipR, '#94a3b8', true, perpP);
+          GeomDraw.perpBisectorLine(ctx, B, C, clipR, '#94a3b8', true, perpP);
+          GeomDraw.perpBisectorLine(ctx, C, A, clipR, '#94a3b8', true, perpP);
         }
         drawPoly(ctx, [A, B, C], { fillTop: 'rgba(244, 63, 94, 0.10)', fillBot: 'rgba(244, 63, 94, 0.03)', stroke: P.ink, lw: 2.2 });
 
-        if (cc && st.showRadii) {
+        if (cc && radP > 0.02) {
           ctx.strokeStyle = P.emerald; ctx.lineWidth = 1.9;
           [A, B, C].forEach((V) => {
-            ctx.beginPath(); ctx.moveTo(cc.x, cc.y); ctx.lineTo(V.x, V.y); ctx.stroke();
-            GeomDraw.tickMarks(ctx, cc, V, 2, P.emerald, 1.7);
+            const endPt = GeomMath.lerp(cc, V, Math.min(1, radP));
+            ctx.beginPath(); ctx.moveTo(cc.x, cc.y); ctx.lineTo(endPt.x, endPt.y); ctx.stroke();
+            if (radP > 0.72) GeomDraw.tickMarks(ctx, cc, V, 2, P.emerald, 1.7);
           });
         }
         if (cc) {
@@ -5014,16 +5063,30 @@ async function sendRemoteHintToSelectedStudent() {
                 let nx = Math.max(area.x + padM, Math.min(area.x + area.w - padM, mx));
                 let ny = Math.max(cy + padM, Math.min(cy + stageH - padM, my));
                 const curBx = area.x + st.bx * area.w;
+                const curCx = area.x + st.cx * area.w;
                 if (lbl === 'A' && Math.abs(nx - curBx) < 10) nx = curBx; // snap right angle at B
+                else if (lbl === 'A' && Math.abs(nx - curCx) < 10) nx = curCx; // snap right angle at C
                 st[kx] = (nx - area.x) / area.w;
                 st[ky] = (ny - cy) / stageH;
                 const nA = { x: area.x + st.ax * area.w, y: cy + st.ay * stageH };
                 const nB = { x: area.x + st.bx * area.w, y: cy + st.by * stageH };
                 const nC = { x: area.x + st.cx * area.w, y: cy + st.cy * stageH };
-                const na = Math.round(GeomMath.angleDeg(nB, nA, nC));
-                const nb = Math.round(GeomMath.angleDeg(nA, nB, nC));
-                const nc = Math.round(GeomMath.angleDeg(nA, nC, nB));
-                this.setReadout(`외심 O 탐색 — ∠A=${na}°, ∠B=${nb}°, ∠C=${nc}°`);
+                const dA = GeomMath.angleDeg(nB, nA, nC);
+                const dB = GeomMath.angleDeg(nA, nB, nC);
+                const dC = GeomMath.angleDeg(nA, nC, nB);
+                const isRight = Math.abs(Math.max(dA, dB, dC) - 90) < 2.2;
+                if (isRight && !st._rightLock) {
+                  st._rightLock = true;
+                  const ncc = GeomMath.circumcenter(nA, nB, nC);
+                  if (window.rbMotion && ncc) {
+                    window.rbMotion.burst(ncc.x, ncc.y, P.emerald, '90° 외심=빗변 중점!', 540);
+                    const pt90 = Math.abs(dB - 90) < 2.2 ? nB : (Math.abs(dC - 90) < 2.2 ? nC : nA);
+                    window.rbMotion.drawSnapRing(pt90.x, pt90.y, P.emerald, '90°');
+                  }
+                } else if (!isRight) {
+                  st._rightLock = false;
+                }
+                this.setReadout(`외심 O 탐색 — ∠A=${Math.round(dA)}°, ∠B=${Math.round(dB)}°, ∠C=${Math.round(dC)}°`);
               }
             });
           }
@@ -5038,9 +5101,9 @@ async function sendRemoteHintToSelectedStudent() {
 
       // --- 4-1: Dynamic Incenter & Incircle Lab (Drag ANY vertex A, B, C!) ---
       let cy = this.drawToggleBar(ctx, area.x, area.y, area.w, [
-        { label: st.showPerp ? '✓ 내각의 이등분선' : '내각의 이등분선', active: !!st.showPerp, role: 'tog_bis', onClick: () => { st.showPerp = !st.showPerp; } },
-        { label: st.showCircle ? '✓ 내접원' : '내접원', active: !!st.showCircle, role: 'tog_incirc', onClick: () => { st.showCircle = !st.showCircle; } },
-        { label: st.showRadii ? '✓ ID=IE=IF' : 'ID=IE=IF', active: !!st.showRadii, bg: P.emeraldSoft, col: P.emerald, textCol: '#065f46', role: 'tog_inrad', onClick: () => { st.showRadii = !st.showRadii; } }
+        { label: st.showPerp ? '✓ 내각의 이등분선' : '내각의 이등분선', active: !!st.showPerp, role: 'tog_bis', onClick: () => { st.showPerp = !st.showPerp; if (st.showPerp) st._pendingIncenterBurst = 'bis'; } },
+        { label: st.showCircle ? '✓ 내접원' : '내접원', active: !!st.showCircle, role: 'tog_incirc', onClick: () => { st.showCircle = !st.showCircle; if (st.showCircle) st._pendingIncenterBurst = 'inc'; } },
+        { label: st.showRadii ? '✓ ID=IE=IF' : 'ID=IE=IF', active: !!st.showRadii, bg: P.emeraldSoft, col: P.emerald, textCol: '#065f46', role: 'tog_inrad', onClick: () => { st.showRadii = !st.showRadii; if (st.showRadii) st._pendingIncenterBurst = 'rad'; } }
       ], isPreview);
       const availH = Math.max(72, area.y + area.h - cy);
       const showFoot = availH >= 155;
@@ -5055,25 +5118,45 @@ async function sendRemoteHintToSelectedStudent() {
       const C = { x: area.x + st.cx * area.w, y: cy + st.cy * stageH };
       const ic = GeomMath.incenter(A, B, C);
 
+      const bisP = window.rbMotion ? window.rbMotion.follow('g2_tri_bis', st.showPerp ? 1 : 0, 420, 'outQuart', isPreview) : (st.showPerp ? 1 : 0);
+      const incP = window.rbMotion ? Math.max(0, window.rbMotion.spring('g2_tri_incirc', st.showCircle ? 1 : 0, { stiffness: 175, damping: 18 }, isPreview)) : (st.showCircle ? 1 : 0);
+      const inradP = window.rbMotion ? window.rbMotion.follow('g2_tri_inrad', st.showRadii ? 1 : 0, 380, 'outQuart', isPreview) : (st.showRadii ? 1 : 0);
+
+      if (!isPreview && st._pendingIncenterBurst && ic) {
+        const kindI = st._pendingIncenterBurst;
+        st._pendingIncenterBurst = null;
+        if (window.rbMotion) {
+          const iLbl = kindI === 'rad' ? 'ID=IE=IF' : (kindI === 'inc' ? '내접원 I' : '내심 I');
+          window.rbMotion.drawSnapRing(ic.x, ic.y, kindI === 'rad' ? P.emerald : P.rose, iLbl);
+        }
+      }
+
       drawPoly(ctx, [A, B, C], { fillTop: 'rgba(16, 185, 129, 0.11)', fillBot: 'rgba(16, 185, 129, 0.03)', stroke: P.ink, lw: 2.2 });
 
-      if (ic && st.showCircle) {
+      if (ic && incP > 0.02) {
+        const visR = Math.max(1, ic.r * incP);
         ctx.fillStyle = 'rgba(37, 99, 235, 0.08)';
         ctx.strokeStyle = P.primary; ctx.lineWidth = 2;
-        ctx.beginPath(); ctx.arc(ic.x, ic.y, ic.r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.beginPath(); ctx.arc(ic.x, ic.y, visR, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
       }
-      if (ic && st.showPerp) {
+      if (ic && bisP > 0.02) {
         ctx.save(); ctx.setLineDash([4, 3]); ctx.strokeStyle = P.amber; ctx.lineWidth = 1.6;
-        [A, B, C].forEach((V) => { ctx.beginPath(); ctx.moveTo(V.x, V.y); ctx.lineTo(ic.x, ic.y); ctx.stroke(); });
+        [A, B, C].forEach((V) => {
+          const endPt = GeomMath.lerp(V, ic, Math.min(1, bisP));
+          ctx.beginPath(); ctx.moveTo(V.x, V.y); ctx.lineTo(endPt.x, endPt.y); ctx.stroke();
+        });
         ctx.restore();
       }
-      if (ic && st.showRadii) {
+      if (ic && inradP > 0.02) {
         ctx.strokeStyle = P.rose; ctx.lineWidth = 1.8;
         [[ic.D, A, 'D'], [ic.E, B, 'E'], [ic.F, C, 'F']].forEach(([Fpt, Vref, nm]) => {
-          ctx.beginPath(); ctx.moveTo(ic.x, ic.y); ctx.lineTo(Fpt.x, Fpt.y); ctx.stroke();
-          GeomDraw.rightAngle(ctx, Fpt, Vref, ic, 8, P.rose);
-          GeomDraw.tickMarks(ctx, ic, Fpt, 1, P.rose, 1.6);
-          GeomDraw.vertexLabel(ctx, Fpt, ic, nm, 12, P.rose);
+          const endPt = GeomMath.lerp(ic, Fpt, Math.min(1, inradP));
+          ctx.beginPath(); ctx.moveTo(ic.x, ic.y); ctx.lineTo(endPt.x, endPt.y); ctx.stroke();
+          if (inradP > 0.72) {
+            GeomDraw.rightAngle(ctx, Fpt, Vref, ic, 8, P.rose);
+            GeomDraw.tickMarks(ctx, ic, Fpt, 1, P.rose, 1.6);
+            GeomDraw.vertexLabel(ctx, Fpt, ic, nm, 12, P.rose);
+          }
         });
       }
       if (ic) {
@@ -5088,12 +5171,23 @@ async function sendRemoteHintToSelectedStudent() {
           this.addHit({
             shape: 'circle', cx: pt.x, cy: pt.y, r: 34, draggable: true, role: `drag_${lbl}`,
             onDrag: (mx, my) => {
-              st[kx] = Math.max(0.08, Math.min(0.92, (mx - area.x) / area.w));
-              st[ky] = Math.max(0.10, Math.min(0.90, (my - cy) / stageH));
+              let nx = Math.max(area.x + area.w * 0.08, Math.min(area.x + area.w * 0.92, mx));
+              const ny = Math.max(cy + stageH * 0.10, Math.min(cy + stageH * 0.90, my));
+              const midBC = (area.x + st.bx * area.w + area.x + st.cx * area.w) / 2;
+              const snappedSym = lbl === 'A' && Math.abs(nx - midBC) < 10;
+              if (snappedSym) nx = midBC;
+              st[kx] = (nx - area.x) / area.w;
+              st[ky] = (ny - cy) / stageH;
               const nA = { x: area.x + st.ax * area.w, y: cy + st.ay * stageH };
               const nB = { x: area.x + st.bx * area.w, y: cy + st.by * stageH };
               const nC = { x: area.x + st.cx * area.w, y: cy + st.cy * stageH };
               const nic = GeomMath.incenter(nA, nB, nC);
+              if (snappedSym && !st._symLock) {
+                st._symLock = true;
+                if (window.rbMotion && nic) window.rbMotion.burst(nic.x, nic.y, P.emerald, '이등변 · 내심 I', 480);
+              } else if (!snappedSym && lbl === 'A') {
+                st._symLock = false;
+              }
               this.setReadout(`내접원 반지름 r = ${(nic ? nic.r / 24 : 0).toFixed(2)} — 내심 I는 항상 삼각형 내부!`);
             }
           });
@@ -5113,7 +5207,8 @@ async function sendRemoteHintToSelectedStudent() {
       const rawFold = Math.max(0, Math.min(1, Number(st.fold || 0)));
       const fold = (this.dragTarget || !window.rbMotion)
         ? rawFold
-        : window.rbMotion.follow('g2_geom_fold', rawFold, 620, 'inOutCubic', isPreview);
+        : window.rbMotion.spring('g2_geom_fold', rawFold, { stiffness: 165, damping: 17 }, isPreview);
+      if (!isPreview && rawFold < 0.5) st._lockBursted = false;
 
       // --- 0-3 (p.145 준비해요 3): Drag & Dock △FED onto △ABC ---
       if (v === 'congruence_dock') {
@@ -5156,6 +5251,13 @@ async function sendRemoteHintToSelectedStudent() {
         drawHaloStr(ctx, curF.x + 12, curF.y, fold > 0.92 ? 'A(F)' : 'F', 12.2, '#b45309', 'center', '700');
 
         const dragCenter = { x: (curD.x + curE.x + curF.x) / 3, y: (curD.y + curE.y + curF.y) / 3 };
+        if (!isPreview && rawFold >= 0.95 && fold >= 0.94 && !st._lockBursted) {
+          st._lockBursted = true;
+          if (window.rbMotion) {
+            window.rbMotion.burst(dragCenter.x, dragCenter.y, P.emerald, '합동 포개어짐!', 540);
+            window.rbMotion.drawSnapRing(C1.x, C1.y, P.emerald);
+          }
+        }
         drawDragPill(ctx, dragCenter.x, dragCenter.y, fold > 0.92 ? '포개어짐' : '← 겹치기', {
           color: fold > 0.92 ? P.emerald : P.amber,
           border: fold > 0.92 ? 'rgba(5,150,105,0.38)' : 'rgba(217,119,6,0.38)'
@@ -5167,6 +5269,7 @@ async function sendRemoteHintToSelectedStudent() {
             onDrag: (mx) => {
               const t = Math.max(0, Math.min(1, (area.x + area.w * 0.72 - mx) / (area.w * 0.44)));
               st.fold = t > 0.9 ? 1 : (t < 0.08 ? 0 : t);
+              if (window.rbMotion) window.rbMotion.snap('g2_geom_fold', st.fold);
               this.setReadout(st.fold >= 0.95 ? '완벽히 포개어짐! 대응 꼭짓점 순서를 확인해 보세요.' : `겹쳐 보기 진행: ${Math.round(st.fold * 100)}%`);
             }
           });
@@ -5226,7 +5329,16 @@ async function sendRemoteHintToSelectedStudent() {
         }
 
         // Interactive Folding Isosceles Paper: drag C leftward onto B across crease AD!
-        const Cfold = { x: D.x + (C.x - D.x) * Math.cos(fold * Math.PI), y: C.y - Math.sin(fold * Math.PI) * 18 };
+        const foldClamped = Math.max(0, Math.min(1, fold));
+        const overCushion = fold > 1 ? -(fold - 1) * 14 : (fold < 0 ? -fold * 14 : 0);
+        const Cfold = { x: D.x + (C.x - D.x) * Math.cos(foldClamped * Math.PI) + overCushion, y: C.y - Math.sin(foldClamped * Math.PI) * 18 };
+        if (!isPreview && rawFold >= 0.95 && fold >= 0.94 && !st._lockBursted) {
+          st._lockBursted = true;
+          if (window.rbMotion) {
+            window.rbMotion.burst(B.x, B.y, P.emerald, '∠B = ∠C 포개어짐!', 540);
+            window.rbMotion.drawSnapRing(B.x, B.y, P.emerald);
+          }
+        }
         // Left fixed half △ABD
         drawPoly(ctx, [A, B, D], { fillTop: 'rgba(167, 243, 208, 0.72)', fillBot: 'rgba(209, 250, 229, 0.55)', stroke: '#047857', lw: 2.1 });
         // Right folding half △ACD
@@ -5254,6 +5366,7 @@ async function sendRemoteHintToSelectedStudent() {
             onDrag: (mx) => {
               const t = Math.max(0, Math.min(1, (C.x - mx) / Math.max(20, C.x - B.x)));
               st.fold = t > 0.92 ? 1 : (t < 0.06 ? 0 : t);
+              if (window.rbMotion) window.rbMotion.snap('g2_geom_fold', st.fold);
               this.setReadout(`종이접기: ${Math.round(st.fold * 100)}% — ∠B와 ∠C가 포개어지는지 관찰하세요!`);
             }
           });
@@ -5324,6 +5437,13 @@ async function sendRemoteHintToSelectedStudent() {
         drawHaloStr(ctx, E.x + 12, E.y + 8, 'E', 12.4, '#b45309');
 
         const dragX = (D.x + F.x + E.x) / 3, dragY = (D.y + F.y + E.y) / 3;
+        if (!isPreview && rawFold >= 0.95 && fold >= 0.94 && !st._lockBursted) {
+          st._lockBursted = true;
+          if (window.rbMotion) {
+            window.rbMotion.burst(C.x, (A.y + C.y) / 2, P.emerald, 'RHS 합동 맞붙음!', 540);
+            window.rbMotion.drawSnapRing(C.x, C.y, P.emerald, '180°');
+          }
+        }
         drawDragPill(ctx, dragX, dragY, fold > 0.92 ? '맞붙음' : '← 맞붙이기', {
           color: fold > 0.92 ? P.emerald : P.amber,
           border: fold > 0.92 ? 'rgba(5,150,105,0.38)' : 'rgba(217,119,6,0.38)'
@@ -5335,9 +5455,20 @@ async function sendRemoteHintToSelectedStudent() {
             onDrag: (mx) => {
               const t = Math.max(0, Math.min(1, (subArea.x + subArea.w * 0.78 - mx) / (subArea.w * 0.28)));
               st.fold = t > 0.9 ? 1 : (t < 0.08 ? 0 : t);
+              if (window.rbMotion) window.rbMotion.snap('g2_geom_fold', st.fold);
               this.setReadout(st.fold >= 0.95 ? '90°+90°=180° → 이등변삼각형 △ABE 완성 (∠B=∠E)!' : `△DEF 맞붙이기: ${Math.round(st.fold * 100)}%`);
             }
           });
+        }
+        if (stageH >= 150) {
+          const bx = subArea.x + subArea.w - 122, by = subArea.y + 10;
+          const g = GFX();
+          if (g && g.UI && g.UI.drawBtn) {
+            g.UI.drawBtn(this, ctx, bx, by, 112, 28, rawFold > 0.5 ? '떼어 놓기 ↺' : '자동 맞붙이기 ▶', {
+              active: rawFold <= 0.5, role: 'auto_rhs_btn', r: 9, size: 10.4,
+              onClick: () => { st.fold = rawFold > 0.5 ? 0 : 1; }
+            }, isPreview);
+          }
         }
         if (showFoot) {
           drawFooter(ctx, subArea, subArea.y + stageH + 8, 34, fold > 0.92 ? P.emerald : P.amber, fold > 0.92 ? P.emeraldSoft : P.amberSoft,
@@ -5381,6 +5512,13 @@ async function sendRemoteHintToSelectedStudent() {
       drawHaloStr(ctx, C.x + 14, C.y + 6, 'C', 12.8, P.ink);
       drawHaloStr(ctx, D.x - 14, D.y - 4, 'D', 12.4, P.ink);
       drawHaloStr(ctx, E.x + 14, E.y - 4, 'E', 12.4, P.ink);
+      if (!isPreview && rawFold >= 0.95 && fold >= 0.94 && !st._lockBursted) {
+        st._lockBursted = true;
+        if (window.rbMotion) {
+          window.rbMotion.burst(B.x, B.y, P.emerald, '∠DBE = x!', 540);
+          window.rbMotion.drawSnapRing(B.x, B.y, P.emerald);
+        }
+      }
       GeomDraw.dragVertex(ctx, Acur.x, Acur.y, '접', P.rose, '#ffffff', 'drag_fold', isPreview);
 
       if (!isPreview) {
@@ -5389,9 +5527,20 @@ async function sendRemoteHintToSelectedStudent() {
           onDrag: (_mx, my) => {
             const t = Math.max(0, Math.min(1, (my - A.y) / Math.max(20, B.y - A.y)));
             st.fold = t > 0.9 ? 1 : (t < 0.08 ? 0 : t);
+            if (window.rbMotion) window.rbMotion.snap('g2_geom_fold', st.fold);
             this.setReadout(st.fold > 0.9 ? '점 A가 점 B에 포개어짐 → ∠DBE = ∠A = x!' : `종이접기 진행: ${Math.round(st.fold * 100)}%`);
           }
         });
+      }
+      if (stageH >= 150) {
+        const bx = area.x + area.w - 114, by = area.y + 10;
+        const g = GFX();
+        if (g && g.UI && g.UI.drawBtn) {
+          g.UI.drawBtn(this, ctx, bx, by, 104, 28, rawFold > 0.5 ? '펼치기 ↺' : '자동 접기 ▶', {
+            active: rawFold <= 0.5, role: 'auto_fold_ab_btn', r: 9, size: 10.4,
+            onClick: () => { st.fold = rawFold > 0.5 ? 0 : 1; }
+          }, isPreview);
+        }
       }
       if (showFoot) {
         drawFooter(ctx, area, area.y + stageH + 8, 36, fold > 0.9 ? P.emerald : P.amber, fold > 0.9 ? P.emeraldSoft : P.amberSoft,
@@ -5567,7 +5716,8 @@ async function sendRemoteHintToSelectedStudent() {
         const rawFold = Math.max(0, Math.min(1, Number(st.fold || 0)));
         const fold = (this.dragTarget || !window.rbMotion)
           ? rawFold
-          : window.rbMotion.follow('g2_bridge_fold', rawFold, 560, 'inOutCubic', isPreview);
+          : window.rbMotion.spring('g2_bridge_fold', rawFold, { stiffness: 165, damping: 17 }, isPreview);
+        if (!isPreview && rawFold < 0.5) st._lockBursted = false;
         const showFoot = area.h >= 165;
         const stageH = Math.max(72, area.h - (showFoot ? 44 : 0));
         const deckY = area.y + stageH * 0.69;
@@ -5704,6 +5854,13 @@ async function sendRemoteHintToSelectedStudent() {
         // Sleek frosted drag pill (replaces harsh black/yellow badge!)
         const dragX = (curD.x + curE.x + curF.x) / 3 + (docked ? 0 : 8);
         const dragY = (curD.y + curE.y + curF.y) / 3 - 6;
+        if (!isPreview && rawFold >= 0.95 && fold >= 0.94 && !st._lockBursted) {
+          st._lockBursted = true;
+          if (window.rbMotion) {
+            window.rbMotion.burst((A.x + B.x + C.x) / 3, (A.y + B.y + C.y) / 3, P.emerald, 'RHA 합동!', 540);
+            window.rbMotion.drawSnapRing(B.x, B.y, P.emerald, '90°');
+          }
+        }
         drawDragPill(ctx, dragX, dragY, docked ? '합동 확인!' : '← 겹쳐보기', {
           color: docked ? P.emerald : P.primary,
           border: docked ? 'rgba(5, 150, 105, 0.42)' : 'rgba(37, 99, 235, 0.40)',
@@ -5721,6 +5878,7 @@ async function sendRemoteHintToSelectedStudent() {
             onDrag: (mx) => {
               const t = Math.max(0, Math.min(1, (area.x + area.w * 0.72 - mx) / (area.w * 0.38)));
               st.fold = t > 0.9 ? 1 : (t < 0.08 ? 0 : t);
+              if (window.rbMotion) window.rbMotion.snap('g2_bridge_fold', st.fold);
               this.setReadout(st.fold > 0.9 ? '△ABC ≡ △DEF — 빗변 AC=DF, 한 예각 25° → RHA 합동!' : `사장교 두 직각삼각형 겹치기: ${Math.round(st.fold * 100)}%`);
             }
           });
@@ -5746,8 +5904,8 @@ async function sendRemoteHintToSelectedStudent() {
       // --- 3-11 (p.160 수학 실험실): Shilla's Smile Roof Tile Circumcircle Restoration ---
       if (v === 'shilla_smile_lab') {
         let cy = this.drawToggleBar(ctx, area.x, area.y, area.w, [
-          { label: st.showPerp ? '✓ 수직이등분선' : '수직이등분선', active: !!st.showPerp, role: 'tog_perp', onClick: () => { st.showPerp = !st.showPerp; } },
-          { label: st.showCircle ? '✓ 원형 테두리 복원' : '원형 테두리 복원', active: !!st.showCircle, bg: P.amberSoft, col: P.amber, textCol: '#92400e', role: 'tog_circ', onClick: () => { st.showCircle = !st.showCircle; } }
+          { label: st.showPerp ? '✓ 수직이등분선' : '수직이등분선', active: !!st.showPerp, role: 'tog_perp', onClick: () => { st.showPerp = !st.showPerp; if (st.showPerp) st._pendingShillaBurst = 'perp'; } },
+          { label: st.showCircle ? '✓ 원형 테두리 복원' : '원형 테두리 복원', active: !!st.showCircle, bg: P.amberSoft, col: P.amber, textCol: '#92400e', role: 'tog_circ', onClick: () => { st.showCircle = !st.showCircle; if (st.showCircle) st._pendingShillaBurst = 'circ'; } }
         ], isPreview);
         const availH = Math.max(72, area.y + area.h - cy);
         const showFoot = availH >= 155;
@@ -5765,18 +5923,26 @@ async function sendRemoteHintToSelectedStudent() {
         const A = ptOnRim(st.ax), B = ptOnRim(st.bx), C = ptOnRim(st.cx);
         const cc = GeomMath.circumcenter(A, B, C);
 
+        const sPerpP = window.rbMotion ? window.rbMotion.follow('g2_shilla_perp', st.showPerp ? 1 : 0, 440, 'outQuart', isPreview) : (st.showPerp ? 1 : 0);
+        const sCircP = window.rbMotion ? Math.max(0, window.rbMotion.spring('g2_shilla_circ', st.showCircle ? 1 : 0, { stiffness: 170, damping: 18 }, isPreview)) : (st.showCircle ? 1 : 0);
+        if (!isPreview && st._pendingShillaBurst && cc) {
+          const bk = st._pendingShillaBurst;
+          st._pendingShillaBurst = null;
+          if (window.rbMotion) window.rbMotion.drawSnapRing(cc.x, cc.y, bk === 'circ' ? P.rose : P.amber, bk === 'circ' ? '원형 복원!' : '외심 O');
+        }
+
         ctx.save(); rrect(ctx, clipR.x, clipR.y, clipR.w, clipR.h, 13); ctx.clip();
-        if (st.showPerp) {
-          GeomDraw.perpBisectorLine(ctx, A, B, clipR, '#f59e0b', true);
-          GeomDraw.perpBisectorLine(ctx, B, C, clipR, '#f59e0b', true);
-          GeomDraw.perpBisectorLine(ctx, C, A, clipR, '#f59e0b', true);
+        if (sPerpP > 0.02) {
+          GeomDraw.perpBisectorLine(ctx, A, B, clipR, '#f59e0b', true, sPerpP);
+          GeomDraw.perpBisectorLine(ctx, B, C, clipR, '#f59e0b', true, sPerpP);
+          GeomDraw.perpBisectorLine(ctx, C, A, clipR, '#f59e0b', true, sPerpP);
         }
         ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 2.2;
         ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(B.x, B.y); ctx.lineTo(C.x, C.y); ctx.closePath(); ctx.stroke();
 
-        if (cc && st.showCircle) {
+        if (cc && sCircP > 0.02) {
           ctx.strokeStyle = '#e11d48'; ctx.lineWidth = 3;
-          ctx.beginPath(); ctx.arc(cc.x, cc.y, cc.r, 0, Math.PI * 2); ctx.stroke();
+          ctx.beginPath(); ctx.arc(cc.x, cc.y, Math.max(1, cc.r * sCircP), 0, Math.PI * 2); ctx.stroke();
           ctx.fillStyle = '#e11d48'; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2;
           ctx.beginPath(); ctx.arc(cc.x, cc.y, 6, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
           drawHaloStr(ctx, cc.x + 12, cc.y + 10, 'O(외심)', 11, P.rose, 'left', '800');
@@ -5838,12 +6004,19 @@ async function sendRemoteHintToSelectedStudent() {
         const dots = [[-0.4, -0.3, '#f97316'], [0.35, -0.25, '#ec4899'], [-0.15, 0.35, '#8b5cf6'], [0.4, 0.3, '#ef4444'], [0, 0, '#10b981']];
         dots.forEach(([dx, dy, c]) => { ctx.fillStyle = c; ctx.beginPath(); ctx.arc(ic.x + dx * rPx, ic.y + dy * rPx, 3, 0, Math.PI * 2); ctx.fill(); });
 
-        if (st.showAux) {
+        const splitP = window.rbMotion ? window.rbMotion.follow('g2_lawn_split', st.showAux ? 1 : 0, 400, 'outQuart', isPreview) : (st.showAux ? 1 : 0);
+        if (splitP > 0.02) {
           ctx.save(); ctx.setLineDash([4, 3]); ctx.strokeStyle = P.primary; ctx.lineWidth = 1.7;
-          [A, B, C].forEach((V) => { ctx.beginPath(); ctx.moveTo(ic.x, ic.y); ctx.lineTo(V.x, V.y); ctx.stroke(); });
+          [A, B, C].forEach((V) => {
+            const ep = GeomMath.lerp(ic, V, Math.min(1, splitP));
+            ctx.beginPath(); ctx.moveTo(ic.x, ic.y); ctx.lineTo(ep.x, ep.y); ctx.stroke();
+          });
           ctx.restore();
           ctx.strokeStyle = P.rose; ctx.lineWidth = 1.6;
-          [ic.D, ic.E, ic.F].forEach((Fpt) => { ctx.beginPath(); ctx.moveTo(ic.x, ic.y); ctx.lineTo(Fpt.x, Fpt.y); ctx.stroke(); });
+          [ic.D, ic.E, ic.F].forEach((Fpt) => {
+            const ep = GeomMath.lerp(ic, Fpt, Math.min(1, splitP));
+            ctx.beginPath(); ctx.moveTo(ic.x, ic.y); ctx.lineTo(ep.x, ep.y); ctx.stroke();
+          });
         }
 
         GeomDraw.dimArc(ctx, A, B, '13 m', -14, P.ink);
@@ -5863,7 +6036,14 @@ async function sendRemoteHintToSelectedStudent() {
               let nr = Math.max(0.8, Math.min(2.6, (ic.x - mx) / unit));
               nr = Math.round(nr * 10) / 10;
               st.val = nr;
-              this.setReadout(`꽃밭 반지름 r = ${nr.toFixed(1)} m ${Math.abs(nr - 2) < 0.05 ? '(세 변에 꼭 접하는 최대 원!)' : (nr > 2 ? '(잔디밭 밖으로 넘침!)' : '')}`);
+              const hitExact = Math.abs(nr - 2) < 0.05;
+              if (hitExact && !st._rLock) {
+                st._rLock = true;
+                if (window.rbMotion) window.rbMotion.burst(ic.x, ic.y, P.emerald, '내접원 r = 2 m!', 520);
+              } else if (!hitExact) {
+                st._rLock = false;
+              }
+              this.setReadout(`꽃밭 반지름 r = ${nr.toFixed(1)} m ${hitExact ? '(세 변에 꼭 접하는 최대 원!)' : (nr > 2 ? '(잔디밭 밖으로 넘침!)' : '')}`);
             }
           });
         }
@@ -5878,8 +6058,8 @@ async function sendRemoteHintToSelectedStudent() {
       // --- 5-14 (p.167 서·논술형 13): Jenny's Lost Wireless Earbud Street Map ---
       if (v === 'lost_earphone_map') {
         let cy = this.drawToggleBar(ctx, area.x, area.y, area.w, [
-          { label: st.showAux ? '✓ 삼각형 & 수직이등분선' : '수직이등분선 긋기', active: !!st.showAux, role: 'tog_map_perp', onClick: () => { st.showAux = !st.showAux; } },
-          { label: st.showCircle ? '✓ 신호 반경 원 보기' : '신호 반경 원 보기', active: !!st.showCircle, bg: P.emeraldSoft, col: P.emerald, textCol: '#065f46', role: 'tog_map_circ', onClick: () => { st.showCircle = !st.showCircle; } }
+          { label: st.showAux ? '✓ 삼각형 & 수직이등분선' : '수직이등분선 긋기', active: !!st.showAux, role: 'tog_map_perp', onClick: () => { st.showAux = !st.showAux; if (st.showAux) st._pendingMapBurst = 'perp'; } },
+          { label: st.showCircle ? '✓ 신호 반경 원 보기' : '신호 반경 원 보기', active: !!st.showCircle, bg: P.emeraldSoft, col: P.emerald, textCol: '#065f46', role: 'tog_map_circ', onClick: () => { st.showCircle = !st.showCircle; if (st.showCircle) st._pendingMapBurst = 'circ'; } }
         ], isPreview);
         const availH = Math.max(72, area.y + area.h - cy);
         const showFoot = availH >= 155;
@@ -5905,16 +6085,23 @@ async function sendRemoteHintToSelectedStudent() {
         const cc = GeomMath.circumcenter(A, B, C);
         const clipR = { x: area.x + 2, y: cy + 2, w: area.w - 4, h: stageH - 4 };
 
-        if (st.showAux) {
+        const mapPerpP = window.rbMotion ? window.rbMotion.follow('g2_map_perp', st.showAux ? 1 : 0, 440, 'outQuart', isPreview) : (st.showAux ? 1 : 0);
+        const mapCircP = window.rbMotion ? Math.max(0, window.rbMotion.spring('g2_map_circ', st.showCircle ? 1 : 0, { stiffness: 170, damping: 18 }, isPreview)) : (st.showCircle ? 1 : 0);
+        if (!isPreview && st._pendingMapBurst && cc) {
+          const mk = st._pendingMapBurst;
+          st._pendingMapBurst = null;
+          if (window.rbMotion) window.rbMotion.drawSnapRing(cc.x, cc.y, mk === 'circ' ? P.emerald : P.amber, mk === 'circ' ? '예상 위치 O' : '외심 O');
+        }
+        if (mapPerpP > 0.02) {
           ctx.strokeStyle = P.primary; ctx.lineWidth = 2;
           ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(B.x, B.y); ctx.lineTo(C.x, C.y); ctx.closePath(); ctx.stroke();
-          GeomDraw.perpBisectorLine(ctx, A, B, clipR, P.amber, true);
-          GeomDraw.perpBisectorLine(ctx, B, C, clipR, P.amber, true);
-          GeomDraw.perpBisectorLine(ctx, C, A, clipR, P.amber, true);
+          GeomDraw.perpBisectorLine(ctx, A, B, clipR, P.amber, true, mapPerpP);
+          GeomDraw.perpBisectorLine(ctx, B, C, clipR, P.amber, true, mapPerpP);
+          GeomDraw.perpBisectorLine(ctx, C, A, clipR, P.amber, true, mapPerpP);
         }
-        if (cc && st.showCircle) {
+        if (cc && mapCircP > 0.02) {
           ctx.fillStyle = 'rgba(37,99,235,0.10)'; ctx.strokeStyle = P.primary; ctx.lineWidth = 2.2;
-          ctx.beginPath(); ctx.arc(cc.x, cc.y, cc.r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+          ctx.beginPath(); ctx.arc(cc.x, cc.y, Math.max(1, cc.r * mapCircP), 0, Math.PI * 2); ctx.fill(); ctx.stroke();
           fillStrokeBox(ctx, cc.x - 14, cc.y - 14, 28, 28, 14, P.emerald, '#ffffff', 2.2);
           ctx.fillStyle = '#ffffff';
           ctx.beginPath(); ctx.arc(cc.x - 1, cc.y - 3, 4.5, 0, Math.PI * 2); ctx.fill();
@@ -5973,19 +6160,28 @@ async function sendRemoteHintToSelectedStudent() {
         ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.6; ctx.setLineDash([6, 5]);
         ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(B.x, B.y); ctx.lineTo(C.x, C.y); ctx.closePath(); ctx.stroke(); ctx.setLineDash([]);
 
-        if (cc && (mc === 'circum' || mc === 'both') && cc.r < 600) {
+        const fCircP = window.rbMotion ? Math.max(0, window.rbMotion.spring('g2_fire_circ', (mc === 'circum' || mc === 'both') ? 1 : 0, { stiffness: 170, damping: 18 }, isPreview)) : ((mc === 'circum' || mc === 'both') ? 1 : 0);
+        const fIncP = window.rbMotion ? Math.max(0, window.rbMotion.spring('g2_fire_inc', (mc === 'in' || mc === 'both') ? 1 : 0, { stiffness: 170, damping: 18 }, isPreview)) : ((mc === 'in' || mc === 'both') ? 1 : 0);
+
+        if (cc && fCircP > 0.02 && cc.r < 600) {
           ctx.strokeStyle = '#0284c7'; ctx.lineWidth = 2;
-          ctx.beginPath(); ctx.arc(cc.x, cc.y, cc.r, 0, Math.PI * 2); ctx.stroke();
+          ctx.beginPath(); ctx.arc(cc.x, cc.y, Math.max(1, cc.r * fCircP), 0, Math.PI * 2); ctx.stroke();
           ctx.save(); ctx.setLineDash([4, 3]); ctx.strokeStyle = '#0284c7'; ctx.lineWidth = 1.4;
-          [A, B, C].forEach((V) => { ctx.beginPath(); ctx.moveTo(cc.x, cc.y); ctx.lineTo(V.x, V.y); ctx.stroke(); });
+          [A, B, C].forEach((V) => {
+            const ep = GeomMath.lerp(cc, V, Math.min(1, fCircP));
+            ctx.beginPath(); ctx.moveTo(cc.x, cc.y); ctx.lineTo(ep.x, ep.y); ctx.stroke();
+          });
           ctx.restore();
           GeomVecArt.drawFireStationBadge(ctx, cc.x, cc.y, '#0284c7', '#ffffff', '외심 소방서');
         }
-        if (ic && (mc === 'in' || mc === 'both')) {
+        if (ic && fIncP > 0.02) {
           ctx.fillStyle = 'rgba(225,29,72,0.08)'; ctx.strokeStyle = P.rose; ctx.lineWidth = 2;
-          ctx.beginPath(); ctx.arc(ic.x, ic.y, ic.r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+          ctx.beginPath(); ctx.arc(ic.x, ic.y, Math.max(1, ic.r * fIncP), 0, Math.PI * 2); ctx.fill(); ctx.stroke();
           ctx.strokeStyle = P.rose; ctx.lineWidth = 1.4;
-          [ic.D, ic.E, ic.F].forEach((Fpt) => { ctx.beginPath(); ctx.moveTo(ic.x, ic.y); ctx.lineTo(Fpt.x, Fpt.y); ctx.stroke(); });
+          [ic.D, ic.E, ic.F].forEach((Fpt) => {
+            const ep = GeomMath.lerp(ic, Fpt, Math.min(1, fIncP));
+            ctx.beginPath(); ctx.moveTo(ic.x, ic.y); ctx.lineTo(ep.x, ep.y); ctx.stroke();
+          });
           GeomVecArt.drawFireStationBadge(ctx, ic.x, ic.y, '#e11d48', '#ffffff', '내심 소방서');
         }
 
@@ -6282,14 +6478,17 @@ async function sendRemoteHintToSelectedStudent() {
         }
       });
 
-      // 4. Optional auxiliary segments (when user clicks "+ 보조선 그어보기")
-      if (st.showAux && diag.auxSegments) {
+      // 4. Optional auxiliary segments (smooth progressive stroke reveal!)
+      const auxP = window.rbMotion ? window.rbMotion.follow('g2_tri_aux', st.showAux ? 1 : 0, 380, 'outCubic', isPreview) : (st.showAux ? 1 : 0);
+      if (auxP > 0.02 && diag.auxSegments) {
         diag.auxSegments.forEach((sg) => {
           const p1 = ptMap[sg[0]], p2 = ptMap[sg[1]];
           if (!p1 || !p2) return;
+          const ex = p1.x + (p2.x - p1.x) * Math.min(1, auxP);
+          const ey = p1.y + (p2.y - p1.y) * Math.min(1, auxP);
           ctx.save(); ctx.setLineDash([5, 4]); ctx.strokeStyle = P.amber; ctx.lineWidth = 2.1;
-          ctx.beginPath(); ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.stroke(); ctx.restore();
-          if (sg[2] && sg[2].ticks) GeomDraw.tickMarks(ctx, p1, p2, sg[2].ticks, P.amber);
+          ctx.beginPath(); ctx.moveTo(p1.x, p1.y); ctx.lineTo(ex, ey); ctx.stroke(); ctx.restore();
+          if (auxP > 0.7 && sg[2] && sg[2].ticks) GeomDraw.tickMarks(ctx, p1, p2, sg[2].ticks, P.amber);
         });
       }
 
